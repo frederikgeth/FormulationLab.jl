@@ -258,3 +258,24 @@ isdefined(@__MODULE__, :_L3F_FIXTURES_LOADED) || include("lindist3flow_fixtures.
     @test soc.solve.optimal && sdp.solve.optimal
     @test soc.objective <= sdp.objective + 1e-6*max(1,abs(sdp.objective))
 end
+
+@testset "SOC projections impose the zero-diagonal face" begin
+    model=Model()
+    @variable(model,x>=0);@variable(model,y);@variable(model,z)
+    zero_expr=JuMP.AffExpr(0.0)
+    # |s|² <= w*l with w identically zero forces s=0 (PSD face).
+    FormulationLab._soc_projection!(model,zero_expr,1.0*x,y+im*z)
+    cons=all_constraints(model;include_variable_in_set_constraints=false)
+    @test length(cons)==3 # l>=0, Re(s)=0, Im(s)=0; no trivial w>=0 row
+    @test num_constraints(model,JuMP.AffExpr,MOI.EqualTo{Float64})==2
+    # A structurally absent cross term adds no 0 == 0 rows.
+    empty=Model();@variable(empty,u>=0)
+    FormulationLab._soc_projection!(empty,zero_expr,1.0*u,
+        JuMP.GenericAffExpr{ComplexF64,VariableRef}(0im))
+    @test num_constraints(empty,JuMP.AffExpr,MOI.EqualTo{Float64})==0
+    # Physical device projections share the same helper.
+    net=_l3f_case()
+    b=build_opf(net,IVRSOC(strengthening=:none))
+    @test b.electrical.numerical_diagnostics[:physical_projections]
+    @test no_psd(b.model)
+end

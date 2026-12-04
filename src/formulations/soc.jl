@@ -44,20 +44,9 @@ function _soc_physical!(model,lift,devices,limits,voltage,policy)
         key=(sort!(collect(v);by=first),sort!(collect(i);by=first))
         key in seen && return
         push!(seen,key)
-        w=real(lift(v,v)); l=real(lift(i,i)); s=lift(v,i)
-        ws=max(maximum(abs,values(w.terms);init=0.0),abs(w.constant))
-        ls=max(maximum(abs,values(l.terms);init=0.0),abs(l.constant))
-        if iszero(ws) || iszero(ls)
-            @constraint(model,w>=0); @constraint(model,l>=0)
-        else
-            cross_scale=sqrt(ws*ls)
-            isfinite(cross_scale) && cross_scale>0 || (cross_scale=sqrt(ws)*sqrt(ls))
-            x=@variable(model,[1:4])
-            for (y,f) in zip(x,(w/ws,l/ls,real(s)/cross_scale,imag(s)/cross_scale))
-                @constraint(model,y==f)
-            end
-            @constraint(model,[x[1],x[2],sqrt(2)*x[3],sqrt(2)*x[4]] in RotatedSecondOrderCone())
-        end
+        # An identically zero |V|² or |I|² forces V·conj(I)=0 under PSD;
+        # _soc_projection! imposes that face instead of leaving s free.
+        _soc_projection!(model,real(lift(v,v)),real(lift(i,i)),lift(v,i))
     end
     for (_,_,v,i,_) in devices, k in eachindex(v); pair(v[k],i[k]);end
     for (v,i,_) in limits, k in eachindex(v);pair(v[k],i[k]);end

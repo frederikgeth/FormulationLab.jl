@@ -3,8 +3,14 @@ function _soc_projection!(model,w,l,s)
     ws=max(maximum(abs,values(w.terms);init=0.0),abs(w.constant))
     ls=max(maximum(abs,values(l.terms);init=0.0),abs(l.constant))
     if iszero(ws) || iszero(ls)
-        @constraint(model,w>=0);@constraint(model,l>=0)
-        @constraint(model,real(s)==0);@constraint(model,imag(s)==0)
+        # An identically zero diagonal forces the cross term to vanish. Skip
+        # parts that are already identically zero rather than emit 0 == 0 rows.
+        for f in (w,l)
+            iszero(f) || @constraint(model,f>=0)
+        end
+        for f in (real(s),imag(s))
+            iszero(f) || @constraint(model,f==0)
+        end
         return
     end
     g=sqrt(ws)*sqrt(ls)
