@@ -326,6 +326,16 @@ W_i(Y_{\ell ij}^{sh})^H``. For an incoming term it is
 W_i(Y_{\ell ih}^{sh})^H``. Writing KCL in endpoint form keeps the pi-section
 shunts visible and prevents accidental series/total-current substitutions.
 
+``M_i^{source}`` uses one free current ``I_{s,t}`` per source terminal, so
+``M_i^{source}=U_i^{source}I_s^H`` with the prescribed phasor ``U_i^{source}``.
+An ideal source is a set of phase-to-ground EMFs, as in `IVRSDP` and the AC
+validator. Its terminal currents need not sum to zero, so a source neutral that
+is not perfectly grounded can still return earth current. Source P/Q boxes, costs,
+`s_max` and `i_max` act on terminal powers ``U_{s,t}\overline{I_{s,t}}`` and
+terminal currents. A complete terminal-map array covers every terminal, including the
+neutral; a phase-channel array covers the phase terminals. A scalar `i_max`
+rates every terminal. Reported source powers have one entry per terminal.
+
 Columns belonging to perfectly grounded terminals are omitted because the
 ideal earth current is free, matching the AC validator's KCL convention. The
 root voltage Gram is prescribed and rank one, so one nonzero root-voltage row

@@ -545,3 +545,62 @@ end
     @test !is_branch_flow_sdp_applicable(
         check_branch_flow_sdp_applicability(unsupported))
 end
+
+# A four-wire source whose neutral is not perfectly grounded. The downstream
+# neutral is grounded, so unbalanced load current partly returns through earth.
+# Ideal sources are per-terminal EMFs to ground: their terminal currents must
+# not be forced to sum to zero.
+function _bfm_earth_return_case(; grounded_source=false, neutral_volts=0.0)
+    terms = ["a", "b", "c", "n"]
+    source_bus = Dict{String,Any}("terminal_names" => terms)
+    grounded_source && (source_bus["perfectly_grounded_terminals"] = ["n"])
+    line = Dict{String,Any}("bus_from" => "s", "bus_to" => "l",
+        "terminal_map_from" => terms, "terminal_map_to" => terms)
+    for i in 1:4, j in 1:4
+        line["R_series_$(i)_$(j)"] = i == j ? 0.20 : 0.05
+        line["X_series_$(i)_$(j)"] = i == j ? 0.40 : 0.15
+    end
+    loads = Dict{String,Any}(
+        "d$k" => Dict{String,Any}("bus" => "l", "terminal_map" => [phase, "n"],
+            "configuration" => "WYE", "model" => "constant_impedance",
+            "v_nom" => [230.0], "p_nom" => [p], "q_nom" => [0.2p])
+        for (k, (phase, p)) in enumerate((("a", 9_000.0), ("b", 3_000.0), ("c", 1_000.0))))
+    Dict{String,Any}(
+        "bus" => Dict("s" => source_bus, "l" => Dict{String,Any}(
+            "terminal_names" => terms, "perfectly_grounded_terminals" => ["n"])),
+        "line" => Dict("l1" => line), "load" => loads,
+        "voltage_source" => Dict("src" => Dict{String,Any}("bus" => "s",
+            "terminal_map" => terms, "configuration" => "WYE",
+            "v_magnitude" => [230.0, 230.0, 230.0, neutral_volts],
+            "v_angle" => [0.0, -2pi/3, 2pi/3, 0.0])))
+end
+
+@testset "Branch-flow SDP sources are per-terminal EMFs with earth return" begin
+    for kw in ((grounded_source=true,), (;), (neutral_volts=5.0,))
+        net = _bfm_earth_return_case(; kw...)
+        result = solve_branch_flow_sdp(net;
+            options=BranchFlowSDPOptions(objective=:source_import),
+            solver_options=(verbose=false,))
+        reference = solve_sdp_opf(net; options=SDPOptions(objective=:source_import),
+            solver_options=(verbose=false,))
+        @test result.solve.optimal
+        @test reference.solve.optimal
+        @test result.objective ≈ reference.objective rtol=1e-5
+        # Terminal powers, including the neutral terminal's U_n*conj(I_n).
+        powers = result.relaxed_powers[(:voltage_source, "src")]
+        @test length(powers) == 4
+        @test powers ≈ reference.relaxed_powers[(:voltage_source, "src")] atol=0.05
+        @test physical_residuals(net, ACPoint(
+            voltage=result.voltage_candidate, currents=result.current_candidate);
+            atol=(voltage=1e-3, current=1e-3, power=0.1)).passed
+    end
+
+    # A complete terminal-map current rating also rates the source neutral,
+    # as the validator does; the earth-return case needs about 11 A there.
+    net = _bfm_earth_return_case()
+    net["voltage_source"]["src"]["i_max"] = [100.0, 100.0, 100.0, 1.0]
+    result = solve_branch_flow_sdp(net;
+        options=BranchFlowSDPOptions(objective=:source_import),
+        solver_options=(verbose=false,))
+    @test !result.solve.optimal
+end

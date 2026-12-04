@@ -1595,6 +1595,61 @@ function _bfm_box!(model, p, q, data, positions, terminal_count, label, sb)
     end
 end
 
+# Source arrays follow the AC validator: a complete terminal-map array rates
+# every terminal; a phase-channel array (or a scalar, except for `i_max`)
+# rates the phase terminals. Returns (terminal position, value) pairs.
+function _bfm_source_entries(data, key, phase_positions, terminal_count, label;
+                             scalar_terminals=false)
+    haskey(data, key) || return nothing
+    raw = data[key]
+    values = try
+        raw isa Real ? Float64[raw] : Float64.(raw)
+    catch
+        _bfm_refuse("$label $key must contain finite numeric values")
+    end
+    all(isfinite, values) || _bfm_refuse("$label $key must contain finite values")
+    if raw isa Real
+        positions = scalar_terminals ? collect(1:terminal_count) : phase_positions
+        return [(position, only(values)) for position in positions]
+    end
+    length(values) == terminal_count &&
+        return collect(zip(1:terminal_count, values))
+    length(values) == length(phase_positions) &&
+        return collect(zip(phase_positions, values))
+    _bfm_refuse("$label $key must match its phase channels or complete terminal map")
+end
+
+# Terminal-power boxes and S/I limits of an ideal source. `s[k]` and
+# `current[k]` belong to terminal k, matching the validator's s=v.*conj(i).
+function _bfm_source_limits!(model, s, current, data, device, label, sb, ib)
+    nt = device.terminal_count; phases = device.channel_positions
+    for (low_key, high_key, part) in (("p_min", "p_max", real),
+                                      ("q_min", "q_max", imag))
+        lower = Dict(something(_bfm_source_entries(data, low_key, phases, nt, label), ()))
+        upper = Dict(something(_bfm_source_entries(data, high_key, phases, nt, label), ()))
+        for k in 1:nt
+            value = part(s[k])
+            lo = get(lower, k, nothing); hi = get(upper, k, nothing)
+            if lo !== nothing && hi !== nothing && lo == hi
+                @constraint(model, value == lo / sb)
+            else
+                lo === nothing || @constraint(model, value >= lo / sb)
+                hi === nothing || @constraint(model, value <= hi / sb)
+            end
+        end
+    end
+    for (k, limit) in something(_bfm_source_entries(data, "s_max", phases, nt, label), ())
+        limit >= 0 || _bfm_refuse("$label has a negative apparent-power limit")
+        @constraint(model, [limit / sb, real(s[k]), imag(s[k])] in SecondOrderCone())
+    end
+    for (k, limit) in something(_bfm_source_entries(data, "i_max", phases, nt, label;
+                                                    scalar_terminals=true), ())
+        limit >= 0 || _bfm_refuse("$label has a negative current limit")
+        @constraint(model, [limit / ib, real(current[k]), imag(current[k])] in
+                           SecondOrderCone())
+    end
+end
+
 """Build the matrix-KCL branch-flow SDP on its declared component slice."""
 function build_branch_flow_sdp(input, optimizer=default_sdp_optimizer();
                                options::BranchFlowSDPOptions=BranchFlowSDPOptions())
@@ -1902,20 +1957,42 @@ function build_branch_flow_sdp(input, optimizer=default_sdp_optimizer();
         terminal_positions = device.terminal_bus_positions
         fixed_voltage = family == "voltage_source"
         if fixed_voltage
-            jr = Any[@variable(model) for _ in 1:coils]
-            ji = Any[@variable(model) for _ in 1:coils]
-            current = Any[jr[k] + im * ji[k] for k in 1:coils]
+            # An ideal source is a set of phase-to-ground EMFs, one per
+            # terminal, as in IVRSDP and the AC validator. Each terminal has
+            # its own free current; the currents need not sum to zero, so an
+            # ungrounded source neutral can still carry earth-return current.
+            # The validated source terminal map is the complete bus map, in
+            # bus order, so terminal and bus positions coincide.
+            nt = device.terminal_count
+            jr = Any[@variable(model) for _ in 1:nt]
+            ji = Any[@variable(model) for _ in 1:nt]
+            current = Any[jr[k] + im * ji[k] for k in 1:nt]
             bus_pu = source_voltages[String(id)] ./ vb
-            coil_voltage = D * bus_pu
-            terminal_current = transpose(D) * current
-            terminal = Any[bus_pu[a] * conj(terminal_current[b])
-                           for a in eachindex(bus_pu), b in eachindex(bus_pu)]
-            s = delta_terminal ?
-                Any[terminal[k, k] for k in terminal_positions] :
-                Any[coil_voltage[k] * conj(current[k]) for k in 1:coils]
+            terminal = Any[bus_pu[a] * conj(current[b]) for a in 1:nt, b in 1:nt]
+            s = Any[terminal[k, k] for k in 1:nt]
             push!(component_records, (; family=Symbol(family), id=String(id), bus,
-                D, block=nothing, C=nothing, J=nothing, law=:fixed_voltage,
-                current, current_kind=:terminal))
+                D=Matrix{Float64}(I, nt, nt), block=nothing, C=nothing, J=nothing,
+                law=:fixed_voltage, current, current_kind=:terminal))
+            _bfm_source_limits!(model, s, current, data, device, "$family/$id", sb, ib)
+            powers[(Symbol(family), String(id))] = s
+            _bfm_add_matrix!(balance[bus], terminal, -1)
+            priced = data
+            if haskey(data, "energy_cost_rate")
+                haskey(data, "cost") && data["cost"] != data["energy_cost_rate"] &&
+                    _bfm_refuse("$family/$id has conflicting cost aliases")
+                priced = copy(data); priced["cost"] = data["energy_cost_rate"]
+            end
+            costs = zeros(nt)
+            for (position, value) in something(_bfm_source_entries(priced, "cost",
+                    device.channel_positions, nt, "$family/$id"), ())
+                costs[position] = value
+            end
+            for k in 1:nt
+                coefficient = options.objective == :cost ? costs[k] * sb / 1000 :
+                    options.objective == :source_import ? sb : 0.0
+                JuMP.add_to_expression!(objective, coefficient * real(s[k]))
+            end
+            return s
         else
             local_moment = _bfm_component_block!(model, voltage_moments[bus], D,
                 options.cone, _bfm_live_positions(net, bus))
@@ -1937,7 +2014,7 @@ function build_branch_flow_sdp(input, optimizer=default_sdp_optimizer();
             layout.terminal_count, "$family/$id")
         imax = _bfm_phase_vector(data, "i_max", layout.positions,
             layout.terminal_count, "$family/$id")
-        if options.port_rlt && !fixed_voltage
+        if options.port_rlt
             pmin = _bfm_phase_vector(data, "p_min", layout.positions,
                 layout.terminal_count, "$family/$id")
             pmax = _bfm_phase_vector(data, "p_max", layout.positions,
@@ -1986,18 +2063,11 @@ function build_branch_flow_sdp(input, optimizer=default_sdp_optimizer();
             end
             if imax !== nothing
                 imax[k] >= 0 || _bfm_refuse("$family/$id has a negative current limit")
-                if fixed_voltage
-                    rated_current = delta_terminal ?
-                        terminal_current[terminal_positions[k]] : current[k]
-                    @constraint(model, [imax[k] / ib,
-                        real(rated_current), imag(rated_current)] in SecondOrderCone())
-                else
-                    gram = delta_terminal ?
-                        transpose(D) * local_moment.J * D : local_moment.J
-                    position = delta_terminal ? terminal_positions[k] : k
-                    @constraint(model,
-                        real(gram[position, position]) <= (imax[k] / ib)^2)
-                end
+                gram = delta_terminal ?
+                    transpose(D) * local_moment.J * D : local_moment.J
+                position = delta_terminal ? terminal_positions[k] : k
+                @constraint(model,
+                    real(gram[position, position]) <= (imax[k] / ib)^2)
             end
         end
         powers[(Symbol(family), String(id))] = s
@@ -2011,8 +2081,7 @@ function build_branch_flow_sdp(input, optimizer=default_sdp_optimizer();
         costs = _bfm_phase_vector(priced, "cost", layout.positions,
             layout.terminal_count, "$family/$id"; default=zeros(n))
         for k in 1:n
-            coefficient = options.objective == :cost ? costs[k] * sb / 1000 :
-                options.objective == :source_import && family == "voltage_source" ? sb : 0.0
+            coefficient = options.objective == :cost ? costs[k] * sb / 1000 : 0.0
             JuMP.add_to_expression!(objective, coefficient * p[k])
         end
         s
