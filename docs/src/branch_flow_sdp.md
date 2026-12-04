@@ -396,7 +396,21 @@ hypographs or epigraphs and, when finite engineering voltage bounds exist, the
 opposite secant inequality. Active and reactive lifted powers are then fixed to
 their respective voltage-law factors. This is an additional convex envelope
 beyond dropping moment rank; affected load IDs are returned in
-`load_envelopes`. An all-impedance ZIP law or exponent-two law is recognized
+`load_envelopes`.
+
+The voltage interval for ``|U_d|`` intersects three valid sources:
+
+- the exact magnitude at a fixed-source bus, which makes the law exact there;
+- declared bounds on the same voltage map;
+- triangle and reverse-triangle bounds from declared per-terminal ranges.
+
+For example, terminal-to-ground limits on ``a`` and ``n`` bound ``|U_a-U_n|``
+by ``\overline U_a+\overline U_n`` and ``\underline U_a-\overline U_n``.
+Without a finite upper bound, a concave law (``0<a<1``) has no secant. The
+relaxation could then shed the load for free.
+
+Bounds are not yet propagated along lines. A load bus with no declared
+limits may still lack a secant. An all-impedance ZIP law or exponent-two law is recognized
 and stamped with the exact affine admittance instead.
 
 For example, a three-terminal delta ordered ``a,b,c`` uses

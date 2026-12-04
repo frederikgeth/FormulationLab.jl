@@ -1,4 +1,4 @@
-using Test, FormulationLab, Clarabel, LinearAlgebra
+using Test, FormulationLab, Clarabel, Ipopt, LinearAlgebra
 isdefined(@__MODULE__, :_L3F_FIXTURES_LOADED) || include("lindist3flow_fixtures.jl")
 
 function _bfm_mesh_case(; second_source=false)
@@ -603,4 +603,67 @@ end
         options=BranchFlowSDPOptions(objective=:source_import),
         solver_options=(verbose=false,))
     @test !result.solve.optimal
+end
+
+# A constant-current or ZIP wye load whose phase-neutral voltage has no
+# declared bound of its own. Terminal-to-ground limits (incl. neutral) and
+# exact source phasors still bound it; without those bounds the concave
+# voltage-law envelope has no secant and the load is shed for free.
+function _bfm_voltage_law_case(; at_source=false, law="constant_current")
+    terms = ["a", "b", "c", "n"]
+    line = Dict{String,Any}("bus_from" => "s", "bus_to" => "l",
+        "terminal_map_from" => terms, "terminal_map_to" => terms)
+    for i in 1:4, j in 1:4
+        line["R_series_$(i)_$(j)"] = i == j ? 0.20 : 0.05
+        line["X_series_$(i)_$(j)"] = i == j ? 0.40 : 0.15
+    end
+    load = Dict{String,Any}("bus" => at_source ? "s" : "l",
+        "terminal_map" => ["a", "n"], "configuration" => "WYE", "model" => law,
+        "v_nom" => [230.0], "p_nom" => [5_000.0], "q_nom" => [1_000.0])
+    law == "zip" && for prefix in ("alpha", "beta")
+        merge!(load, Dict(prefix * "_z" => [0.2], prefix * "_i" => [0.5],
+                          prefix * "_p" => [0.3]))
+    end
+    Dict{String,Any}(
+        "bus" => Dict(
+            "s" => Dict{String,Any}("terminal_names" => terms,
+                "perfectly_grounded_terminals" => ["n"]),
+            "l" => Dict{String,Any}("terminal_names" => terms,
+                "v_min" => [200.0, 200.0, 200.0, 0.0],
+                "v_max" => [253.0, 253.0, 253.0, 10.0])),
+        "line" => Dict("l1" => line), "load" => Dict("d" => load),
+        "voltage_source" => Dict("src" => Dict{String,Any}("bus" => "s",
+            "terminal_map" => terms, "configuration" => "WYE",
+            "v_magnitude" => [230.0, 230.0, 230.0, 0.0],
+            "v_angle" => [0.0, -2pi/3, 2pi/3, 0.0])))
+end
+
+@testset "Branch-flow SDP voltage-law envelopes use source and terminal bounds" begin
+    options = BranchFlowSDPOptions(objective=:source_import)
+    for at_source in (false, true), law in ("constant_current", "zip")
+        net = _bfm_voltage_law_case(; at_source, law)
+        result = solve_branch_flow_sdp(net; options, solver_options=(verbose=false,))
+        reference = solve_sdp_opf(net; options=SDPOptions(objective=:source_import),
+            solver_options=(verbose=false,))
+        @test result.solve.optimal
+        @test result.objective ≈ reference.objective rtol=1e-5
+        load_power = real(only(result.relaxed_powers[(:load, "d")]))
+        # Before the fix the load was shed: 0 W (I) or 2.5 kW (ZIP).
+        @test load_power > 4_500
+        # A fixed source phasor makes the voltage law exact.
+        at_source && @test load_power ≈ 5_000 rtol=1e-6
+    end
+
+    # The derived bounds must not cut off the exact AC optimum. IVRNLP needs a
+    # declared phase-neutral floor; 150 V is looser than the derived 190 V.
+    for law in ("constant_current", "zip")
+        net = _bfm_voltage_law_case(; law)
+        net["bus"]["l"]["vpn_min"] = [150.0, 150.0, 150.0]
+        bound = solve_branch_flow_sdp(net; options, solver_options=(verbose=false,))
+        exact = solve_opf(net, IVRNLP(objective=:source_import);
+            optimizer=Ipopt.Optimizer, solver_options=(print_level=0, tol=1e-10))
+        @test bound.solve.optimal
+        @test exact.solve.optimal
+        @test bound.objective <= exact.objective + 1e-3
+    end
 end

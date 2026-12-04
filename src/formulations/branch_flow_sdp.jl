@@ -790,6 +790,31 @@ function _bfm_voltage_range(net, bus, row::_SDPRow, source_pu, vb)
     sqrt(max(0.0, lo)), sqrt(hi)
 end
 
+# Squared-magnitude interval, in per unit, of a bus voltage map for load-law
+# envelopes. Each source is valid for every AC-feasible point: the exact
+# source phasor, declared bounds on the same map, and triangle/reverse-triangle
+# bounds from declared per-terminal ranges (e.g. phase-neutral from
+# terminal-to-ground limits). Without a finite upper bound, envelopes of
+# concave voltage laws have no secant and the load could be shed for free.
+function _bfm_load_voltage_range(net, bus, row::_SDPRow, source_pu, vb)
+    if haskey(source_pu, bus)
+        value = abs(sum((coefficient * source_pu[bus][position]
+                         for (position, coefficient) in row); init=0im))
+        return value^2, value^2
+    end
+    lo, hi = _bfm_load_range(net, bus, row, vb)
+    ranges = _bfm_terminal_voltage_ranges(net, bus, source_pu, vb) # volts
+    upper = sum((abs(c) * ranges[j][2] for (j, c) in row); init=0.0)
+    lower = maximum((abs(c) * ranges[j][1] -
+                     sum((abs(d) * ranges[i][2] for (i, d) in row if i != j); init=0.0)
+                     for (j, c) in row); init=0.0)
+    # Outward padding guards rounding in the derived sums only.
+    isfinite(upper) && (hi = min(hi, (upper * (1 + 1e-12) / vb)^2))
+    lower > 0 && isfinite(lower) && (lo = max(lo, (lower * (1 - 1e-12) / vb)^2))
+    lo <= hi || _bfm_refuse("load voltage bounds are inconsistent at bus/$bus")
+    lo, hi
+end
+
 function _bfm_shunt_current_bound(Y, row, voltage_ranges, zb)
     total = 0.0
     for column in axes(Y, 2)
@@ -802,7 +827,7 @@ function _bfm_shunt_current_bound(Y, row, voltage_ranges, zb)
     total
 end
 
-function _bfm_load_law!(model, net, id, data, device, D, W, powers, vb, sb)
+function _bfm_load_law!(model, net, id, data, device, D, W, powers, vb, sb, source_pu)
     n = length(powers)
     p = _bfm_vector(data, "p_nom", n, "load/$id")
     q = _bfm_vector(data, "q_nom", n, "load/$id")
@@ -816,7 +841,7 @@ function _bfm_load_law!(model, net, id, data, device, D, W, powers, vb, sb)
         row = _SDPRow(j => ComplexF64(D[k, j]) for j in axes(D, 2)
                       if !iszero(D[k, j]))
         x = real(_bfm_voltage_product(W, row, row)) * (vb / vn[k])^2
-        low, high = _bfm_load_range(net, device.bus, row, vb)
+        low, high = _bfm_load_voltage_range(net, device.bus, row, source_pu, vb)
         low *= (vb / vn[k])^2
         high *= (vb / vn[k])^2
         cache = Dict{Float64,Any}()
@@ -2113,7 +2138,7 @@ function build_branch_flow_sdp(input, optimizer=default_sdp_optimizer();
                 _bfm_live_positions(net, device.bus))
             component_blocks[(:load, String(id))] = local_moment.block
             _bfm_load_law!(model, net, String(id), load, device, D, W,
-                local_moment.power, vb, sb)
+                local_moment.power, vb, sb, source_pu)
             append!(s, local_moment.power)
             terminal = local_moment.terminal
             push!(component_records, (; family=:load, id=String(id), bus=device.bus,
