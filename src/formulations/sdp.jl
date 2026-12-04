@@ -374,7 +374,7 @@ function build_sdp_opf(input, optimizer=default_sdp_optimizer(); options::SDPOpt
                     end
                 end
             end
-            if _soc === nothing && options.port_rlt &&
+            if options.port_rlt &&
                family in (:generator,:voltage_source)
                 pl,pu=boxes[:p];ql,qu=boxes[:q]
                 if all(x->x!==nothing,(pl,pu,ql,qu))

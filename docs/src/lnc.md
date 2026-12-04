@@ -152,7 +152,7 @@ interval-arithmetic or rigorous numerical certificate.
 
 ## Operational-box voltage-current cuts
 
-`port_rlt=true` (the default in both SDP formulations) derives an additional
+`port_rlt=true` (the default in `IVRSDP`, `IVRSOC` and `BranchFlowSDP`) derives an additional
 pair of RLT/LNC inequalities for a dispatch channel only when its physical
 voltage and complete P/Q box prove the necessary domain. Let
 
@@ -175,7 +175,8 @@ The generic LNC primitive is applied to the voltage-current product using this
 magnitude domain and the derived angle sector. These are not nominal-power-factor
 assumptions: boxes containing the origin, missing voltage bounds, nonfinite
 boxes, or sectors not narrower than π are skipped. `IVRSDP` applies the cuts in
-its global current-voltage lift. `BranchFlowSDP` applies them to non-source
+its global current-voltage lift, and `IVRSOC` applies the same linear cuts to the
+same lifted products. `BranchFlowSDP` applies them to non-source
 dispatch component blocks; a fixed-voltage source already has an exact linear
 current-to-power map and needs no extra local lift. Set `port_rlt=false` for an
 ablation. Applied and skipped candidates are listed under

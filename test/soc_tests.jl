@@ -233,3 +233,28 @@ end
     @test d[:basis_structural_components]==2
     @test N ≈ reference
 end
+
+isdefined(@__MODULE__, :_L3F_FIXTURES_LOADED) || include("lindist3flow_fixtures.jl")
+
+@testset "SOC applies operational-box port RLT cuts" begin
+    net=_l3f_case(generator=true)
+    generator=net["generator"]["pv"]
+    generator["p_min"]=[12_000.0];generator["p_max"]=[15_000.0]
+    generator["q_min"]=[1_000.0];generator["q_max"]=[2_000.0]
+    generator["i_max"]=[100.0]
+    with_cuts=build_opf(net,IVRSOC(objective=:source_import,port_rlt=true))
+    without_cuts=build_opf(net,IVRSOC(objective=:source_import,port_rlt=false))
+    applied=filter(d->d.status==:applied,
+        with_cuts.electrical.numerical_diagnostics[:port_rlt_diagnostics])
+    @test any(d->d.id=="generator/pv/1",applied)
+    @test isempty(without_cuts.electrical.numerical_diagnostics[:port_rlt_diagnostics])
+    @test num_constraints(with_cuts.model;count_variable_in_set_constraints=true) >
+          num_constraints(without_cuts.model;count_variable_in_set_constraints=true)
+    @test no_psd(with_cuts.model)
+    # Same valid cuts on a larger feasible set: SOC must not exceed SDP.
+    soc=solve_soc_opf(with_cuts;solver_options=(verbose=false,))
+    sdp=solve_sdp_opf(net;options=SDPOptions(objective=:source_import,port_rlt=true),
+        solver_options=(verbose=false,))
+    @test soc.solve.optimal && sdp.solve.optimal
+    @test soc.objective <= sdp.objective + 1e-6*max(1,abs(sdp.objective))
+end
