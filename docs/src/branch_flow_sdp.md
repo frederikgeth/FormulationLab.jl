@@ -415,7 +415,9 @@ Without a finite upper bound, a concave law (``0<a<1``) has no secant. The
 relaxation could then shed the load for free.
 
 Bounds are not yet propagated along lines. A load bus with no declared
-limits may still lack a secant. An all-impedance ZIP law or exponent-two law is recognized
+limits may still lack a secant. Skipped secants are listed in
+`numerical_diagnostics[:load_envelope_secant_diagnostics]` (see
+[static components](sdp_static.md)). An all-impedance ZIP law or exponent-two law is recognized
 and stamped with the exact affine admittance instead.
 
 For example, a three-terminal delta ordered ``a,b,c`` uses

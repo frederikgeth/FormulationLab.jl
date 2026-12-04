@@ -827,7 +827,8 @@ function _bfm_shunt_current_bound(Y, row, voltage_ranges, zb)
     total
 end
 
-function _bfm_load_law!(model, net, id, data, device, D, W, powers, vb, sb, source_pu)
+function _bfm_load_law!(model, net, id, data, device, D, W, powers, vb, sb, source_pu;
+                        skipped_secants=nothing)
     n = length(powers)
     p = _bfm_vector(data, "p_nom", n, "load/$id")
     q = _bfm_vector(data, "q_nom", n, "load/$id")
@@ -845,8 +846,10 @@ function _bfm_load_law!(model, net, id, data, device, D, W, powers, vb, sb, sour
         low *= (vb / vn[k])^2
         high *= (vb / vn[k])^2
         cache = Dict{Float64,Any}()
+        skip = skipped_secants === nothing ? nothing :
+            (a, lo, hi) -> push!(skipped_secants, _sdp_envelope_skip_record(id, k, a, lo, hi))
         power(a) = get!(cache, Float64(a)) do
-            _sdp_power_envelope!(model, x, Float64(a), low, high)
+            _sdp_power_envelope!(model, x, Float64(a), low, high; on_skip=skip)
         end
         rhs = if law == "constant_power"
             (1.0, 1.0)
@@ -1971,6 +1974,7 @@ function build_branch_flow_sdp(input, optimizer=default_sdp_optimizer();
 
     objective = JuMP.AffExpr(0.0)
     port_rlt_diagnostics = NamedTuple[]
+    load_envelope_secant_diagnostics = NamedTuple[]
     function add_dispatch!(family, id, data, device)
         bus = device.bus
         layout = _bfm_dispatch_layout(device, "$family/$id")
@@ -2155,7 +2159,8 @@ function build_branch_flow_sdp(input, optimizer=default_sdp_optimizer();
                 _bfm_live_positions(net, device.bus))
             component_blocks[(:load, String(id))] = local_moment.block
             _bfm_load_law!(model, net, String(id), load, device, D, W,
-                local_moment.power, vb, sb, source_pu)
+                local_moment.power, vb, sb, source_pu;
+                skipped_secants=load_envelope_secant_diagnostics)
             append!(s, local_moment.power)
             terminal = local_moment.terminal
             push!(component_records, (; family=:load, id=String(id), bus=device.bus,
@@ -2305,6 +2310,7 @@ function build_branch_flow_sdp(input, optimizer=default_sdp_optimizer();
         :device_bound_diagnostics => device_bound_diagnostics,
         :implied_current_limits => options.implied_current_limits,
         :port_rlt_diagnostics => port_rlt_diagnostics,
+        :load_envelope_secant_diagnostics => load_envelope_secant_diagnostics,
         :component_block_count => length(component_blocks),
         :matrix_kcl_entries => matrix_kcl_count,
         :global_voltage_closure => voltage_global !== nothing,

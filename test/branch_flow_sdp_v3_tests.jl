@@ -718,3 +718,27 @@ end
         @test result.solve.termination_status == "INFEASIBLE"
     end
 end
+
+@testset "Skipped load-envelope secants are diagnosed in both SDP formulations" begin
+    bounded = _bfm_voltage_law_case()
+    unbounded = _bfm_voltage_law_case()
+    for key in ("v_min", "v_max")
+        delete!(unbounded["bus"]["l"], key)
+    end
+    for (net, expect_skip) in ((bounded, false), (unbounded, true))
+        bfm = build_branch_flow_sdp(net)
+        ivr = build_sdp_opf(net, nothing)
+        for records in (bfm.numerical_diagnostics[:load_envelope_secant_diagnostics],
+                        ivr.numerical_diagnostics[:load_envelope_secant_diagnostics])
+            if expect_skip
+                record = only(records)
+                @test record.load == "d" && record.channel == 1
+                @test record.exponent == 0.5
+                @test record.consequence == :factor_can_drop_to_zero
+                @test !isfinite(last(record.squared_voltage_range))
+            else
+                @test isempty(records)
+            end
+        end
+    end
+end

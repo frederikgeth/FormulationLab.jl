@@ -205,7 +205,11 @@ end
 
 # Outer convex envelope of t=x^a. Chords are used only with finite engineering
 # bounds; the global epigraph/hypograph remains valid without an upper bound.
-function _sdp_power_envelope!(model,x,a,lo,hi)
+#
+# `on_skip(a,lo,hi)` is called when the chord cannot be added. For 0<a<1 the
+# missing chord is the LOWER side of t, so a minimizing objective can reduce
+# the voltage-law factor (shed load) down to zero.
+function _sdp_power_envelope!(model,x,a,lo,hi;on_skip=nothing)
     a==0 && return 1.0
     a==1 && return x
     t=@variable(model,lower_bound=0)
@@ -224,8 +228,19 @@ function _sdp_power_envelope!(model,x,a,lo,hi)
             chord=lo^a+(hi^a-lo^a)/(hi-lo)*(x-lo)
             0<a<1 ? @constraint(model,t>=chord) : @constraint(model,t<=chord)
         end
+    elseif on_skip!==nothing
+        on_skip(a,lo,hi)
     end
     t
+end
+
+# One diagnostic record per load channel and exponent whose envelope secant
+# was skipped. `consequence` names the unbounded side of the voltage law.
+function _sdp_envelope_skip_record(id,k,a,lo,hi)
+    (;load=String(id),channel=k,exponent=a,squared_voltage_range=(lo,hi),
+      consequence=0<a<1 ? :factor_can_drop_to_zero : :factor_unbounded_above,
+      reason=isfinite(hi) ? "zero lower voltage bound with negative exponent" :
+          "no finite upper voltage bound")
 end
 function _sdp_load_range(net,b,u,terminal_rows,vb)
     lo=0.0;hi=Inf
@@ -245,7 +260,8 @@ function _sdp_load_range(net,b,u,terminal_rows,vb)
     lo<=hi || _sdp_refuse("inconsistent load voltage bounds")
     lo,hi
 end
-function _sdp_load_law!(model,net,id,d,v,s,lift,terminal_rows,vb,sb;voltage_range=nothing)
+function _sdp_load_law!(model,net,id,d,v,s,lift,terminal_rows,vb,sb;voltage_range=nothing,
+                        skipped_secants=nothing)
     n=length(v);p=_sdp_vector(d,"p_nom",n);q=_sdp_vector(d,"q_nom",n)
     law=lowercase(get(d,"model","constant_power"))
     _sdp_is_impedance_load(d) && return # already enforced as a linear current law
@@ -266,7 +282,9 @@ function _sdp_load_law!(model,net,id,d,v,s,lift,terminal_rows,vb,sb;voltage_rang
         end
         low*=(vb/vn[k])^2;high*=(vb/vn[k])^2
         cache=Dict{Float64,Any}()
-        power(a)=get!(cache,Float64(a)) do;_sdp_power_envelope!(model,x,Float64(a),low,high);end
+        skip=skipped_secants===nothing ? nothing :
+            (a,lo,hi)->push!(skipped_secants,_sdp_envelope_skip_record(id,k,a,lo,hi))
+        power(a)=get!(cache,Float64(a)) do;_sdp_power_envelope!(model,x,Float64(a),low,high;on_skip=skip);end
         rhs = if law=="constant_power"
             (1.0,1.0)
         elseif law=="constant_current"
