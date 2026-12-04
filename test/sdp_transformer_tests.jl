@@ -132,3 +132,33 @@ end
     @test r.voltage_candidate[("t","p")] ≈ v rtol=3e-5
     @test r.objective ≈ real(230conj(y*v/n+0.002*230)) rtol=3e-6
 end
+
+# The two-winding plan scales from-side leakage by tap² in the physical frame;
+# n_winding divides U₁ by T₁=τ and multiplies currents by T₁. Both refer the
+# same nominal-frame impedance, Z_sc,f = τ²Z_f + (N₀τ)²Z_t. Pin the equivalence.
+@testset "Two-winding and n_winding tap referral agree" begin
+    zf=complex(0.08,0.30);zt=complex(0.02,0.07);n0=230.0/115.0
+    y=complex(0.8,-0.3)
+    for tap in (0.95,1.0,1.07)
+        two=_sdp_tx_case("single_phase";tap)
+        merge!(two["transformer"]["single_phase"]["tx"],Dict(
+            "r_series_from"=>real(zf),"x_series_from"=>imag(zf),
+            "r_series_to"=>real(zt),"x_series_to"=>imag(zt)))
+        _sdp_zload!(two,"z",["p","n"],y)
+        multi=deepcopy(two)
+        delete!(multi["transformer"],"single_phase")
+        winding(bus,v,r,t)=Dict{String,Any}("bus"=>bus,"terminal_map"=>["p","n"],
+            "configuration"=>"WYE","v_nom"=>v,"r_winding"=>r,"tap_ratio"=>t)
+        multi["transformer"]["n_winding"]=Dict("tx"=>Dict{String,Any}(
+            "windings"=>[winding("f",230.0,real(zf),tap),winding("t",115.0,real(zt),1.0)],
+            "x_sc"=>Dict("1_2"=>imag(zf)+n0^2*imag(zt))))
+        a=_tx_solve(two);b=_tx_solve(multi)
+        @test a.solve.optimal && b.solve.optimal
+        @test a.voltage_candidate[("t","p")] ≈ b.voltage_candidate[("t","p")] rtol=1e-6
+        @test a.objective ≈ b.objective rtol=1e-6
+        # Closed form: ideal ratio N₀τ behind Z_sc referred to the input.
+        zsc=tap^2*zf+(n0*tap)^2*zt;zl=1/y # _sdp_zload! stamps admittance y (S)
+        vin=230.0*(n0*tap)^2*zl/((n0*tap)^2*zl+zsc)
+        @test a.voltage_candidate[("t","p")] ≈ vin/(n0*tap) rtol=3e-5
+    end
+end

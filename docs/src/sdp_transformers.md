@@ -221,6 +221,11 @@ U_1^w/T_1-U_i^w/T_i+
 \sum_{k=2}^n Z_B[i-1,k-1]\widetilde J_k=0,\quad i\ge2.
 ```
 
+Taps therefore leave the nominal-frame impedances unchanged. Referred to winding
+1's physical side, a two-winding unit gives ``T_1^2(Z_1+n_2^{-2}Z_2)``, which is the
+two-winding plan's ``\tau^2Z_{f,0}+(N_0\tau)^2Z_{t,0}``. Both models are the same
+referral; a test pins this equivalence at off-nominal taps.
+
 The full matrix is retained, including non-star four-or-more-winding couplings.
 No matrix inversion or independent star fit is used. Negative resistances and
 materially indefinite leakage-reactance matrices are rejected. Singular/zero
