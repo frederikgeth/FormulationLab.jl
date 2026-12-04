@@ -2095,6 +2095,23 @@ function build_branch_flow_sdp(input, optimizer=default_sdp_optimizer();
                     real(gram[position, position]) <= (imax[k] / ib)^2)
             end
         end
+        # A complete terminal-map i_max also rates the return terminals of a
+        # wye or two-terminal device (e.g. the neutral, carrying -ΣJ), as in
+        # IVRSDP and the AC validator. Phase terminals carry their coil
+        # current and are already rated above.
+        raw_imax = get(data, "i_max", nothing)
+        if !delta_terminal && device.configuration != "DELTA" &&
+           raw_imax isa AbstractVector && length(raw_imax) == device.terminal_count
+            terminal_gram = transpose(D) * local_moment.J * D
+            for t in setdiff(1:device.terminal_count, device.channel_positions)
+                limit = Float64(raw_imax[t])
+                isfinite(limit) && limit >= 0 ||
+                    _bfm_refuse("$family/$id has an invalid current limit")
+                position = terminal_positions[t]
+                @constraint(model,
+                    real(terminal_gram[position, position]) <= (limit / ib)^2)
+            end
+        end
         powers[(Symbol(family), String(id))] = s
         _bfm_add_matrix!(balance[bus], terminal, -1)
         priced = data

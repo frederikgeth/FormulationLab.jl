@@ -336,6 +336,11 @@ terminal currents. A complete terminal-map array covers every terminal, includin
 neutral; a phase-channel array covers the phase terminals. A scalar `i_max`
 rates every terminal. Reported source powers have one entry per terminal.
 
+A wye or two-terminal generator's `i_max` follows the same arity rule as the
+validator. A phase-channel array rates the coil currents. A complete
+terminal-map array also rates each return terminal on the diagonal of the
+terminal Gram ``D_d^TJ_dD_d``; a neutral carries ``-\sum_k J_{d,k}``.
+
 Columns belonging to perfectly grounded terminals are omitted because the
 ideal earth current is free, matching the AC validator's KCL convention. The
 root voltage Gram is prescribed and rank one, so one nonzero root-voltage row

@@ -667,3 +667,54 @@ end
         @test bound.objective <= exact.objective + 1e-3
     end
 end
+
+# Wye and two-terminal generators with a complete terminal-map current
+# rating. The return (neutral) terminal carries -ΣJ and must be rated too.
+function _bfm_neutral_rating_case(neutral_imax; single_phase=false)
+    terms = ["a", "b", "c", "n"]
+    line = Dict{String,Any}("bus_from" => "s", "bus_to" => "g",
+        "terminal_map_from" => terms, "terminal_map_to" => terms)
+    for i in 1:4, j in 1:4
+        line["R_series_$(i)_$(j)"] = i == j ? 0.20 : 0.05
+        line["X_series_$(i)_$(j)"] = i == j ? 0.40 : 0.15
+    end
+    gen = single_phase ?
+        Dict{String,Any}("bus" => "g", "terminal_map" => ["a", "n"],
+            "configuration" => "SINGLE_PHASE",
+            "p_min" => [4_000.0], "p_max" => [4_000.0],
+            "q_min" => [0.0], "q_max" => [0.0], "i_max" => [100.0, neutral_imax]) :
+        Dict{String,Any}("bus" => "g", "terminal_map" => terms, "configuration" => "WYE",
+            "p_min" => [6_000.0, 1_000.0, 0.0], "p_max" => [6_000.0, 1_000.0, 0.0],
+            "q_min" => zeros(3), "q_max" => zeros(3),
+            "i_max" => [100.0, 100.0, 100.0, neutral_imax])
+    grounded = Dict{String,Any}("terminal_names" => terms,
+        "perfectly_grounded_terminals" => ["n"])
+    Dict{String,Any}(
+        "bus" => Dict("s" => grounded, "g" => copy(grounded)),
+        "line" => Dict("l1" => line), "generator" => Dict("gen" => gen),
+        "voltage_source" => Dict("src" => Dict{String,Any}("bus" => "s",
+            "terminal_map" => terms, "configuration" => "WYE",
+            "v_magnitude" => [230.0, 230.0, 230.0, 0.0],
+            "v_angle" => [0.0, -2pi/3, 2pi/3, 0.0])))
+end
+
+@testset "Branch-flow SDP rates generator neutral terminals" begin
+    options = BranchFlowSDPOptions(objective=:source_import)
+    for single_phase in (false, true)
+        # Neutral currents are about 23.5 A (wye) and 17.2 A (single phase).
+        loose = _bfm_neutral_rating_case(100.0; single_phase)
+        result = solve_branch_flow_sdp(loose; options, solver_options=(verbose=false,))
+        reference = solve_sdp_opf(loose; options=SDPOptions(objective=:source_import),
+            solver_options=(verbose=false,))
+        @test result.solve.optimal
+        @test result.objective ≈ reference.objective rtol=1e-6
+        @test physical_residuals(loose, ACPoint(
+            voltage=result.voltage_candidate, currents=result.current_candidate);
+            atol=(voltage=1e-3, current=1e-3, power=0.1)).passed
+
+        tight = _bfm_neutral_rating_case(5.0; single_phase)
+        result = solve_branch_flow_sdp(tight; options, solver_options=(verbose=false,))
+        @test !result.solve.optimal
+        @test result.solve.termination_status == "INFEASIBLE"
+    end
+end
