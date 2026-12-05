@@ -35,6 +35,20 @@ end
     @test _FLOA._oa_violation([0.5,0.0,0.0],MOI.RotatedSecondOrderCone(3))==0
 end
 
+@testset "IVROA exact grounds" begin
+    net=linivr_case(segments=2,ground=1e-9)   # earth shunts of 1e9 S on every neutral
+    net["shunt"]["soft"]=Dict("bus"=>"b1","terminal_map"=>["n"],"G_1_1"=>10.0)
+    g,rep=oa_exact_grounds(net)
+    @test length(rep)==2 && all(r->r.admittance_S>=1e6,rep)
+    @test haskey(g["shunt"],"soft") && !any(startswith("earth"),keys(g["shunt"]))
+    @test "n" in g["bus"]["b1"]["perfectly_grounded_terminals"]
+    @test haskey(net["shunt"],"earth1")          # the input is not modified
+    # The exact and relaxed models stay consistent on the grounded network.
+    ub,point=_oa_reference(g,1e4)
+    b=build_ivr_oa_opf(g,Clarabel.Optimizer;options=OAOptions(ivr=_oa_ivr(1e4)))
+    @test isempty(oa_containment_report(b,point;atol=1e-6))
+end
+
 @testset "IVROA options" begin
     f=IVROA(s_base=1e4,objective=:source_import,families=[:network_rlt])
     @test f.options.ivr.s_base==1e4 && f.options.ivr.lifting==:powers

@@ -172,6 +172,37 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
     8 threads and a 900 s limit certifies 1.8% in 137 s (single-threaded with a
     120 s limit: 11%). The default configuration stalls there.
 
+11. **Exact grounds and the cone paradox** (after the literature review).
+    ENWL feeders earth the source neutral through a shunt of B = −1e10 S.
+    `oa_exact_grounds(net)` replaces such shunts with perfect grounds, so the
+    coordinate and its KCL row disappear. It is a preprocessing step, so the
+    exact reference and the relaxation see the same network. It speeds up
+    and slightly tightens the line-cone runs (e.g. 0.55% → 0.25% certified,
+    54 s → 13 s on `network_19_Feeder_4`).
+
+    It does **not** explain why adding cones can lower the reported bound.
+    In those runs Mosek returns OPTIMAL points that violate hundreds of lifted
+    RLT equalities by O(1). These are duplicated (anti-parallel) rows that
+    Mosek's presolve mishandles. Removing dependent rows by QR made things
+    worse (it also drops nearly-but-not-exactly dependent rows: 1554% on one
+    feeder), so it stays off. The x–X coupling rows of `:power_cone` are now
+    optional (`power_cone_xlink`, default off). They add real strength with line
+    cones (2.5% vs 4.1% on `network_13_Feeder_1`) and are kept in that
+    configuration. The certified bound remains the safeguard: these OPTIMAL
+    results are weak but still valid bounds.
+
+    Panels with exact grounds (`oa_panel_*_exactground_2026-12-05.md`, one thread,
+    120 s): the portfolio certifies 0.00002–0.6% on 8 of 9 small feeders (2.5% on
+    `network_13_Feeder_1`), plus:
+    - 1.3% at 178 buses, 0.59% at 241, 0.29% and 0.19% at 907;
+    - 4.7% at 538 buses, single-threaded (was 11–22%).
+
+    `network_19_Feeder_4` improved from 0.91% to 0.19%. Two small feeders lost a
+    little: 0.088% → 0.17% and 0.26% → 0.34%. IVRSOC also changes with exact
+    grounds: it now solves the 140-bus feeder cleanly at 0.29% (ours 0.60%),
+    and stays weaker at 36 and 45 buses (0.89% and 0.72% vs our 0.17% and
+    0.34%).
+
 ## Cones and solvers
 
 `cones=:auto` uses rotated cones and PSD blocks with a conic solver (Clarabel).

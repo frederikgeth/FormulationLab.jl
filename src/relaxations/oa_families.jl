@@ -32,11 +32,17 @@ function _oa_mccormick!(ctx,X,f,g,bf,bg,family;square=false)
         lf,uf=_oa_widen(ctx,bf...)
         _oa_sqle!(ctx,[_oa_free(f)],X,family;label="square")
         _oa_finite(lf,uf) || return
+        uf-lf<=1e-6*(1+max(abs(lf),abs(uf))) && (_oa_count!(ctx,:mccormick_skipped_degenerate);return)
         JuMP.@constraint(m,X<=(lf+uf)*f-lf*uf);_oa_count!(ctx,family)
         return
     end
     lf,uf=_oa_widen(ctx,bf...);lg,ug=_oa_widen(ctx,bg...)
     _oa_finite(lf,uf) && _oa_finite(lg,ug) || return
+    # A (nearly) collapsed factor box turns the envelope into a pair of almost
+    # opposite rows, an implicit near-equality that made Mosek return
+    # "OPTIMAL" points violating rows by O(1). Skipping it is valid (weaker).
+    degenerate(l,u)=u-l<=1e-6*(1+max(abs(l),abs(u)))
+    (degenerate(lf,uf) || degenerate(lg,ug)) && (_oa_count!(ctx,:mccormick_skipped_degenerate);return)
     JuMP.@constraint(m,X>=lf*g+lg*f-lf*lg)
     JuMP.@constraint(m,X>=uf*g+ug*f-uf*ug)
     JuMP.@constraint(m,X<=uf*g+lg*f-uf*lg)
@@ -110,8 +116,12 @@ function _oa_family_power_cone!(ctx)
         _oa_is_power(c) || continue
         w=_oa_w(L,c);l=_oa_l(L,c)
         _oa_rsoc!(ctx,w,l,[_oa_p(L,c),_oa_q(L,c)],:power_cone;label=c.label)
-        _oa_sqle!(ctx,[_oa_free(c.ur),_oa_free(c.ui)],w,:power_cone;label=c.label*"/w")
-        _oa_sqle!(ctx,[_oa_free(c.ir),_oa_free(c.ii)],l,:power_cone;label=c.label*"/l")
+        # Optional x–X coupling rows w ≥ |u(x)|², l ≥ |i(x)|²: valid, but they mix the raw
+        # coordinate scale with the lifted-moment scale and degraded dual quality in panels.
+        if get(ctx.settings,:power_cone_xlink,false)
+            _oa_sqle!(ctx,[_oa_free(c.ur),_oa_free(c.ui)],w,:power_cone;label=c.label*"/w")
+            _oa_sqle!(ctx,[_oa_free(c.ir),_oa_free(c.ii)],l,:power_cone;label=c.label*"/l")
+        end
     end
 end
 

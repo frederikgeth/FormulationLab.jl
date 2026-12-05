@@ -25,6 +25,18 @@ _oa_obbt_options(s)=s==:clarabel ? (verbose=false,time_limit=30.0) :
 # near-optimal; only OPTIMAL (conic) / LOCALLY_SOLVED (NLP estimate) are "clean".
 const OA_NEAR=("OPTIMAL","ALMOST_OPTIMAL","SLOW_PROGRESS","LOCALLY_SOLVED","ALMOST_LOCALLY_SOLVED")
 
+# Exact grounding of near-ideal earthing shunts (OA_EXACT_GROUNDS=0 disables).
+# The exact reference and every relaxation are built from the same network.
+const OA_EXACT_GROUNDS=get(ENV,"OA_EXACT_GROUNDS","1")=="1"
+function _oa_prepare(path)
+    net,sb,changes,prov=prepare_case(path)
+    if OA_EXACT_GROUNDS
+        net,rep=oa_exact_grounds(net)
+        for r in rep;push!(changes,"exact ground: shunt $(r.shunt) at $(r.bus)/$(r.terminal) ($(r.admittance_S) S)");end
+    end
+    net,sb,changes,prov
+end
+
 function oa_case(net,sb,configs;soc=false,containment_limit=20_000)
     row=Dict{String,Any}()
     ivr=IVRNLPOptions(lifting=:powers,transformer_scaling=:nominal,ground_scaling=:voltage,s_base=sb,objective=:source_import)
@@ -105,14 +117,15 @@ function run_oa_panel(manifest,output;configs=OA_DEFAULT_PANEL,max_buses=600,soc
     cases=JSON3.read(read(manifest,String),Vector{Dict{String,Any}})
     data=Dict("julia"=>string(VERSION),"ipopt"=>string(pkgversion(Ipopt)),"clarabel"=>string(pkgversion(Clarabel)),
         "formulationlab_revision"=>readchomp(`git rev-parse HEAD`),"time_limit_seconds"=>OA_TIME_LIMIT,
+        "exact_grounds"=>OA_EXACT_GROUNDS,
         "configs"=>Dict(n=>Dict("families"=>OA_CONFIGS[n].families,"bounds"=>OA_CONFIGS[n].bounds,
             "solver"=>OA_CONFIGS[n].solver,"extra"=>Dict(string(k)=>string(v) for (k,v) in pairs(OA_CONFIGS[n].extra))) for n in configs),
         "cases"=>Any[])
     save()=open(io->JSON3.write(io,finite(data)),output,"w")
     # Warm up compilation on the smallest case.
-    warm,sb,_,_=prepare_case(first(cases)["path"]);oa_case(warm,sb,configs)
+    warm,sb,_,_=_oa_prepare(first(cases)["path"]);oa_case(warm,sb,configs)
     for c in cases
-        net,sb,changes,_=try prepare_case(c["path"]) catch e
+        net,sb,changes,_=try _oa_prepare(c["path"]) catch e
             push!(data["cases"],merge(c,Dict("input_error"=>sprint(showerror,e)[1:min(end,300)])));save();continue
         end
         length(net["bus"])>max_buses && continue

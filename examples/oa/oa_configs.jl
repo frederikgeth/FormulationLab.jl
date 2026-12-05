@@ -44,7 +44,7 @@ const OA_CONFIGS=Dict{String,NamedTuple}(
     "default/clar"             => _cfg([:network_rlt,:minor,:rlt],:clarabel),
     # Physical voltage–current cones on every line end (IVRSOC's "physical projections").
     "default+linecone/mosek"   => _cfg([:network_rlt,:minor,:rlt,:power_cone],:mosek;
-        extra=(power_channels=[:load,:generator,:voltage_source,:ibr,:ibr_internal,:line_from,:line_to],)),
+        extra=(power_channels=[:load,:generator,:voltage_source,:ibr,:ibr_internal,:line_from,:line_to],power_cone_xlink=true)),
     # Presolve / coordinate ablations on core+local.
     "full/declared/mosek"      => _cfg([OA_CORE;OA_LOCAL],:mosek;bounds=[:declared]),
     "full/noframe/mosek"       => _cfg([OA_CORE;OA_LOCAL],:mosek;extra=(frames=:none,)),

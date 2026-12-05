@@ -72,6 +72,7 @@ Base.@kwdef struct OAOptions
     alias_max_terms::Int=2
     alias_max_fill::Int=typemax(Int)
     cone_smoothing::Float64=1e-6
+    power_cone_xlink::Bool=false
 end
 
 function _oa_check(o::OAOptions)
@@ -214,7 +215,7 @@ function _oa_assemble(input,optimizer,options::OAOptions,B::OABounds;conic::Bool
     stats=_oa_lift_model!(L,options;conic)
     ctx=_OAContext(model,exact,L,B,channels,conic,options.margin,Dict{Symbol,Int}(),
         Dict{Symbol,Any}(:kcl_multipliers=>options.kcl_multipliers,:row_multipliers=>options.row_multipliers,
-            :rlt_presolve=>options.rlt_presolve),
+            :rlt_presolve=>options.rlt_presolve,:power_cone_xlink=>options.power_cone_xlink),
         conic ? :conic : options.cones==:auto ? :smooth : options.cones,options.cone_smoothing)
     for f in OA_FAMILIES
         f in options.families && _OA_FAMILY_FUNCTIONS[f](ctx)
