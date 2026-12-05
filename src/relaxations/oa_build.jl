@@ -1,0 +1,374 @@
+# Assembly, bound pipeline orchestration, OBBT and solving of IVROA.
+
+"""
+    OAOptions(; kwargs...)
+
+Configuration of the exact-network outer approximation (`IVROA`).
+
+The exact IVR model (`ivr`, an `IVRNLPOptions`) supplies variables, linear
+circuit rows, objective and physical limits unchanged. Every nonconvex
+quadratic row is replaced by its lifted linear image in moments `X ≈ x x'`;
+convex rows are kept and (with `lift_convex`) also lifted. Strength then comes
+from independent switches:
+
+- `families`: subset of `OA_FAMILIES`
+  - `:network_rlt` lifted circuit consistency (KCL × voltages, rows × own
+    currents); `kcl_multipliers` = `:bus` or `:terminal`, `row_multipliers` =
+    `:support` (all row coordinates) or `:currents`; `rlt_presolve=:qr` drops
+    linearly dependent lifted rows (`:none` keeps them)
+- `fix_zero_variables`: fix variables whose bound interval has collapsed
+- `homogenize`: keep fixed source-voltage coordinates as lifted coordinates
+  with known moments, so source power and Tellegen's balance live in moment
+  space (as in SDP/IVRSOC) instead of coupling linear x to lifted X
+- `aliasing`: lift only representatives after sparse affine elimination of
+  equality rows with at most `alias_max_terms` terms (fill capped by
+  `alias_max_fill`); removes cones that are tight at every feasible point
+  - `:rlt` factor McCormick/RLT on rotated channel coordinates
+  - `:power_cone` per-channel `|s|² ≤ |u|²|i|²`
+  - `:cp_secant` constant-power chord `l ≤ |s|²/w`
+  - `:sector` annular-sector hull cuts (chord, wedge, lifted magnitude secant)
+  - `:complex_minor` complex 2×2 minors over complex coordinate pairs
+  - `:minor` real pairwise minors over lifted products (weaker, larger)
+  - `:local_psd` per-channel 5×5 moment PSD (conic solvers only)
+  - `:mccormick` monomial McCormick on every lifted product
+- `bounds`: ordered stages from `(:declared, :propagate, :obbt)`
+- `frames`: channel reference angles, `:start` (exact model start point),
+  `:point` (`frame_point`, variable index => value), or `:none`
+- `power_channels`: device families whose products are treated as channels;
+  add `:limits` for lifted equipment-power limits
+- `obbt_targets`: `:voltage`, `:current`, or `:all` channel coordinates
+- `obbt_cutoff`: objective upper bound (model units) for optimality-based
+  tightening; `nothing` gives feasibility-based OBBT only
+- `cones`: `:auto` (conic if the optimizer supports cones, else `:smooth`),
+  `:conic`, `:smooth` (ε-smoothed convex rows, `cone_smoothing`, still an
+  outer approximation) or `:quadratic` (Σt² ≤ wl rows, degenerate at apexes)
+"""
+Base.@kwdef struct OAOptions
+    ivr::IVRNLPOptions=IVRNLPOptions(lifting=:powers)
+    families::Vector{Symbol}=[:network_rlt,:complex_minor,:rlt,:power_cone,:cp_secant,:sector]
+    bounds::Vector{Symbol}=[:declared,:propagate]
+    frames::Symbol=:start
+    frame_point::Dict{Int,Float64}=Dict{Int,Float64}()
+    power_channels::Vector{Symbol}=[:load,:generator,:voltage_source,:ibr,:ibr_internal]
+    lift_convex::Bool=true
+    margin::Float64=1e-7
+    propagation_passes::Int=4
+    fbbt_sweeps::Int=30
+    obbt_rounds::Int=1
+    obbt_targets::Symbol=:voltage
+    obbt_cutoff::Union{Nothing,Float64}=nothing
+    obbt_time_limit::Float64=Inf
+    obbt_solver_options::Any=()
+    cones::Symbol=:auto
+    kcl_multipliers::Symbol=:bus
+    row_multipliers::Symbol=:support
+    rlt_presolve::Symbol=:none
+    fix_zero_variables::Bool=true
+    aliasing::Bool=true
+    homogenize::Bool=false
+    alias_max_terms::Int=2
+    alias_max_fill::Int=typemax(Int)
+    cone_smoothing::Float64=1e-6
+end
+
+function _oa_check(o::OAOptions)
+    for f in o.families;f in OA_FAMILIES || throw(ArgumentError("unknown OA family :$f"));end
+    for b in o.bounds;b in (:declared,:propagate,:obbt) || throw(ArgumentError("unknown OA bound stage :$b"));end
+    o.frames in (:start,:point,:none) || throw(ArgumentError("unknown OA frames :$(o.frames)"))
+    o.obbt_targets in (:voltage,:current,:all) || throw(ArgumentError("unknown OBBT targets :$(o.obbt_targets)"))
+    o.cones in (:auto,:conic,:quadratic,:smooth) || throw(ArgumentError("unknown cones mode :$(o.cones)"))
+    o.ivr.lifting==:off && throw(ArgumentError("IVROA requires power lifting (ivr lifting != :off) to keep limits quadratic"))
+    o
+end
+
+"""
+    IVROA(; families, bounds, frames, ..., ivr_kwargs...)
+
+Exact-network outer approximation: the linear IVR circuit is kept exactly and
+only device/limit products are relaxed. See `OAOptions`. Keywords that are not
+`OAOptions` fields are passed to `IVRNLPOptions` (e.g. `s_base`, `objective`).
+"""
+struct IVROA <: AbstractFormulation
+    options::OAOptions
+end
+function IVROA(;kwargs...)
+    oa=Dict{Symbol,Any}();ivr=Dict{Symbol,Any}(:lifting=>:powers)
+    for (k,v) in kwargs
+        k in fieldnames(OAOptions) ? (oa[k]=v) : (ivr[k]=v)
+    end
+    haskey(oa,:ivr) && !isempty(setdiff(keys(ivr),(:lifting,))) &&
+        throw(ArgumentError("pass either `ivr=IVRNLPOptions(...)` or IVR keywords, not both"))
+    haskey(oa,:ivr) || (oa[:ivr]=IVRNLPOptions(;ivr...))
+    IVROA(_oa_check(OAOptions(;oa...)))
+end
+formulation_kind(::IVROA)=:relaxation
+
+"""Built outer approximation; `bounds` can be passed to later builds."""
+struct IVROABuild
+    model::JuMP.Model
+    exact::IVRNLPBuild
+    lift::_OALift
+    channels::Vector{_OAChannel}
+    bounds::OABounds
+    options::OAOptions
+    diagnostics::Dict{Symbol,Any}
+end
+
+struct IVROAResult <: AbstractSolveResult
+    objective::Float64
+    solve::SolveStatus
+    diagnostics::Dict{Symbol,Any}
+end
+solve_status(r::IVROAResult)=r.solve
+solve_diagnostics(r::IVROAResult)=(model_kind=:relaxation,numerical=r.diagnostics,bound_certified=false)
+
+function _oa_conic(cones,optimizer)
+    cones==:conic && return true
+    cones in (:quadratic,:smooth) && return false
+    optimizer===nothing && return false
+    opt=JuMP.MOI.instantiate(optimizer;with_bridge_type=Float64)
+    JuMP.MOI.supports_constraint(opt,JuMP.MOI.VectorAffineFunction{Float64},JuMP.MOI.RotatedSecondOrderCone)
+end
+
+"""Replace nonconvex quadratic rows of `model` by lifted linear rows."""
+function _oa_lift_model!(L::_OALift,options;conic=false)
+    model=L.model;stats=Dict(:kept_convex=>0,:lifted_nonconvex=>0,:affine_after_fixing=>0,:lifted_convex=>0)
+    for (F,S) in JuMP.list_of_constraint_types(model)
+        F<:JuMP.GenericNonlinearExpr && throw(ArgumentError(
+            "IVROA supports quadratic exact models only; voltage-dependent load laws are not yet relaxed"))
+    end
+    for (c,obj) in _oa_quadratic_constraints(model)
+        quad,aff=_oa_split_quad(obj.func);curv=_oa_curvature(quad)
+        lo,hi=_oa_set_bounds(obj.set)
+        JuMP.delete(model,c)
+        if curv==:zero
+            JuMP.@constraint(model,aff in obj.set);stats[:affine_after_fixing]+=1;continue
+        end
+        convex=(curv==:convex && lo==-Inf) || (curv==:concave && hi==Inf)
+        if convex
+            if conic
+                # Explicit factors: MOI cannot bridge rank-deficient convex rows.
+                sgn=curv==:convex ? 1.0 : -1.0
+                t=_oa_convex_factors(sgn*quad)
+                rhs=sgn*((curv==:convex ? hi : lo)-aff)
+                JuMP.@constraint(model,vcat(JuMP.AffExpr(0.5),rhs,t) in JuMP.RotatedSecondOrderCone())
+            else
+                JuMP.@constraint(model,quad+aff in obj.set)
+            end
+            stats[:kept_convex]+=1
+            options.lift_convex || continue
+            stats[:lifted_convex]+=1
+        else
+            stats[:lifted_nonconvex]+=1
+        end
+        JuMP.@constraint(model,_oa_lift_quad!(L,obj.func) in obj.set)
+    end
+    f=JuMP.objective_function(model)
+    if f isa JuMP.QuadExpr
+        JuMP.set_objective_function(model,_oa_lift_quad!(L,f))
+    end
+    stats
+end
+
+"""Build the exact model, lift it, and add the selected families (no bound stages)."""
+function _oa_assemble(input,optimizer,options::OAOptions,B::OABounds;conic::Bool)
+    exact=build_ivr_nlp_opf(input,nothing;options=options.ivr)
+    model=exact.model
+    zeros=0
+    if options.fix_zero_variables
+        # Variables proven identically zero by the bound stages vanish from every product.
+        for (k,(lo,hi)) in B.variables
+            hi-lo<=1e-10*(1+abs(lo)) || continue
+            v=JuMP.VariableRef(model,JuMP.MOI.VariableIndex(k))
+            JuMP.is_valid(model,v) && !_oa_fixed(v) && (JuMP.fix(v,(lo+hi)/2;force=true);zeros+=1)
+        end
+    end
+    homog=Set{Int}()
+    if options.homogenize
+        for f in values(model.ext[:ivr_source_fixes]),c in f.constraints
+            push!(homog,_oa_key(JuMP.constraint_object(c).func))
+        end
+    end
+    channels=_oa_channels(exact,options)
+    L=_OALift(model;homog)
+    aliasing=options.aliasing ? _oa_aliases!(L;max_terms=options.alias_max_terms,max_fill=options.alias_max_fill) : (fixed=0,aliased=0)
+    stats=_oa_lift_model!(L,options;conic)
+    ctx=_OAContext(model,exact,L,B,channels,conic,options.margin,Dict{Symbol,Int}(),
+        Dict{Symbol,Any}(:kcl_multipliers=>options.kcl_multipliers,:row_multipliers=>options.row_multipliers,
+            :rlt_presolve=>options.rlt_presolve),
+        conic ? :conic : options.cones==:auto ? :smooth : options.cones,options.cone_smoothing)
+    for f in OA_FAMILIES
+        f in options.families && _OA_FAMILY_FUNCTIONS[f](ctx)
+    end
+    optimizer===nothing || JuMP.set_optimizer(model,optimizer)
+    exact,channels,L,(;lifting=stats,families=copy(ctx.counts),lifted_products=length(L.pairs),
+        fixed_zero_variables=zeros,aliasing)
+end
+
+function _oa_optimal(model)
+    t=JuMP.termination_status(model)
+    t in (JuMP.MOI.OPTIMAL,JuMP.MOI.LOCALLY_SOLVED,JuMP.MOI.ALMOST_OPTIMAL,JuMP.MOI.ALMOST_LOCALLY_SOLVED) &&
+        JuMP.primal_status(model) in (JuMP.MOI.FEASIBLE_POINT,JuMP.MOI.NEARLY_FEASIBLE_POINT)
+end
+function _oa_bound_value(model,sense)
+    # A conic dual objective is a valid bound; a local NLP objective is not certified.
+    d=try JuMP.dual_objective_value(model) catch;nothing end
+    v=JuMP.objective_value(model)
+    d===nothing || !isfinite(d) ? v : (sense==JuMP.MOI.MIN_SENSE ? min(v,d) : max(v,d))
+end
+
+"""Optimization-based bound tightening of channel coordinates over the relaxation."""
+function _oa_obbt!(B::OABounds,model,channels,options)
+    t0=time();solves=0;improved=0;failed=0
+    original=JuMP.objective_function(model);sense=JuMP.objective_sense(model)
+    cut=options.obbt_cutoff===nothing ? nothing : JuMP.@constraint(model,original<=options.obbt_cutoff)
+    _set_solver_options!(model,options.obbt_solver_options)
+    targets=Any[];seen=Set{Any}()
+    for c in channels
+        if options.obbt_targets in (:voltage,:all)
+            key=(c.vkey,round(c.θu;digits=12))
+            key in seen || (push!(seen,key);push!(targets,(c,:u)))
+        end
+        options.obbt_targets in (:current,:all) && _oa_is_power(c) && push!(targets,(c,:i))
+    end
+    margin=options.margin
+    for (c,part) in targets
+        time()-t0>options.obbt_time_limit && break
+        re,im=part==:u ? _oa_rotated_u(c) : _oa_rotated_i(c)
+        cb=_oa_cb(B,c);box=collect(part==:u ? cb.u : cb.i)
+        for (k,(f,s)) in enumerate(((re,JuMP.MOI.MIN_SENSE),(re,JuMP.MOI.MAX_SENSE),(im,JuMP.MOI.MIN_SENSE),(im,JuMP.MOI.MAX_SENSE)))
+            JuMP.set_objective(model,s,f);JuMP.optimize!(model);solves+=1
+            if !_oa_optimal(model);failed+=1;continue;end
+            v=_oa_bound_value(model,s);v-=(s==JuMP.MOI.MIN_SENSE ? 1 : -1)*margin*(1+abs(v))
+            old=box[k]
+            box[k]=s==JuMP.MOI.MIN_SENSE ? max(old,v) : min(old,v)
+            box[k]!=old && (improved+=1)
+        end
+        part==:u ? (cb.u=Tuple(box)) : (cb.i=Tuple(box))
+        part==:u && cb.u[1]>0 && (cb.umag=(max(cb.umag[1],cb.u[1]),cb.umag[2]))
+    end
+    cut===nothing || JuMP.delete(model,cut)
+    JuMP.set_objective(model,sense,original)
+    _oa_unify!(B,channels)
+    push!(B.log,(;stage=:obbt,targets=length(targets),solves,improved,failed,seconds=time()-t0))
+    B
+end
+
+"""
+    build_ivr_oa_opf(input, optimizer; options=OAOptions(), bounds=nothing)
+
+Run the configured bound stages and assemble the outer approximation. An
+existing `OABounds` (e.g. from an earlier build of the same input) is refined,
+not replaced. OBBT solves the current relaxation with `optimizer`.
+"""
+function build_ivr_oa_opf(input,optimizer;options::OAOptions=OAOptions(),bounds::Union{Nothing,OABounds}=nothing)
+    _oa_check(options)
+    conic=_oa_conic(options.cones,optimizer)
+    B=bounds===nothing ? OABounds() : bounds
+    timings=Dict{Symbol,Float64}()
+    t=@elapsed exact=build_ivr_nlp_opf(input,nothing;options=options.ivr)
+    timings[:exact_build]=t
+    channels=_oa_channels(exact,options)
+    if :declared in options.bounds
+        timings[:declared]=@elapsed _oa_declared!(B,exact,channels)
+    end
+    if :propagate in options.bounds
+        timings[:propagate]=@elapsed _oa_propagate!(B,exact,channels;passes=options.propagation_passes,sweeps=options.fbbt_sweeps)
+    end
+    if :obbt in options.bounds
+        optimizer===nothing && throw(ArgumentError("OBBT requires an optimizer"))
+        timings[:obbt]=0.0
+        for _ in 1:options.obbt_rounds
+            timings[:obbt]+=@elapsed begin
+                ex,ch,_,_=_oa_assemble(input,optimizer,options,B;conic)
+                JuMP.set_silent(ex.model)
+                _oa_obbt!(B,ex.model,ch,options)
+                # Propagate on a fresh exact model: bounds are keyed by original
+                # variable indices, never by lifted variables of a relaxation.
+                if :propagate in options.bounds
+                    fresh=build_ivr_nlp_opf(input,nothing;options=options.ivr)
+                    _oa_propagate!(B,fresh,_oa_channels(fresh,options);passes=options.propagation_passes,sweeps=options.fbbt_sweeps)
+                end
+            end
+        end
+    end
+    t=@elapsed exact,channels,L,stats=_oa_assemble(input,optimizer,options,B;conic)
+    timings[:assemble]=t
+    diagnostics=Dict{Symbol,Any}(:timings=>timings,:conic=>conic,:families=>stats.families,
+        :lifting=>stats.lifting,:lifted_products=>stats.lifted_products,:fixed_pinned_variables=>stats.fixed_zero_variables,
+        :aliasing=>stats.aliasing,
+        :variables=>JuMP.num_variables(exact.model),
+        :constraints=>JuMP.num_constraints(exact.model;count_variable_in_set_constraints=false),
+        :channels=>(power=count(_oa_is_power,channels),voltage=count(!_oa_is_power,channels)),
+        :bound_summary=>oa_bound_summary(B,channels),:bound_log=>copy(B.log))
+    IVROABuild(exact.model,exact,L,channels,B,options,diagnostics)
+end
+
+"""Solve a built outer approximation. Objective is in the exact model's SI units."""
+function solve_ivr_oa_opf(build::IVROABuild;solver_options=())
+    _set_solver_options!(build.model,solver_options)
+    t=@elapsed JuMP.optimize!(build.model)
+    outcome=_solve_outcome(build.model)
+    scale=_ivrn_objective_scale(build.options.ivr)
+    objective=outcome.optimal ? JuMP.objective_value(build.model)*scale : NaN
+    d=copy(build.diagnostics);d[:solve_seconds]=t
+    # Only a conic dual objective is a bound; an NLP solver's "dual objective" is not.
+    d[:dual_objective]=build.diagnostics[:conic] ? (try JuMP.dual_objective_value(build.model)*scale catch;nothing end) : nothing
+    # Diagnostic only: the candidate objective of a non-optimal (e.g. ALMOST_OPTIMAL) solve.
+    d[:raw_objective]=outcome.has_primal ? JuMP.objective_value(build.model)*scale : nothing
+    IVROAResult(objective,SolveStatus(outcome),d)
+end
+solve_ivr_oa_opf(input,optimizer;options=OAOptions(),solver_options=(),bounds=nothing)=
+    solve_ivr_oa_opf(build_ivr_oa_opf(input,optimizer;options,bounds);solver_options)
+
+build_opf(input,f::IVROA;optimizer=nothing,bounds=nothing,kwargs...)=
+    build_ivr_oa_opf(input,optimizer;options=f.options,bounds)
+solve_opf(input,f::IVROA;optimizer,bounds=nothing,solver_options=())=
+    solve_ivr_oa_opf(input,optimizer;options=f.options,bounds,solver_options)
+
+_oa_violation(v::Real,s::JuMP.MOI.LessThan)=max(0.0,v-s.upper)
+_oa_violation(v::Real,s::JuMP.MOI.GreaterThan)=max(0.0,s.lower-v)
+_oa_violation(v::Real,s::JuMP.MOI.EqualTo)=abs(v-s.value)
+_oa_violation(v::Real,s::JuMP.MOI.Interval)=max(0.0,s.lower-v,v-s.upper)
+_oa_violation(v::AbstractVector,::JuMP.MOI.RotatedSecondOrderCone)=max(0.0,-v[1],-v[2],sum(abs2,v[3:end])-2v[1]*v[2])
+_oa_violation(v::AbstractVector,::JuMP.MOI.SecondOrderCone)=max(0.0,norm(v[2:end])-v[1])
+function _oa_violation(v::AbstractVector,s::JuMP.MOI.PositiveSemidefiniteConeTriangle)
+    n=s.side_dimension;M=zeros(n,n);k=0
+    for j in 1:n,i in 1:j;k+=1;M[i,j]=M[j,i]=v[k];end
+    max(0.0,-eigmin(Symmetric(M)))
+end
+_oa_violation(v,s::JuMP.MOI.PositiveSemidefiniteConeSquare)=_oa_violation(v,JuMP.MOI.PositiveSemidefiniteConeTriangle(s.side_dimension))
+
+"""
+    oa_containment_report(build, point; atol=1e-7)
+
+Check that an exact-model point (stable variable index => value, see
+`oa_point`, from an identically configured exact build) lies in the relaxation
+with `X = x x'`, and inside the stored variable and channel bounds. Returns a
+vector of `(label, violation)` above `atol`; empty means contained.
+"""
+function oa_containment_report(build::IVROABuild,point::AbstractDict{Int,Float64};atol=1e-7)
+    values=Dict{JuMP.VariableRef,Float64}()
+    lifted=Set(X for (_,_,X) in build.lift.pairs)
+    for v in JuMP.all_variables(build.model)
+        v in lifted && continue
+        values[v]=_oa_fixed(v) ? _oa_fixval(v) : get(point,_oa_key(v),NaN)
+    end
+    for (a,b,X) in build.lift.pairs;values[X]=values[a]*values[b];end
+    val(x)=get(values,x,NaN)
+    out=Tuple{String,Float64}[]
+    for (F,S) in JuMP.list_of_constraint_types(build.model)
+        for c in JuMP.all_constraints(build.model,F,S)
+            o=JuMP.constraint_object(c)
+            f=o.func isa AbstractVector ? [JuMP.value(val,g) for g in o.func] : JuMP.value(val,o.func)
+            v=_oa_violation(f,o.set)
+            (isnan(v) || v>atol*(1+maximum(abs,f))) && push!(out,(string(c),v))
+        end
+    end
+    for (k,(lo,hi)) in build.bounds.variables
+        x=get(point,k,NaN);(lo-atol<=x<=hi+atol) || push!(out,("variable bound $k",max(lo-x,x-hi)))
+    end
+    out
+end
+"""Exact-model solution point keyed by stable variable index."""
+oa_point(model::JuMP.Model)=Dict(_oa_key(v)=>JuMP.value(v) for v in JuMP.all_variables(model) if !_oa_fixed(v))

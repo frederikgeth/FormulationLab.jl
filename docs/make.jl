@@ -25,6 +25,7 @@ makedocs(;
             "Static AC components"=>"sdp_static.md",
             "Fixed transformers and regulators"=>"sdp_transformers.md",
             "Lifted nonlinear cuts"=>"lnc.md",
+            "Exact-network outer approximation"=>"oa.md",
         ],
         "Exact IVR"=>[
             "Performance findings"=>"ivr_findings.md",

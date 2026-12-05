@@ -1,0 +1,50 @@
+# Named IVROA configurations for ablation experiments.
+#
+# Each entry is (families, bounds, solver, extra OAOptions keywords). Names are
+# stable so result files can be compared across runs: add entries rather than
+# editing existing ones. Solver suffix: /mosek, /clar (Clarabel), /ipopt
+# (ε-smoothed cones, ε = 1e-2; smaller ε did not converge in the first probes).
+
+const OA_LOCAL=[:rlt,:power_cone,:cp_secant,:sector]
+const OA_CORE=[:network_rlt,:complex_minor]
+const OA_PROP=[:declared,:propagate]
+const OA_IPOPT=(cone_smoothing=1e-2,)
+
+_cfg(families,solver;bounds=OA_PROP,extra=(;))=(;families,bounds,solver,extra)
+
+const OA_CONFIGS=Dict{String,NamedTuple}(
+    # Lifting only: nonconvex rows replaced by moment images, no cuts.
+    "lift/ipopt"               => _cfg(Symbol[],:ipopt;bounds=[:declared],extra=OA_IPOPT),
+    # Device-local cuts without network consistency.
+    "local/mosek"              => _cfg(OA_LOCAL,:mosek),
+    # Network consistency, then minors (real or complex), then local families.
+    "net/mosek"                => _cfg([:network_rlt],:mosek),
+    "net+minor/mosek"          => _cfg([:network_rlt,:minor],:mosek),
+    "core/mosek"               => _cfg(OA_CORE,:mosek),
+    "core+cone/mosek"          => _cfg([OA_CORE;:power_cone],:mosek),
+    "core+sec/mosek"           => _cfg([OA_CORE;:cp_secant],:mosek),
+    "core+sector/mosek"        => _cfg([OA_CORE;:sector],:mosek),
+    "core+rlt/mosek"           => _cfg([OA_CORE;:rlt],:mosek),
+    "core+local/mosek"         => _cfg([OA_CORE;OA_LOCAL],:mosek),
+    "core+local/clar"          => _cfg([OA_CORE;OA_LOCAL],:clarabel),
+    "core+local/ipopt"         => _cfg([OA_CORE;OA_LOCAL],:ipopt;extra=OA_IPOPT),
+    "core+local+mcc/mosek"     => _cfg([OA_CORE;OA_LOCAL;:mccormick],:mosek),
+    "core+local+psd/mosek"     => _cfg([OA_CORE;OA_LOCAL;:local_psd],:mosek),
+    # Presolve / coordinate ablations on core+local.
+    "full/declared/mosek"      => _cfg([OA_CORE;OA_LOCAL],:mosek;bounds=[:declared]),
+    "full/noframe/mosek"       => _cfg([OA_CORE;OA_LOCAL],:mosek;extra=(frames=:none,)),
+    "full/noalias/mosek"       => _cfg([OA_CORE;OA_LOCAL],:mosek;extra=(aliasing=false,)),
+    "full/homog/mosek"         => _cfg([OA_CORE;OA_LOCAL],:mosek;extra=(homogenize=true,)),
+    "full/elim8/mosek"         => _cfg([OA_CORE;OA_LOCAL],:mosek;extra=(alias_max_terms=8,alias_max_fill=24)),
+    "full/currents-rows/mosek" => _cfg([OA_CORE;OA_LOCAL],:mosek;extra=(row_multipliers=:currents,)),
+    # OBBT (the runner substitutes the NLP objective for obbt_cutoff=:nlp).
+    "full/obbt-all/mosek"      => _cfg([OA_CORE;OA_LOCAL],:mosek;bounds=[OA_PROP;:obbt],
+                                       extra=(obbt_targets=:all,obbt_time_limit=300.0)),
+    "full/obbt-all-cut/mosek"  => _cfg([OA_CORE;OA_LOCAL],:mosek;bounds=[OA_PROP;:obbt],
+                                       extra=(obbt_targets=:all,obbt_time_limit=300.0,obbt_cutoff=:nlp)),
+)
+
+const OA_DEFAULT_PANEL=["lift/ipopt","local/mosek","net/mosek","net+minor/mosek","core/mosek",
+    "core+cone/mosek","core+sec/mosek","core+sector/mosek","core+rlt/mosek",
+    "core+local/mosek","core+local/clar","core+local/ipopt","core+local+mcc/mosek","core+local+psd/mosek",
+    "full/declared/mosek","full/noframe/mosek","full/noalias/mosek","full/homog/mosek"]
