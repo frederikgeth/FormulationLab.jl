@@ -240,6 +240,23 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
     OPTIMAL objective (default configuration: 7.6% → 9.3%) while the point
     violates hundreds of rows. Certified bounds stay valid but are noisy.
 
+14. **Duplicate rows are not the cause; Mosek's error is bounded.**
+    The largest violations in Mosek's "OPTIMAL" points are exactly opposite
+    pairs of network RLT equalities with noise coefficients (1e-9). Merging
+    exactly proportional rows (`merge_duplicate_rows`, scaled by the largest
+    coefficient) removes 1000–2300 rows per feeder and keeps containment. But
+    about 500 rows stay violated, and the certified gaps do not improve:
+    7.6 → 7.5% and 2.5 → 3.0% on `network_13_Feeder_1`, 3.3 → 3.7% and
+    1.3 → 1.6% on `network_18_Feeder_9`. It is off by default.
+
+    Mosek's dual form (`MSK_IPAR_INTPNT_SOLVE_FORM=2`) returns primal points
+    that satisfy every row to 1e-6. Their objective is an upper limit on the
+    relaxation optimum, and the certified bound is a lower limit. So the true
+    relaxation gap of the line-cone configuration lies in [2.35%, 2.52%] on
+    `network_13_Feeder_1` and [1.21%, 1.29%] on `network_18_Feeder_9`
+    (default configuration: [6.5%, 7.6%] and [1.3%, 3.3%]). With line cones,
+    solver error costs at most 0.2 points; the rest is relaxation strength.
+
 ## Cones and solvers
 
 `cones=:auto` uses rotated cones and PSD blocks with a conic solver (Clarabel).

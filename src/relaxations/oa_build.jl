@@ -22,6 +22,8 @@ from independent switches:
 - `homogenize`: keep fixed source-voltage coordinates as lifted coordinates
   with known moments, so source power and Tellegen's balance live in moment
   space (as in SDP/IVRSOC) instead of coupling linear x to lifted X
+- `merge_duplicate_rows`: merge exactly proportional linear rows into one row
+  with the intersected interval (default off: it did not make Mosek reliable)
 - `aliasing`: lift only representatives after sparse affine elimination of
   equality rows with at most `alias_max_terms` terms (fill capped by
   `alias_max_fill`); removes cones that are tight at every feasible point
@@ -72,6 +74,7 @@ Base.@kwdef struct OAOptions
     rlt_presolve::Symbol=:none
     fix_zero_variables::Bool=true
     aliasing::Bool=true
+    merge_duplicate_rows::Bool=false
     homogenize::Bool=false
     moment_scaling::Bool=true
     alias_max_terms::Int=2
@@ -225,9 +228,10 @@ function _oa_assemble(input,optimizer,options::OAOptions,B::OABounds;conic::Bool
     for f in OA_FAMILIES
         f in options.families && _OA_FAMILY_FUNCTIONS[f](ctx)
     end
+    duplicates=options.merge_duplicate_rows ? _oa_merge_duplicate_rows!(model) : (groups=0,rows_removed=0)
     optimizer===nothing || JuMP.set_optimizer(model,optimizer)
     exact,channels,L,(;lifting=stats,families=copy(ctx.counts),lifted_products=length(L.pairs),
-        fixed_zero_variables=zeros,determined_variables=determined,aliasing)
+        fixed_zero_variables=zeros,determined_variables=determined,aliasing,duplicates)
 end
 
 """
@@ -320,7 +324,7 @@ function build_ivr_oa_opf(input,optimizer;options::OAOptions=OAOptions(),bounds:
     timings[:assemble]=t
     diagnostics=Dict{Symbol,Any}(:timings=>timings,:conic=>conic,:families=>stats.families,
         :lifting=>stats.lifting,:lifted_products=>stats.lifted_products,:fixed_pinned_variables=>stats.fixed_zero_variables,
-        :aliasing=>stats.aliasing,:determined_variables=>stats.determined_variables,
+        :aliasing=>stats.aliasing,:determined_variables=>stats.determined_variables,:duplicate_rows=>stats.duplicates,
         :variables=>JuMP.num_variables(exact.model),
         :constraints=>JuMP.num_constraints(exact.model;count_variable_in_set_constraints=false),
         :channels=>(power=count(_oa_is_power,channels),voltage=count(!_oa_is_power,channels)),

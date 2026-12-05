@@ -303,3 +303,62 @@ function _oa_fix_determined!(model::JuMP.Model,candidates;tol=1e-9)
     end
     n
 end
+
+_oa_interval(s::JuMP.MOI.EqualTo)=(s.value,s.value)
+_oa_interval(s::JuMP.MOI.GreaterThan)=(s.lower,Inf)
+_oa_interval(s::JuMP.MOI.LessThan)=(-Inf,s.upper)
+_oa_interval(s::JuMP.MOI.Interval)=(s.lower,s.upper)
+
+"""
+Merge exactly proportional linear rows (equal or opposite coefficient vectors)
+into one row whose interval is the intersection of theirs.
+
+Families emit the same lifted equation several times, often with opposite
+signs (e.g. a network RLT row and the image of another row) or as a pair
+`≥ b`, `≤ b`. Mosek returned "OPTIMAL" points violating both rows of such
+pairs by O(1). Rows are merged only when every coefficient ratio agrees to
+`rtol`; the feasible set is unchanged up to that tolerance. Merging removed
+~1000–2300 rows on ENWL feeders but neither the violations nor the bounds
+improved (docs/src/oa.md, finding 14), so it is off by default.
+"""
+function _oa_merge_duplicate_rows!(model::JuMP.Model;rtol=1e-12)
+    rows=Tuple{Any,Vector{Int},Vector{Float64},Float64,Float64}[]  # (ref, idx, normalized coefs, lo, hi)
+    groups=Dict{Any,Vector{Int}}()
+    for (F,S) in JuMP.list_of_constraint_types(model)
+        F==JuMP.AffExpr || continue
+        for c in JuMP.all_constraints(model,F,S)
+            o=JuMP.constraint_object(c)
+            t=sort!([(v.index.value,a,v) for (v,a) in o.func.terms if a!=0];by=first)
+            isempty(t) && continue
+            # Scale by the largest coefficient (signed by the first), so the
+            # merged row is well conditioned even with noise coefficients.
+            s=sign(t[1][2])*maximum(x->abs(x[2]),t);lo,hi=_oa_interval(o.set) .- o.func.constant
+            lo,hi=s>0 ? (lo/s,hi/s) : (hi/s,lo/s)
+            idx=[x[1] for x in t];a=[x[2]/s for x in t]
+            push!(rows,(c,idx,a,lo,hi))
+            key=(idx,round.(a;sigdigits=9))
+            push!(get!(groups,key,Int[]),length(rows))
+        end
+    end
+    merged=0;deleted=Any[]
+    vars=Dict(v.index.value=>v for v in JuMP.all_variables(model))
+    for (_,g) in groups
+        length(g)>1 || continue
+        rep=rows[g[1]];lo,hi=rep[4],rep[5];members=[g[1]]
+        for k in g[2:end]
+            r=rows[k]
+            all(abs(x-y)<=rtol*max(abs(x),abs(y),1e-300) for (x,y) in zip(r[3],rep[3])) || continue
+            lo=max(lo,r[4]);hi=min(hi,r[5]);push!(members,k)
+        end
+        length(members)>1 || continue
+        tol=rtol*(1+max(isfinite(lo) ? abs(lo) : 0.0,isfinite(hi) ? abs(hi) : 0.0))
+        lo>hi+tol && continue  # inconsistent: leave the rows to the solver
+        f=JuMP.AffExpr(0.0,(vars[i]=>a for (i,a) in zip(rep[2],rep[3]))...)
+        set=isfinite(lo) && isfinite(hi) && hi-lo<=tol ? JuMP.MOI.EqualTo((lo+hi)/2) : isinf(lo) ? JuMP.MOI.LessThan(hi) :
+            isinf(hi) ? JuMP.MOI.GreaterThan(lo) : JuMP.MOI.Interval(lo,hi)
+        JuMP.add_constraint(model,JuMP.ScalarConstraint(f,set))
+        append!(deleted,(rows[k][1] for k in members));merged+=1
+    end
+    for c in deleted;JuMP.delete(model,c);end
+    (groups=merged,rows_removed=length(deleted)-merged)
+end

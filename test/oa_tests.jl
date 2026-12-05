@@ -85,7 +85,8 @@ end
                 ([:network_rlt,:complex_minor,:minor,:rlt,:power_cone,:cp_secant,:sector,:mccormick,:local_psd],(;)),
                 ([:network_rlt,:complex_minor,:rlt,:power_cone,:cp_secant,:sector],(homogenize=true,)),
                 ([:network_rlt,:complex_minor,:rlt,:power_cone,:cp_secant,:sector],(alias_max_terms=8,alias_max_fill=24)),
-                ([:network_rlt,:complex_minor,:rlt,:power_cone,:cp_secant,:sector],(aliasing=false,fix_zero_variables=false)))
+                ([:network_rlt,:complex_minor,:rlt,:power_cone,:cp_secant,:sector],(aliasing=false,fix_zero_variables=false)),
+                ([:network_rlt,:minor,:rlt,:power_cone],(merge_duplicate_rows=true,)))
             b=build_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(;ivr=_oa_ivr(sb),families,kw...))
             @test isempty(oa_containment_report(b,point;atol=1e-6))
         end
