@@ -9,7 +9,7 @@ refinement trace, and evaluate model derivatives at those states.
 ## Capture contract
 
 `examples/ivr_iterate_capture.jl` uses the intermediate callback and
-`GetIpoptCurrentIterate` interface of Ipopt.jl 1.16.0. It captures every regular
+`GetIpoptCurrentIterate` interface of Ipopt.jl (tested on 1.16 and 1.17). It captures every regular
 iteration, including iteration zero and the final endpoint. Both scaled and
 unscaled arrays contain the TNLP primal vector, lower/upper variable-bound
 multipliers, constraint values and constraint multipliers. Callback scalars
