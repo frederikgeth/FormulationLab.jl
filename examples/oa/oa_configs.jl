@@ -45,6 +45,13 @@ const OA_CONFIGS=Dict{String,NamedTuple}(
     # Physical voltage–current cones on every line end (IVRSOC's "physical projections").
     "default+linecone/mosek"   => _cfg([:network_rlt,:minor,:rlt,:power_cone],:mosek;
         extra=(power_channels=[:load,:generator,:voltage_source,:ibr,:ibr_internal,:line_from,:line_to],power_cone_xlink=true)),
+    # Certified feasibility OBBT of voltage coordinates on the cheap net+minor
+    # relaxation, then the line-cone model (no cutoff: with Mosek a cutoff row
+    # left OBBT duals too inaccurate to certify any tightening). Slow: ~40 min
+    # single-threaded at 77–96 buses.
+    "default+linecone/obbt-v/mosek" => _cfg([:network_rlt,:minor,:rlt,:power_cone],:mosek;bounds=[OA_PROP;:obbt],
+        extra=(power_channels=[:load,:generator,:voltage_source,:ibr,:ibr_internal,:line_from,:line_to],power_cone_xlink=true,
+               obbt_targets=:voltage,obbt_families=[:network_rlt,:minor],obbt_time_limit=2400.0)),
     # Presolve / coordinate ablations on core+local.
     "full/declared/mosek"      => _cfg([OA_CORE;OA_LOCAL],:mosek;bounds=[:declared]),
     "full/noframe/mosek"       => _cfg([OA_CORE;OA_LOCAL],:mosek;extra=(frames=:none,)),

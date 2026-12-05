@@ -220,6 +220,26 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
     `network_18_Feeder_9`) are relaxation strength and solver convergence
     (SLOW_PROGRESS), not certification loss.
 
+13. **Certified OBBT** (`oa_obbt_2026-12-06.md`). Every OBBT bound is now the
+    safe bound of its subproblem (posed as a minimization), so tightening is
+    certified for any solver status. Feasibility OBBT of voltage coordinates on
+    the cheap `[:network_rlt, :minor]` relaxation (`obbt_families`), then the
+    line-cone model: 2.52% → 1.33% on `network_13_Feeder_1` and 1.29% → 0.60%
+    on `network_18_Feeder_9`, with the exact optimum still contained. It is
+    slow (900 subproblems, 40 min single-threaded at 77 buses).
+
+    The objective cutoff did not work with Mosek: with it, subproblems stall
+    and their certified values are useless (0 of 604 bounds improved). The
+    certificate itself is not the problem. With the cutoff moved into the
+    objective as a Lagrangian term, certificates are tight to 1e-6, and show
+    the cutoff adds little here. The apparently tighter constrained values came
+    from infeasible points.
+
+    Mosek remains the weak link: for the same model, "OPTIMAL" objectives move
+    by 2.5 points with presolve settings, and tighter boxes can give a lower
+    OPTIMAL objective (default configuration: 7.6% → 9.3%) while the point
+    violates hundreds of rows. Certified bounds stay valid but are noisy.
+
 ## Cones and solvers
 
 `cones=:auto` uses rotated cones and PSD blocks with a conic solver (Clarabel).

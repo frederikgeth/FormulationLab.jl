@@ -40,7 +40,11 @@ from independent switches:
   add `:limits` for lifted equipment-power limits
 - `obbt_targets`: `:voltage`, `:current`, or `:all` channel coordinates
 - `obbt_cutoff`: objective upper bound (model units) for optimality-based
-  tightening; `nothing` gives feasibility-based OBBT only
+  tightening; `nothing` gives feasibility-based OBBT only. Every OBBT bound is
+  certified (safe bound of the subproblem), but with Mosek a cutoff row left
+  the subproblem duals so inaccurate that no bound improved on ENWL feeders
+- `obbt_families`: families of the relaxation solved by OBBT (`nothing`: the
+  same as `families`); a cheaper relaxation can tighten boxes for a stronger one
 - `cones`: `:auto` (conic if the optimizer supports cones, else `:smooth`),
   `:conic`, `:smooth` (ε-smoothed convex rows, `cone_smoothing`, still an
   outer approximation) or `:quadratic` (Σt² ≤ wl rows, degenerate at apexes)
@@ -61,6 +65,7 @@ Base.@kwdef struct OAOptions
     obbt_cutoff::Union{Nothing,Float64}=nothing
     obbt_time_limit::Float64=Inf
     obbt_solver_options::Any=()
+    obbt_families::Union{Nothing,Vector{Symbol}}=nothing
     cones::Symbol=:auto
     kcl_multipliers::Symbol=:bus
     row_multipliers::Symbol=:support
@@ -76,7 +81,7 @@ Base.@kwdef struct OAOptions
 end
 
 function _oa_check(o::OAOptions)
-    for f in o.families;f in OA_FAMILIES || throw(ArgumentError("unknown OA family :$f"));end
+    for f in [o.families;something(o.obbt_families,Symbol[])];f in OA_FAMILIES || throw(ArgumentError("unknown OA family :$f"));end
     for b in o.bounds;b in (:declared,:propagate,:obbt) || throw(ArgumentError("unknown OA bound stage :$b"));end
     o.frames in (:start,:point,:none) || throw(ArgumentError("unknown OA frames :$(o.frames)"))
     o.obbt_targets in (:voltage,:current,:all) || throw(ArgumentError("unknown OBBT targets :$(o.obbt_targets)"))
@@ -225,20 +230,15 @@ function _oa_assemble(input,optimizer,options::OAOptions,B::OABounds;conic::Bool
         fixed_zero_variables=zeros,determined_variables=determined,aliasing)
 end
 
-function _oa_optimal(model)
-    t=JuMP.termination_status(model)
-    t in (JuMP.MOI.OPTIMAL,JuMP.MOI.LOCALLY_SOLVED,JuMP.MOI.ALMOST_OPTIMAL,JuMP.MOI.ALMOST_LOCALLY_SOLVED) &&
-        JuMP.primal_status(model) in (JuMP.MOI.FEASIBLE_POINT,JuMP.MOI.NEARLY_FEASIBLE_POINT)
-end
-function _oa_bound_value(model,sense)
-    # A conic dual objective is a valid bound; a local NLP objective is not certified.
-    d=try JuMP.dual_objective_value(model) catch;nothing end
-    v=JuMP.objective_value(model)
-    d===nothing || !isfinite(d) ? v : (sense==JuMP.MOI.MIN_SENSE ? min(v,d) : max(v,d))
-end
+"""
+Optimization-based bound tightening of channel coordinates over the relaxation.
 
-"""Optimization-based bound tightening of channel coordinates over the relaxation."""
-function _oa_obbt!(B::OABounds,model,channels,options)
+Every new bound is certified: each subproblem is posed as a minimization
+(of ±coordinate) and its value is the safe bound of its multipliers
+(`_oa_safe_min`), independent of the solver status. A subproblem without
+usable duals leaves its bound unchanged.
+"""
+function _oa_obbt!(B::OABounds,model,channels,options,L)
     t0=time();solves=0;improved=0;failed=0
     original=JuMP.objective_function(model);sense=JuMP.objective_sense(model)
     cut=options.obbt_cutoff===nothing ? nothing : JuMP.@constraint(model,original<=options.obbt_cutoff)
@@ -257,9 +257,11 @@ function _oa_obbt!(B::OABounds,model,channels,options)
         re,im=part==:u ? _oa_rotated_u(c) : _oa_rotated_i(c)
         cb=_oa_cb(B,c);box=collect(part==:u ? cb.u : cb.i)
         for (k,(f,s)) in enumerate(((re,JuMP.MOI.MIN_SENSE),(re,JuMP.MOI.MAX_SENSE),(im,JuMP.MOI.MIN_SENSE),(im,JuMP.MOI.MAX_SENSE)))
-            JuMP.set_objective(model,s,f);JuMP.optimize!(model);solves+=1
-            if !_oa_optimal(model);failed+=1;continue;end
-            v=_oa_bound_value(model,s);v-=(s==JuMP.MOI.MIN_SENSE ? 1 : -1)*margin*(1+abs(v))
+            sg=s==JuMP.MOI.MIN_SENSE ? 1.0 : -1.0
+            JuMP.set_objective(model,JuMP.MOI.MIN_SENSE,sg*f);JuMP.optimize!(model);solves+=1
+            lb=_oa_safe_min(model,L,B)
+            if !isfinite(lb);failed+=1;continue;end
+            v=sg*lb;v-=sg*margin*(1+abs(v))
             old=box[k]
             box[k]=s==JuMP.MOI.MIN_SENSE ? max(old,v) : min(old,v)
             box[k]!=old && (improved+=1)
@@ -298,11 +300,13 @@ function build_ivr_oa_opf(input,optimizer;options::OAOptions=OAOptions(),bounds:
     if :obbt in options.bounds
         optimizer===nothing && throw(ArgumentError("OBBT requires an optimizer"))
         timings[:obbt]=0.0
+        oopt=options.obbt_families===nothing ? options :
+            OAOptions(;(f=>getfield(options,f) for f in fieldnames(OAOptions))...,families=options.obbt_families)
         for _ in 1:options.obbt_rounds
             timings[:obbt]+=@elapsed begin
-                ex,ch,_,_=_oa_assemble(input,optimizer,options,B;conic)
+                ex,ch,Lo,_=_oa_assemble(input,optimizer,oopt,B;conic)
                 JuMP.set_silent(ex.model)
-                _oa_obbt!(B,ex.model,ch,options)
+                _oa_obbt!(B,ex.model,ch,options,Lo)
                 # Propagate on a fresh exact model: bounds are keyed by original
                 # variable indices, never by lifted variables of a relaxation.
                 if :propagate in options.bounds

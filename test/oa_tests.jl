@@ -130,6 +130,13 @@ end
         obbt_cutoff=ub/sb+1e-6,obbt_targets=:voltage,obbt_solver_options=(verbose=false,)))
     @test isempty(oa_containment_report(b,point;atol=1e-6))
     @test any(x->x.stage==:obbt,b.bounds.log)
+    # Feasibility OBBT on a cheaper relaxation (certified subproblem bounds).
+    b=build_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(ivr=_oa_ivr(sb),
+        families=[:network_rlt,:minor,:rlt,:sector],obbt_families=[:network_rlt,:minor],
+        bounds=[:declared,:propagate,:obbt],obbt_targets=:all,obbt_solver_options=(verbose=false,)))
+    @test isempty(oa_containment_report(b,point;atol=1e-6))
+    lg=only(filter(x->x.stage==:obbt,b.bounds.log))
+    @test lg.solves>0 && lg.improved>0
     # Fallback portfolio: a second attempt only after a non-OPTIMAL first one,
     # and the reported certified bound is the best of the attempts.
     r=solve_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(ivr=_oa_ivr(sb)),

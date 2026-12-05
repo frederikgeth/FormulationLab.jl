@@ -32,8 +32,8 @@ _oa_set_offset(s::JuMP.MOI.EqualTo)=s.value
 _oa_set_offset(s::JuMP.MOI.Interval,y)=y>0 ? s.lower : s.upper
 
 """Box of every model variable for the safe bound (lifted moments from factor boxes)."""
-function _oa_safe_box(build)
-    m=build.model;L=build.lift;B=build.bounds
+_oa_safe_box(build)=_oa_safe_box(build.model,build.lift,build.bounds)
+function _oa_safe_box(m::JuMP.Model,L,B)
     vb(v)=begin
         _oa_fixed(v) && return (_oa_fixval(v),_oa_fixval(v))
         lo=JuMP.has_lower_bound(v) ? JuMP.lower_bound(v) : -Inf
@@ -57,8 +57,8 @@ end
 # Objective and conic terms of the Lagrangian (with projected conic multipliers),
 # and the linear rows with the solver's multipliers, kept apart so the linear
 # multipliers can be repaired.
-function _oa_safe_parts(build)
-    m=build.model
+_oa_safe_parts(build)=_oa_safe_parts(build.model)
+function _oa_safe_parts(m::JuMP.Model)
     obj=JuMP.objective_function(m)
     r=Dict{JuMP.VariableRef,Float64}();c0=0.0
     if obj isa JuMP.VariableRef
@@ -172,4 +172,12 @@ function oa_safe_bound(build;repair_optimizer=nothing,repair_solver_options=())
         end
     end
     (bound=b*scale,finite=isfinite(b),unboxed,residual=res,solver_bound,repaired,repair_seconds=tr)
+end
+
+# Certified lower bound (model units) of a solved minimization relaxation, e.g.
+# one OBBT subproblem: no dependence on the solver status, -Inf without duals.
+function _oa_safe_min(m::JuMP.Model,L,B)
+    JuMP.has_duals(m) || return -Inf
+    r0,c0,rows=_oa_safe_parts(m)
+    first(_oa_safe_eval(r0,c0,rows,[y for (_,_,y) in rows],_oa_safe_box(m,L,B)))
 end
