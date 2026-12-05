@@ -163,7 +163,7 @@ options = merge(existing_options,
 The helper rejects unsupported two-sided rows and validates the complete seed
 plan before changing any dual starts. This conservative restriction avoids
 claiming independent control of both slack-bound multipliers from one dual.
-It requires the calibrated Ipopt.jl 1.16.0 row mapping. Production defaults and
+It requires the Ipopt.jl row mapping calibrated on 1.16 and checked on 1.17. Production defaults and
 all other initialization/formulation options remain available.
 
 The frozen protocol, all eight logs and callback histories, calibration logs,
