@@ -116,4 +116,12 @@ end
         obbt_cutoff=ub/sb+1e-6,obbt_targets=:voltage,obbt_solver_options=(verbose=false,)))
     @test isempty(oa_containment_report(b,point;atol=1e-6))
     @test any(x->x.stage==:obbt,b.bounds.log)
+    # Fallback portfolio: a second attempt only after a non-OPTIMAL first one,
+    # and the reported certified bound is the best of the attempts.
+    r=solve_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(ivr=_oa_ivr(sb)),
+        solver_options=(verbose=false,max_iter=3),fallback_solver_options=(max_iter=200,))
+    a=r.diagnostics[:attempts]
+    @test length(a)==2 && a[1].status!="OPTIMAL"
+    @test r.diagnostics[:safe_bound].bound==maximum(x->something(x.safe_bound,-Inf),a)
+    @test r.diagnostics[:safe_bound].bound<=ub+1e-3
 end

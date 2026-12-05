@@ -125,7 +125,31 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
      duals are poor and their certified bounds weak (often 100–3000%), so
      several earlier "good" raw numbers were invalid. Without `:propagate`
      the certified bound is −∞ (unboxed variables). The default family set is
-     now `[:network_rlt, :minor]`.
+     then `[:network_rlt, :minor]` (superseded by item 8).
+
+8. **Solve form and portfolio.** Mosek dualizes this model by default and
+   then often stalls. Solving it in primal form (`MSK_IPAR_INTPNT_SOLVE_FORM=1`)
+   usually reaches OPTIMAL, and the certified bound then matches the solver's
+   value: 16.7% → 5.3% and 21.7% → 1.4% on two hard feeders. Neither form wins
+   everywhere, so `solve_ivr_oa_opf(...; fallback_solver_options=...)`
+   re-solves after a non-OPTIMAL attempt and keeps the larger certified bound,
+   which is still certified. With primal form the rotated-frame RLT
+   family pays off: `[:network_rlt, :minor, :rlt]` (now the default) gives
+   certified gaps of 0.016, 0.16, 0.32, 0.38, 0.27, 8.2, 3.7, 0.91 and 1.1% on the
+   9 ENWL feeders (`oa_panel_enwl_primal_2026-12-05.md`). That beats IVRSOC
+   on the 36- and 45-bus feeders (0.32 vs 0.75%, 0.38 vs 0.70%) and trails it
+   on `network_13_Feeder_1` (8.2 vs 2.2%), the main remaining strength gap.
+
+9. **Scaling** (`oa_panel_large_2026-12-05.md`, Mosek primal form with dual-form
+   fallback, one thread). IVRSOC exceeded its construction budget on all of these
+   cases in the September panel. The default configuration gives certified gaps of:
+   - 2.7% at 178 buses (0.4 s build, 6.7 s solve);
+   - 0.86% at 241 buses (0.5 + 16 s);
+   - 0.29% and 0.35% on the 907-bus LV test case snapshots (1 + 10 s).
+
+   At 538 buses both forms stall, giving a 21.6% certified gap; `net+minor`
+   solves OPTIMAL there at 8.0% (68 s). The local families did not scale
+   (112% to thousands of percent).
 
 ## Cones and solvers
 
@@ -147,10 +171,12 @@ An Ipopt objective is a numerical estimate.
 ```julia
 using FormulationLab, Clarabel  # Mosek (MosekTools) solves these more reliably
 f = IVROA(s_base=sb, objective=:source_import,
-          families=[:network_rlt, :minor],
+          families=[:network_rlt, :minor, :rlt],
           bounds=[:declared, :propagate])
 build = build_opf(net, f; optimizer=Clarabel.Optimizer)
 result = solve_ivr_oa_opf(build; solver_options=(verbose=false,))
+# With Mosek: solver_options=(MSK_IPAR_INTPNT_SOLVE_FORM=1,),
+#             fallback_solver_options=(MSK_IPAR_INTPNT_SOLVE_FORM=2,)
 result.diagnostics[:safe_bound].bound   # certified lower bound (W)
 
 # Reuse and refine bounds in a second build:

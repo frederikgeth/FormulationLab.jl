@@ -30,6 +30,18 @@ const OA_CONFIGS=Dict{String,NamedTuple}(
     "core+local/ipopt"         => _cfg([OA_CORE;OA_LOCAL],:ipopt;extra=OA_IPOPT),
     "core+local+mcc/mosek"     => _cfg([OA_CORE;OA_LOCAL;:mccormick],:mosek),
     "core+local+psd/mosek"     => _cfg([OA_CORE;OA_LOCAL;:local_psd],:mosek),
+    # Real-minor core (most reliable on certified bounds) plus each family.
+    "net+minor+cminor/mosek"   => _cfg([:network_rlt,:minor,:complex_minor],:mosek),
+    "net+minor+cone/mosek"     => _cfg([:network_rlt,:minor,:power_cone],:mosek),
+    "net+minor+sec/mosek"      => _cfg([:network_rlt,:minor,:cp_secant],:mosek),
+    "net+minor+sector/mosek"   => _cfg([:network_rlt,:minor,:sector],:mosek),
+    "net+minor+rlt/mosek"      => _cfg([:network_rlt,:minor,:rlt],:mosek),
+    "net+minor+local/mosek"    => _cfg([:network_rlt,:minor,OA_LOCAL...],:mosek),
+    "net+minor+psd/mosek"      => _cfg([:network_rlt,:minor,:local_psd],:mosek),
+    "net+minor/obbt-v-cut/mosek" => _cfg([:network_rlt,:minor],:mosek;bounds=[OA_PROP;:obbt],
+                                       extra=(obbt_targets=:voltage,obbt_time_limit=300.0,obbt_cutoff=:nlp)),
+    "default/mosek"            => _cfg([:network_rlt,:minor,:rlt],:mosek),
+    "default/clar"             => _cfg([:network_rlt,:minor,:rlt],:clarabel),
     # Presolve / coordinate ablations on core+local.
     "full/declared/mosek"      => _cfg([OA_CORE;OA_LOCAL],:mosek;bounds=[:declared]),
     "full/noframe/mosek"       => _cfg([OA_CORE;OA_LOCAL],:mosek;extra=(frames=:none,)),
