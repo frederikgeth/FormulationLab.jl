@@ -25,7 +25,7 @@ independently prescribe. Only scalar equalities and one-sided rows are supported
 Call after attaching the Ipopt optimizer; only dual starts are changed.
 """
 function seed!(model;objective_scale,row_scales)
-    pkgversion(Ipopt)==v"1.16.0" || throw(ArgumentError("Ipopt.jl 1.16.0 required"))
+    v"1.16.0"<=pkgversion(Ipopt)<v"1.18.0" || throw(ArgumentError("Ipopt.jl 1.16 or 1.17 required (tested range)"))
     objective_sense(model)==MOI.MIN_SENSE || throw(ArgumentError("minimization required"))
     isfinite(objective_scale) && objective_scale>0 || throw(ArgumentError("invalid objective scale"))
     all(r->isfinite(r)&&r>0,row_scales) || throw(ArgumentError("invalid row scales"))

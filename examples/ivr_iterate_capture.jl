@@ -1,6 +1,6 @@
 """Diagnostic Ipopt iterate capture; never eligible for performance rankings.
 
-Requires Ipopt.jl 1.16.0 and its scalar MOI row layout. The returned arrays are
+Requires Ipopt.jl 1.16 or 1.17 (tested) and its scalar MOI row layout. The returned arrays are
 TNLP coordinates, not the internal slack-augmented/regularized KKT system.
 """
 module IVRIterateCapture
@@ -9,7 +9,7 @@ const MOI = JuMP.MOI
 const EXT = Base.get_extension(Ipopt, :IpoptMathOptInterfaceExt)
 
 function supported(model)
-    pkgversion(Ipopt) == v"1.16.0" || throw(ArgumentError("Ipopt.jl 1.16.0 required"))
+    v"1.16.0"<=pkgversion(Ipopt)<v"1.18.0" || throw(ArgumentError("Ipopt.jl 1.16 or 1.17 required (tested range)"))
     opt = unsafe_backend(model)
     opt isa Ipopt.Optimizer || throw(ArgumentError("Ipopt optimizer required"))
     opt
@@ -30,7 +30,7 @@ are reported by `finish`; an existing callback is never silently replaced.
 """
 function attach!(model)
     # The caching optimizer is populated by optimize!, so check its backend then.
-    pkgversion(Ipopt)==v"1.16.0" || throw(ArgumentError("Ipopt.jl 1.16.0 required"))
+    v"1.16.0"<=pkgversion(Ipopt)<v"1.18.0" || throw(ArgumentError("Ipopt.jl 1.16 or 1.17 required (tested range)"))
     records=Any[]; errors=String[]
     # Attach the optimizer before checking whether it already has a callback.
     if backend(model) isa MOI.Utilities.CachingOptimizer &&
