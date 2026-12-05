@@ -324,7 +324,7 @@ function build_ivr_oa_opf(input,optimizer;options::OAOptions=OAOptions(),bounds:
     IVROABuild(exact.model,exact,L,channels,B,options,diagnostics)
 end
 
-function _oa_attempt(build::IVROABuild,solver_options)
+function _oa_attempt(build::IVROABuild,solver_options;repair=(;))
     _set_solver_options!(build.model,solver_options)
     t=@elapsed JuMP.optimize!(build.model)
     outcome=_solve_outcome(build.model)
@@ -336,11 +336,12 @@ function _oa_attempt(build::IVROABuild,solver_options)
       dual=conic ? (try JuMP.dual_objective_value(build.model)*scale catch;nothing end) : nothing,
       # Diagnostic only: the candidate objective of a non-optimal (e.g. ALMOST_OPTIMAL) solve.
       raw=outcome.has_primal ? JuMP.objective_value(build.model)*scale : nothing,
-      safe=conic ? (try oa_safe_bound(build) catch;(bound=-Inf,finite=false,unboxed=-1,residual=NaN) end) : nothing)
+      safe=conic ? (try oa_safe_bound(build;repair...) catch;(bound=-Inf,finite=false,unboxed=-1,residual=NaN,solver_bound=-Inf,repaired=false,repair_seconds=0.0) end) : nothing)
 end
 
 """
-    solve_ivr_oa_opf(build; solver_options=(), fallback_solver_options=nothing)
+    solve_ivr_oa_opf(build; solver_options=(), fallback_solver_options=nothing,
+                     repair_optimizer=nothing, repair_solver_options=())
 
 Solve a built outer approximation. Objectives are in the exact model's SI
 units. Diagnostics include `:safe_bound` (see `oa_safe_bound`), the only bound
@@ -350,11 +351,15 @@ If `fallback_solver_options` is given and the first solve is not OPTIMAL, the
 model is solved again with those options (e.g. another interior-point form),
 and the attempt with the larger certified bound is reported. Taking the best
 of several certified bounds is itself certified. `:attempts` records both.
+`repair_optimizer` (an LP solver) repairs the linear multipliers before the
+certified bound is computed (see `oa_safe_bound`).
 """
-function solve_ivr_oa_opf(build::IVROABuild;solver_options=(),fallback_solver_options=nothing)
-    attempts=[_oa_attempt(build,solver_options)]
+function solve_ivr_oa_opf(build::IVROABuild;solver_options=(),fallback_solver_options=nothing,
+        repair_optimizer=nothing,repair_solver_options=())
+    repair=(;repair_optimizer,repair_solver_options)
+    attempts=[_oa_attempt(build,solver_options;repair)]
     if fallback_solver_options!==nothing && !attempts[1].outcome.optimal
-        push!(attempts,_oa_attempt(build,fallback_solver_options))
+        push!(attempts,_oa_attempt(build,fallback_solver_options;repair))
     end
     score(a)=a.safe===nothing ? (a.outcome.optimal ? 0.0 : -Inf) : a.safe.bound
     best=attempts[argmax(score.(attempts))]
@@ -362,11 +367,14 @@ function solve_ivr_oa_opf(build::IVROABuild;solver_options=(),fallback_solver_op
     d[:solve_seconds]=sum(a.seconds for a in attempts)
     d[:dual_objective]=best.dual;d[:raw_objective]=best.raw;d[:safe_bound]=best.safe
     d[:attempts]=[(;status=string(a.outcome.termination_status),seconds=a.seconds,
-        safe_bound=a.safe===nothing ? nothing : a.safe.bound) for a in attempts]
+        safe_bound=a.safe===nothing ? nothing : a.safe.bound,
+        solver_safe_bound=a.safe===nothing ? nothing : a.safe.solver_bound) for a in attempts]
     IVROAResult(best.objective,SolveStatus(best.outcome),d)
 end
-solve_ivr_oa_opf(input,optimizer;options=OAOptions(),solver_options=(),fallback_solver_options=nothing,bounds=nothing)=
-    solve_ivr_oa_opf(build_ivr_oa_opf(input,optimizer;options,bounds);solver_options,fallback_solver_options)
+solve_ivr_oa_opf(input,optimizer;options=OAOptions(),solver_options=(),fallback_solver_options=nothing,bounds=nothing,
+        repair_optimizer=nothing,repair_solver_options=())=
+    solve_ivr_oa_opf(build_ivr_oa_opf(input,optimizer;options,bounds);solver_options,fallback_solver_options,
+        repair_optimizer,repair_solver_options)
 
 build_opf(input,f::IVROA;optimizer=nothing,bounds=nothing,kwargs...)=
     build_ivr_oa_opf(input,optimizer;options=f.options,bounds)

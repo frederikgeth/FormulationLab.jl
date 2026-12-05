@@ -203,6 +203,23 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
     and stays weaker at 36 and 45 buses (0.89% and 0.72% vs our 0.17% and
     0.34%).
 
+12. **Dual repair: certification is no longer the bottleneck.**
+    `oa_safe_bound(build; repair_optimizer)` keeps the projected conic
+    multipliers fixed and re-optimizes the linear multipliers by an LP over the
+    same rows and box. The solver's multipliers are feasible for that LP, so the
+    repaired bound is never worse, and the LP's duals are evaluated like any
+    others, so LP accuracy affects only strength. On the small ENWL panel with
+    exact grounds (`oa_panel_enwl_repair_2026-12-06.md`) it gained at most 0.05
+    points (0.165% → 0.120% on `network_5_Feeder_6`, 0.047% → 0.026% on
+    `network_9_Feeder_4`, nothing on the four largest feeders), and its LP often took longer than the conic solve
+    (up to 120 s at 96–140 buses). It is opt-in (`OA_REPAIR=1` in the panel).
+
+    The reason: with exact grounds and Mosek's primal form, the certified bound
+    is already within 0.03 points of Mosek's own dual objective on the hard cases.
+    The remaining gaps (2.5% on `network_13_Feeder_1`, 1.3% on
+    `network_18_Feeder_9`) are relaxation strength and solver convergence
+    (SLOW_PROGRESS), not certification loss.
+
 ## Cones and solvers
 
 `cones=:auto` uses rotated cones and PSD blocks with a conic solver (Clarabel).
@@ -240,7 +257,9 @@ build2 = build_opf(net, f2; optimizer=Clarabel.Optimizer, bounds=build.bounds)
 `oa_containment_report(build, oa_point(exact_model))` checks that an exact point
 (with ``X=xx^T``) satisfies every relaxation row and stored bound, and that
 every presolve fix matches it. The tests use it for every family combination.
-`oa_safe_bound(build)` returns the certified bound of a solved build.
+`oa_safe_bound(build)` returns the certified bound of a solved build;
+`repair_optimizer=HiGHS.Optimizer` (any LP solver) repairs its linear
+multipliers first, also available through `solve_ivr_oa_opf`.
 `oa_interior_probe(input, optimizer; options)` reports the Slater margin and
 the cones that bind at it.
 

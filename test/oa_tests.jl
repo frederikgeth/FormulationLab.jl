@@ -138,4 +138,11 @@ end
     @test length(a)==2 && a[1].status!="OPTIMAL"
     @test r.diagnostics[:safe_bound].bound==maximum(x->something(x.safe_bound,-Inf),a)
     @test r.diagnostics[:safe_bound].bound<=ub+1e-3
+    # Dual repair: never below the solver's own multipliers, still a valid bound.
+    r=solve_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(ivr=_oa_ivr(sb)),
+        solver_options=(verbose=false,max_iter=12),repair_optimizer=Clarabel.Optimizer,
+        repair_solver_options=(verbose=false,))
+    s=r.diagnostics[:safe_bound]
+    @test s.bound>=s.solver_bound
+    @test s.bound<=ub+1e-6*abs(ub)+1e-3
 end

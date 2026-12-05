@@ -54,20 +54,11 @@ function _oa_safe_box(build)
     box
 end
 
-"""
-    oa_safe_bound(build) -> (; bound, finite, unboxed, residual)
-
-Certified lower bound of a solved `IVROABuild` (in the exact model's SI
-objective units), valid for any solver status that returned duals. Conic
-multipliers are projected onto their dual cones; linear-row multipliers onto
-their sign constraints. Variable bounds are used as the box, not as rows.
-`unboxed` counts variables whose infinite box side was needed (bound -Inf).
-PSD rows, if any, are given zero multipliers (still valid, weaker).
-"""
-function oa_safe_bound(build)
+# Objective and conic terms of the Lagrangian (with projected conic multipliers),
+# and the linear rows with the solver's multipliers, kept apart so the linear
+# multipliers can be repaired.
+function _oa_safe_parts(build)
     m=build.model
-    JuMP.objective_sense(m)==JuMP.MOI.MIN_SENSE || throw(ArgumentError("safe bound expects minimization"))
-    JuMP.has_duals(m) || return (bound=-Inf,finite=false,unboxed=-1,residual=NaN)
     obj=JuMP.objective_function(m)
     r=Dict{JuMP.VariableRef,Float64}();c0=0.0
     if obj isa JuMP.VariableRef
@@ -76,14 +67,13 @@ function oa_safe_bound(build)
         c0=obj.constant;for (v,a) in obj.terms;r[v]=get(r,v,0.0)+a;end
     end
     sub!(f::JuMP.AffExpr,w)=(for (v,a) in f.terms;r[v]=get(r,v,0.0)-w*a;end;c0-=w*f.constant)
+    rows=Tuple{JuMP.AffExpr,Any,Float64}[]
     for (F,S) in JuMP.list_of_constraint_types(m)
         F==JuMP.VariableRef && continue  # handled by the box
         for c in JuMP.all_constraints(m,F,S)
             o=JuMP.constraint_object(c)
             if F==JuMP.AffExpr
-                y=_oa_proj_dual(JuMP.dual(c),o.set)
-                b=o.set isa JuMP.MOI.Interval ? _oa_set_offset(o.set,y) : _oa_set_offset(o.set)
-                sub!(o.func,y);c0+=y*b
+                push!(rows,(o.func,o.set,Float64(JuMP.dual(c))))
             elseif S==JuMP.MOI.RotatedSecondOrderCone
                 y=_oa_proj_rsoc(Float64.(JuMP.dual(c)))
                 for (k,f) in enumerate(o.func);sub!(f,y[k]);end
@@ -93,7 +83,19 @@ function oa_safe_bound(build)
             end  # PSD and other cones: zero multiplier
         end
     end
-    box=_oa_safe_box(build)
+    r,c0,rows
+end
+
+# min over the box of the Lagrangian for linear multipliers ys (projected here).
+function _oa_safe_eval(r0,c0,rows,ys,box)
+    r=copy(r0)
+    for ((f,set,_),y0) in zip(rows,ys)
+        y=_oa_proj_dual(y0,set)
+        y==0 && continue
+        b=set isa JuMP.MOI.Interval ? _oa_set_offset(set,y) : _oa_set_offset(set)
+        for (v,a) in f.terms;r[v]=get(r,v,0.0)-y*a;end
+        c0+=y*(b-f.constant)
+    end
     bound=c0;unboxed=0;res=0.0
     for (v,a) in r
         abs(a)<=1e-14 && continue
@@ -106,7 +108,68 @@ function oa_safe_bound(build)
             isfinite(side) ? (bound+=a*side) : (unboxed+=1)
         end
     end
-    unboxed>0 && (bound=-Inf)
+    (unboxed>0 ? -Inf : bound),unboxed,res
+end
+
+# Dual repair: with the conic multipliers fixed, the best linear multipliers
+# solve an LP (min of the conic Lagrangian over the linear rows and the box).
+# Its duals are evaluated like any other multipliers, so LP accuracy only
+# affects strength, never validity. Returns nothing if the LP gives no duals.
+function _oa_repair_duals(r0,c0,rows,box,optimizer,solver_options)
+    lp=JuMP.Model(optimizer);JuMP.set_silent(lp)
+    _set_solver_options!(lp,solver_options)
+    x=Dict{JuMP.VariableRef,JuMP.VariableRef}()
+    var(v)=get!(x,v) do
+        lo,hi=box[v];w=JuMP.@variable(lp)
+        lo==hi ? JuMP.fix(w,lo) : (isfinite(lo) && JuMP.set_lower_bound(w,lo);isfinite(hi) && JuMP.set_upper_bound(w,hi))
+        w
+    end
+    map(f)=begin
+        g=JuMP.AffExpr(f.constant)
+        for (v,a) in f.terms;JuMP.add_to_expression!(g,a,var(v));end
+        g
+    end
+    cons=[JuMP.@constraint(lp,map(f) in set) for (f,set,_) in rows]
+    obj=JuMP.AffExpr(c0)
+    for (v,a) in r0;abs(a)>1e-14 && JuMP.add_to_expression!(obj,a,var(v));end
+    JuMP.@objective(lp,Min,obj)
+    JuMP.optimize!(lp)
+    JuMP.has_duals(lp) || return nothing
+    [Float64(JuMP.dual(c)) for c in cons]
+end
+
+"""
+    oa_safe_bound(build; repair_optimizer=nothing, repair_solver_options=())
+        -> (; bound, finite, unboxed, residual, solver_bound, repaired, repair_seconds)
+
+Certified lower bound of a solved `IVROABuild` (in the exact model's SI
+objective units), valid for any solver status that returned duals. Conic
+multipliers are projected onto their dual cones; linear-row multipliers onto
+their sign constraints. Variable bounds are used as the box, not as rows.
+`unboxed` counts variables whose infinite box side was needed (bound -Inf).
+PSD rows, if any, are given zero multipliers (still valid, weaker).
+
+With `repair_optimizer` (an LP solver), the linear multipliers are repaired:
+the conic multipliers stay fixed and the best linear multipliers come from an
+LP over the same rows and box. The solver's own multipliers are feasible for
+that LP, so the repaired bound is never worse; `bound` is the larger of the
+two, and `solver_bound` the unrepaired one.
+"""
+function oa_safe_bound(build;repair_optimizer=nothing,repair_solver_options=())
+    m=build.model
+    JuMP.objective_sense(m)==JuMP.MOI.MIN_SENSE || throw(ArgumentError("safe bound expects minimization"))
+    JuMP.has_duals(m) || return (bound=-Inf,finite=false,unboxed=-1,residual=NaN,solver_bound=-Inf,repaired=false,repair_seconds=0.0)
+    r0,c0,rows=_oa_safe_parts(build)
+    box=_oa_safe_box(build)
     scale=_ivrn_objective_scale(build.options.ivr)
-    (bound=bound*scale,finite=isfinite(bound),unboxed,residual=res)
+    b,unboxed,res=_oa_safe_eval(r0,c0,rows,[y for (_,_,y) in rows],box)
+    solver_bound=b*scale;repaired=false;tr=0.0
+    if repair_optimizer!==nothing
+        tr=@elapsed ys=try _oa_repair_duals(r0,c0,rows,box,repair_optimizer,repair_solver_options) catch;nothing end
+        if ys!==nothing
+            b2,u2,res2=_oa_safe_eval(r0,c0,rows,ys,box)
+            b2>b && ((b,unboxed,res)=(b2,u2,res2);repaired=true)
+        end
+    end
+    (bound=b*scale,finite=isfinite(b),unboxed,residual=res,solver_bound,repaired,repair_seconds=tr)
 end

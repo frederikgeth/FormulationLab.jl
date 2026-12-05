@@ -28,6 +28,12 @@ const OA_NEAR=("OPTIMAL","ALMOST_OPTIMAL","SLOW_PROGRESS","LOCALLY_SOLVED","ALMO
 # Exact grounding of near-ideal earthing shunts (OA_EXACT_GROUNDS=0 disables).
 # The exact reference and every relaxation are built from the same network.
 const OA_EXACT_GROUNDS=get(ENV,"OA_EXACT_GROUNDS","1")=="1"
+# LP dual repair before the certified bound (OA_REPAIR=1 enables). Off by
+# default: on ENWL it gained at most 0.05 points and its LP can cost more than
+# the conic solve (docs/src/oa.md, finding 12).
+const OA_REPAIR=get(ENV,"OA_REPAIR","0")=="1"
+_oa_repair(s)=OA_REPAIR && s!=:ipopt ? (repair_optimizer=Mosek.Optimizer,
+    repair_solver_options=(QUIET=true,MSK_IPAR_NUM_THREADS=1,MSK_DPAR_OPTIMIZER_MAX_TIME=OA_TIME_LIMIT)) : (;)
 function _oa_prepare(path)
     net,sb,changes,prov=prepare_case(path)
     if OA_EXACT_GROUNDS
@@ -70,8 +76,9 @@ function oa_case(net,sb,configs;soc=false,containment_limit=20_000)
                 isempty(rep) || (entry["containment_example"]=string(first(rep)))
             end
             res=solve_ivr_oa_opf(b;solver_options=_oa_solver_options(c.solver),
-                fallback_solver_options=c.solver==:mosek ? (MSK_IPAR_INTPNT_SOLVE_FORM=2,) : nothing)
-            entry["attempts"]=[Dict("status"=>a.status,"seconds"=>a.seconds,"safe_bound_W"=>finite(something(a.safe_bound,NaN))) for a in res.diagnostics[:attempts]]
+                fallback_solver_options=c.solver==:mosek ? (MSK_IPAR_INTPNT_SOLVE_FORM=2,) : nothing,_oa_repair(c.solver)...)
+            entry["attempts"]=[Dict("status"=>a.status,"seconds"=>a.seconds,"safe_bound_W"=>finite(something(a.safe_bound,NaN)),
+                "solver_safe_bound_W"=>finite(something(a.solver_safe_bound,NaN))) for a in res.diagnostics[:attempts]]
             entry["status"]=res.solve.termination_status
             entry["objective_W"]=finite(res.objective)
             entry["dual_objective_W"]=finite(something(res.diagnostics[:dual_objective],NaN))
@@ -81,6 +88,8 @@ function oa_case(net,sb,configs;soc=false,containment_limit=20_000)
             if sb_!==nothing
                 entry["safe_bound_W"]=finite(sb_.bound);entry["safe_unboxed"]=sb_.unboxed
                 entry["safe_gap_percent"]=finite(100*(ub-sb_.bound)/abs(ub))
+                entry["solver_safe_gap_percent"]=finite(100*(ub-sb_.solver_bound)/abs(ub))
+                entry["safe_repaired"]=sb_.repaired;entry["repair_seconds"]=sb_.repair_seconds
             end
             entry["gap_percent"]=finite(100*(ub-res.objective)/abs(ub))
             # Near-optimal bound: conic dual objective if available, else the raw primal objective.
@@ -94,7 +103,8 @@ function oa_case(net,sb,configs;soc=false,containment_limit=20_000)
             entry["error"]=sprint(showerror,e)[1:min(end,600)]
         end
         println("  ",rpad(name,26)," ",get(entry,"status",get(entry,"error","?"))[1:min(end,60)],
-            " gap%=",get(entry,"bound_gap_percent","—")," safe%=",get(entry,"safe_gap_percent","—")," build=",round(get(entry,"build_seconds",NaN);digits=2),
+            " gap%=",get(entry,"bound_gap_percent","—")," safe%=",get(entry,"safe_gap_percent","—"),
+            " unrepaired%=",get(entry,"solver_safe_gap_percent","—")," build=",round(get(entry,"build_seconds",NaN);digits=2),
             " solve=",round(get(entry,"solve_seconds",NaN);digits=3));flush(stdout)
         GC.gc()
     end
@@ -117,7 +127,7 @@ function run_oa_panel(manifest,output;configs=OA_DEFAULT_PANEL,max_buses=600,soc
     cases=JSON3.read(read(manifest,String),Vector{Dict{String,Any}})
     data=Dict("julia"=>string(VERSION),"ipopt"=>string(pkgversion(Ipopt)),"clarabel"=>string(pkgversion(Clarabel)),
         "formulationlab_revision"=>readchomp(`git rev-parse HEAD`),"time_limit_seconds"=>OA_TIME_LIMIT,
-        "exact_grounds"=>OA_EXACT_GROUNDS,
+        "exact_grounds"=>OA_EXACT_GROUNDS,"dual_repair"=>OA_REPAIR,
         "configs"=>Dict(n=>Dict("families"=>OA_CONFIGS[n].families,"bounds"=>OA_CONFIGS[n].bounds,
             "solver"=>OA_CONFIGS[n].solver,"extra"=>Dict(string(k)=>string(v) for (k,v) in pairs(OA_CONFIGS[n].extra))) for n in configs),
         "cases"=>Any[])
