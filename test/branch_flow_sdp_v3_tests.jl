@@ -1,4 +1,4 @@
-using Test, FormulationLab, Clarabel, LinearAlgebra
+using Test, FormulationLab, Clarabel, Ipopt, LinearAlgebra
 isdefined(@__MODULE__, :_L3F_FIXTURES_LOADED) || include("lindist3flow_fixtures.jl")
 
 function _bfm_mesh_case(; second_source=false)
@@ -544,4 +544,201 @@ end
         "topology" => "SINGLE_PHASE", "s_max" => [1_000.0]))
     @test !is_branch_flow_sdp_applicable(
         check_branch_flow_sdp_applicability(unsupported))
+end
+
+# A four-wire source whose neutral is not perfectly grounded. The downstream
+# neutral is grounded, so unbalanced load current partly returns through earth.
+# Ideal sources are per-terminal EMFs to ground: their terminal currents must
+# not be forced to sum to zero.
+function _bfm_earth_return_case(; grounded_source=false, neutral_volts=0.0)
+    terms = ["a", "b", "c", "n"]
+    source_bus = Dict{String,Any}("terminal_names" => terms)
+    grounded_source && (source_bus["perfectly_grounded_terminals"] = ["n"])
+    line = Dict{String,Any}("bus_from" => "s", "bus_to" => "l",
+        "terminal_map_from" => terms, "terminal_map_to" => terms)
+    for i in 1:4, j in 1:4
+        line["R_series_$(i)_$(j)"] = i == j ? 0.20 : 0.05
+        line["X_series_$(i)_$(j)"] = i == j ? 0.40 : 0.15
+    end
+    loads = Dict{String,Any}(
+        "d$k" => Dict{String,Any}("bus" => "l", "terminal_map" => [phase, "n"],
+            "configuration" => "WYE", "model" => "constant_impedance",
+            "v_nom" => [230.0], "p_nom" => [p], "q_nom" => [0.2p])
+        for (k, (phase, p)) in enumerate((("a", 9_000.0), ("b", 3_000.0), ("c", 1_000.0))))
+    Dict{String,Any}(
+        "bus" => Dict("s" => source_bus, "l" => Dict{String,Any}(
+            "terminal_names" => terms, "perfectly_grounded_terminals" => ["n"])),
+        "line" => Dict("l1" => line), "load" => loads,
+        "voltage_source" => Dict("src" => Dict{String,Any}("bus" => "s",
+            "terminal_map" => terms, "configuration" => "WYE",
+            "v_magnitude" => [230.0, 230.0, 230.0, neutral_volts],
+            "v_angle" => [0.0, -2pi/3, 2pi/3, 0.0])))
+end
+
+@testset "Branch-flow SDP sources are per-terminal EMFs with earth return" begin
+    for kw in ((grounded_source=true,), (;), (neutral_volts=5.0,))
+        net = _bfm_earth_return_case(; kw...)
+        result = solve_branch_flow_sdp(net;
+            options=BranchFlowSDPOptions(objective=:source_import),
+            solver_options=(verbose=false,))
+        reference = solve_sdp_opf(net; options=SDPOptions(objective=:source_import),
+            solver_options=(verbose=false,))
+        @test result.solve.optimal
+        @test reference.solve.optimal
+        @test result.objective ≈ reference.objective rtol=1e-5
+        # Terminal powers, including the neutral terminal's U_n*conj(I_n).
+        powers = result.relaxed_powers[(:voltage_source, "src")]
+        @test length(powers) == 4
+        @test powers ≈ reference.relaxed_powers[(:voltage_source, "src")] atol=0.05
+        @test physical_residuals(net, ACPoint(
+            voltage=result.voltage_candidate, currents=result.current_candidate);
+            atol=(voltage=1e-3, current=1e-3, power=0.1)).passed
+    end
+
+    # A complete terminal-map current rating also rates the source neutral,
+    # as the validator does; the earth-return case needs about 11 A there.
+    net = _bfm_earth_return_case()
+    net["voltage_source"]["src"]["i_max"] = [100.0, 100.0, 100.0, 1.0]
+    result = solve_branch_flow_sdp(net;
+        options=BranchFlowSDPOptions(objective=:source_import),
+        solver_options=(verbose=false,))
+    @test !result.solve.optimal
+end
+
+# A constant-current or ZIP wye load whose phase-neutral voltage has no
+# declared bound of its own. Terminal-to-ground limits (incl. neutral) and
+# exact source phasors still bound it; without those bounds the concave
+# voltage-law envelope has no secant and the load is shed for free.
+function _bfm_voltage_law_case(; at_source=false, law="constant_current")
+    terms = ["a", "b", "c", "n"]
+    line = Dict{String,Any}("bus_from" => "s", "bus_to" => "l",
+        "terminal_map_from" => terms, "terminal_map_to" => terms)
+    for i in 1:4, j in 1:4
+        line["R_series_$(i)_$(j)"] = i == j ? 0.20 : 0.05
+        line["X_series_$(i)_$(j)"] = i == j ? 0.40 : 0.15
+    end
+    load = Dict{String,Any}("bus" => at_source ? "s" : "l",
+        "terminal_map" => ["a", "n"], "configuration" => "WYE", "model" => law,
+        "v_nom" => [230.0], "p_nom" => [5_000.0], "q_nom" => [1_000.0])
+    law == "zip" && for prefix in ("alpha", "beta")
+        merge!(load, Dict(prefix * "_z" => [0.2], prefix * "_i" => [0.5],
+                          prefix * "_p" => [0.3]))
+    end
+    Dict{String,Any}(
+        "bus" => Dict(
+            "s" => Dict{String,Any}("terminal_names" => terms,
+                "perfectly_grounded_terminals" => ["n"]),
+            "l" => Dict{String,Any}("terminal_names" => terms,
+                "v_min" => [200.0, 200.0, 200.0, 0.0],
+                "v_max" => [253.0, 253.0, 253.0, 10.0])),
+        "line" => Dict("l1" => line), "load" => Dict("d" => load),
+        "voltage_source" => Dict("src" => Dict{String,Any}("bus" => "s",
+            "terminal_map" => terms, "configuration" => "WYE",
+            "v_magnitude" => [230.0, 230.0, 230.0, 0.0],
+            "v_angle" => [0.0, -2pi/3, 2pi/3, 0.0])))
+end
+
+@testset "Branch-flow SDP voltage-law envelopes use source and terminal bounds" begin
+    options = BranchFlowSDPOptions(objective=:source_import)
+    for at_source in (false, true), law in ("constant_current", "zip")
+        net = _bfm_voltage_law_case(; at_source, law)
+        result = solve_branch_flow_sdp(net; options, solver_options=(verbose=false,))
+        reference = solve_sdp_opf(net; options=SDPOptions(objective=:source_import),
+            solver_options=(verbose=false,))
+        @test result.solve.optimal
+        @test result.objective ≈ reference.objective rtol=1e-5
+        load_power = real(only(result.relaxed_powers[(:load, "d")]))
+        # Before the fix the load was shed: 0 W (I) or 2.5 kW (ZIP).
+        @test load_power > 4_500
+        # A fixed source phasor makes the voltage law exact.
+        at_source && @test load_power ≈ 5_000 rtol=1e-6
+    end
+
+    # The derived bounds must not cut off the exact AC optimum. IVRNLP needs a
+    # declared phase-neutral floor; 150 V is looser than the derived 190 V.
+    for law in ("constant_current", "zip")
+        net = _bfm_voltage_law_case(; law)
+        net["bus"]["l"]["vpn_min"] = [150.0, 150.0, 150.0]
+        bound = solve_branch_flow_sdp(net; options, solver_options=(verbose=false,))
+        exact = solve_opf(net, IVRNLP(objective=:source_import);
+            optimizer=Ipopt.Optimizer, solver_options=(print_level=0, tol=1e-10))
+        @test bound.solve.optimal
+        @test exact.solve.optimal
+        @test bound.objective <= exact.objective + 1e-3
+    end
+end
+
+# Wye and two-terminal generators with a complete terminal-map current
+# rating. The return (neutral) terminal carries -ΣJ and must be rated too.
+function _bfm_neutral_rating_case(neutral_imax; single_phase=false)
+    terms = ["a", "b", "c", "n"]
+    line = Dict{String,Any}("bus_from" => "s", "bus_to" => "g",
+        "terminal_map_from" => terms, "terminal_map_to" => terms)
+    for i in 1:4, j in 1:4
+        line["R_series_$(i)_$(j)"] = i == j ? 0.20 : 0.05
+        line["X_series_$(i)_$(j)"] = i == j ? 0.40 : 0.15
+    end
+    gen = single_phase ?
+        Dict{String,Any}("bus" => "g", "terminal_map" => ["a", "n"],
+            "configuration" => "SINGLE_PHASE",
+            "p_min" => [4_000.0], "p_max" => [4_000.0],
+            "q_min" => [0.0], "q_max" => [0.0], "i_max" => [100.0, neutral_imax]) :
+        Dict{String,Any}("bus" => "g", "terminal_map" => terms, "configuration" => "WYE",
+            "p_min" => [6_000.0, 1_000.0, 0.0], "p_max" => [6_000.0, 1_000.0, 0.0],
+            "q_min" => zeros(3), "q_max" => zeros(3),
+            "i_max" => [100.0, 100.0, 100.0, neutral_imax])
+    grounded = Dict{String,Any}("terminal_names" => terms,
+        "perfectly_grounded_terminals" => ["n"])
+    Dict{String,Any}(
+        "bus" => Dict("s" => grounded, "g" => copy(grounded)),
+        "line" => Dict("l1" => line), "generator" => Dict("gen" => gen),
+        "voltage_source" => Dict("src" => Dict{String,Any}("bus" => "s",
+            "terminal_map" => terms, "configuration" => "WYE",
+            "v_magnitude" => [230.0, 230.0, 230.0, 0.0],
+            "v_angle" => [0.0, -2pi/3, 2pi/3, 0.0])))
+end
+
+@testset "Branch-flow SDP rates generator neutral terminals" begin
+    options = BranchFlowSDPOptions(objective=:source_import)
+    for single_phase in (false, true)
+        # Neutral currents are about 23.5 A (wye) and 17.2 A (single phase).
+        loose = _bfm_neutral_rating_case(100.0; single_phase)
+        result = solve_branch_flow_sdp(loose; options, solver_options=(verbose=false,))
+        reference = solve_sdp_opf(loose; options=SDPOptions(objective=:source_import),
+            solver_options=(verbose=false,))
+        @test result.solve.optimal
+        @test result.objective ≈ reference.objective rtol=1e-6
+        @test physical_residuals(loose, ACPoint(
+            voltage=result.voltage_candidate, currents=result.current_candidate);
+            atol=(voltage=1e-3, current=1e-3, power=0.1)).passed
+
+        tight = _bfm_neutral_rating_case(5.0; single_phase)
+        result = solve_branch_flow_sdp(tight; options, solver_options=(verbose=false,))
+        @test !result.solve.optimal
+        @test result.solve.termination_status == "INFEASIBLE"
+    end
+end
+
+@testset "Skipped load-envelope secants are diagnosed in both SDP formulations" begin
+    bounded = _bfm_voltage_law_case()
+    unbounded = _bfm_voltage_law_case()
+    for key in ("v_min", "v_max")
+        delete!(unbounded["bus"]["l"], key)
+    end
+    for (net, expect_skip) in ((bounded, false), (unbounded, true))
+        bfm = build_branch_flow_sdp(net)
+        ivr = build_sdp_opf(net, nothing)
+        for records in (bfm.numerical_diagnostics[:load_envelope_secant_diagnostics],
+                        ivr.numerical_diagnostics[:load_envelope_secant_diagnostics])
+            if expect_skip
+                record = only(records)
+                @test record.load == "d" && record.channel == 1
+                @test record.exponent == 0.5
+                @test record.consequence == :factor_can_drop_to_zero
+                @test !isfinite(last(record.squared_voltage_range))
+            else
+                @test isempty(records)
+            end
+        end
+    end
 end

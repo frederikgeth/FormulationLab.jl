@@ -326,6 +326,21 @@ W_i(Y_{\ell ij}^{sh})^H``. For an incoming term it is
 W_i(Y_{\ell ih}^{sh})^H``. Writing KCL in endpoint form keeps the pi-section
 shunts visible and prevents accidental series/total-current substitutions.
 
+``M_i^{source}`` uses one free current ``I_{s,t}`` per source terminal, so
+``M_i^{source}=U_i^{source}I_s^H`` with the prescribed phasor ``U_i^{source}``.
+An ideal source is a set of phase-to-ground EMFs, as in `IVRSDP` and the AC
+validator. Its terminal currents need not sum to zero, so a source neutral that
+is not perfectly grounded can still return earth current. Source P/Q boxes, costs,
+`s_max` and `i_max` act on terminal powers ``U_{s,t}\overline{I_{s,t}}`` and
+terminal currents. A complete terminal-map array covers every terminal, including the
+neutral; a phase-channel array covers the phase terminals. A scalar `i_max`
+rates every terminal. Reported source powers have one entry per terminal.
+
+A wye or two-terminal generator's `i_max` follows the same arity rule as the
+validator. A phase-channel array rates the coil currents. A complete
+terminal-map array also rates each return terminal on the diagonal of the
+terminal Gram ``D_d^TJ_dD_d``; a neutral carries ``-\sum_k J_{d,k}``.
+
 Columns belonging to perfectly grounded terminals are omitted because the
 ideal earth current is free, matching the AC validator's KCL convention. The
 root voltage Gram is prescribed and rank one, so one nonzero root-voltage row
@@ -386,7 +401,23 @@ hypographs or epigraphs and, when finite engineering voltage bounds exist, the
 opposite secant inequality. Active and reactive lifted powers are then fixed to
 their respective voltage-law factors. This is an additional convex envelope
 beyond dropping moment rank; affected load IDs are returned in
-`load_envelopes`. An all-impedance ZIP law or exponent-two law is recognized
+`load_envelopes`.
+
+The voltage interval for ``|U_d|`` intersects three valid sources:
+
+- the exact magnitude at a fixed-source bus, which makes the law exact there;
+- declared bounds on the same voltage map;
+- triangle and reverse-triangle bounds from declared per-terminal ranges.
+
+For example, terminal-to-ground limits on ``a`` and ``n`` bound ``|U_a-U_n|``
+by ``\overline U_a+\overline U_n`` and ``\underline U_a-\overline U_n``.
+Without a finite upper bound, a concave law (``0<a<1``) has no secant. The
+relaxation could then shed the load for free.
+
+Bounds are not yet propagated along lines. A load bus with no declared
+limits may still lack a secant. Skipped secants are listed in
+`numerical_diagnostics[:load_envelope_secant_diagnostics]` (see
+[static components](sdp_static.md)). An all-impedance ZIP law or exponent-two law is recognized
 and stamped with the exact affine admittance instead.
 
 For example, a three-terminal delta ordered ``a,b,c`` uses

@@ -790,6 +790,31 @@ function _bfm_voltage_range(net, bus, row::_SDPRow, source_pu, vb)
     sqrt(max(0.0, lo)), sqrt(hi)
 end
 
+# Squared-magnitude interval, in per unit, of a bus voltage map for load-law
+# envelopes. Each source is valid for every AC-feasible point: the exact
+# source phasor, declared bounds on the same map, and triangle/reverse-triangle
+# bounds from declared per-terminal ranges (e.g. phase-neutral from
+# terminal-to-ground limits). Without a finite upper bound, envelopes of
+# concave voltage laws have no secant and the load could be shed for free.
+function _bfm_load_voltage_range(net, bus, row::_SDPRow, source_pu, vb)
+    if haskey(source_pu, bus)
+        value = abs(sum((coefficient * source_pu[bus][position]
+                         for (position, coefficient) in row); init=0im))
+        return value^2, value^2
+    end
+    lo, hi = _bfm_load_range(net, bus, row, vb)
+    ranges = _bfm_terminal_voltage_ranges(net, bus, source_pu, vb) # volts
+    upper = sum((abs(c) * ranges[j][2] for (j, c) in row); init=0.0)
+    lower = maximum((abs(c) * ranges[j][1] -
+                     sum((abs(d) * ranges[i][2] for (i, d) in row if i != j); init=0.0)
+                     for (j, c) in row); init=0.0)
+    # Outward padding guards rounding in the derived sums only.
+    isfinite(upper) && (hi = min(hi, (upper * (1 + 1e-12) / vb)^2))
+    lower > 0 && isfinite(lower) && (lo = max(lo, (lower * (1 - 1e-12) / vb)^2))
+    lo <= hi || _bfm_refuse("load voltage bounds are inconsistent at bus/$bus")
+    lo, hi
+end
+
 function _bfm_shunt_current_bound(Y, row, voltage_ranges, zb)
     total = 0.0
     for column in axes(Y, 2)
@@ -802,7 +827,8 @@ function _bfm_shunt_current_bound(Y, row, voltage_ranges, zb)
     total
 end
 
-function _bfm_load_law!(model, net, id, data, device, D, W, powers, vb, sb)
+function _bfm_load_law!(model, net, id, data, device, D, W, powers, vb, sb, source_pu;
+                        skipped_secants=nothing)
     n = length(powers)
     p = _bfm_vector(data, "p_nom", n, "load/$id")
     q = _bfm_vector(data, "q_nom", n, "load/$id")
@@ -816,12 +842,14 @@ function _bfm_load_law!(model, net, id, data, device, D, W, powers, vb, sb)
         row = _SDPRow(j => ComplexF64(D[k, j]) for j in axes(D, 2)
                       if !iszero(D[k, j]))
         x = real(_bfm_voltage_product(W, row, row)) * (vb / vn[k])^2
-        low, high = _bfm_load_range(net, device.bus, row, vb)
+        low, high = _bfm_load_voltage_range(net, device.bus, row, source_pu, vb)
         low *= (vb / vn[k])^2
         high *= (vb / vn[k])^2
         cache = Dict{Float64,Any}()
+        skip = skipped_secants === nothing ? nothing :
+            (a, lo, hi) -> push!(skipped_secants, _sdp_envelope_skip_record(id, k, a, lo, hi))
         power(a) = get!(cache, Float64(a)) do
-            _sdp_power_envelope!(model, x, Float64(a), low, high)
+            _sdp_power_envelope!(model, x, Float64(a), low, high; on_skip=skip)
         end
         rhs = if law == "constant_power"
             (1.0, 1.0)
@@ -1595,6 +1623,61 @@ function _bfm_box!(model, p, q, data, positions, terminal_count, label, sb)
     end
 end
 
+# Source arrays follow the AC validator: a complete terminal-map array rates
+# every terminal; a phase-channel array (or a scalar, except for `i_max`)
+# rates the phase terminals. Returns (terminal position, value) pairs.
+function _bfm_source_entries(data, key, phase_positions, terminal_count, label;
+                             scalar_terminals=false)
+    haskey(data, key) || return nothing
+    raw = data[key]
+    values = try
+        raw isa Real ? Float64[raw] : Float64.(raw)
+    catch
+        _bfm_refuse("$label $key must contain finite numeric values")
+    end
+    all(isfinite, values) || _bfm_refuse("$label $key must contain finite values")
+    if raw isa Real
+        positions = scalar_terminals ? collect(1:terminal_count) : phase_positions
+        return [(position, only(values)) for position in positions]
+    end
+    length(values) == terminal_count &&
+        return collect(zip(1:terminal_count, values))
+    length(values) == length(phase_positions) &&
+        return collect(zip(phase_positions, values))
+    _bfm_refuse("$label $key must match its phase channels or complete terminal map")
+end
+
+# Terminal-power boxes and S/I limits of an ideal source. `s[k]` and
+# `current[k]` belong to terminal k, matching the validator's s=v.*conj(i).
+function _bfm_source_limits!(model, s, current, data, device, label, sb, ib)
+    nt = device.terminal_count; phases = device.channel_positions
+    for (low_key, high_key, part) in (("p_min", "p_max", real),
+                                      ("q_min", "q_max", imag))
+        lower = Dict(something(_bfm_source_entries(data, low_key, phases, nt, label), ()))
+        upper = Dict(something(_bfm_source_entries(data, high_key, phases, nt, label), ()))
+        for k in 1:nt
+            value = part(s[k])
+            lo = get(lower, k, nothing); hi = get(upper, k, nothing)
+            if lo !== nothing && hi !== nothing && lo == hi
+                @constraint(model, value == lo / sb)
+            else
+                lo === nothing || @constraint(model, value >= lo / sb)
+                hi === nothing || @constraint(model, value <= hi / sb)
+            end
+        end
+    end
+    for (k, limit) in something(_bfm_source_entries(data, "s_max", phases, nt, label), ())
+        limit >= 0 || _bfm_refuse("$label has a negative apparent-power limit")
+        @constraint(model, [limit / sb, real(s[k]), imag(s[k])] in SecondOrderCone())
+    end
+    for (k, limit) in something(_bfm_source_entries(data, "i_max", phases, nt, label;
+                                                    scalar_terminals=true), ())
+        limit >= 0 || _bfm_refuse("$label has a negative current limit")
+        @constraint(model, [limit / ib, real(current[k]), imag(current[k])] in
+                           SecondOrderCone())
+    end
+end
+
 """Build the matrix-KCL branch-flow SDP on its declared component slice."""
 function build_branch_flow_sdp(input, optimizer=default_sdp_optimizer();
                                options::BranchFlowSDPOptions=BranchFlowSDPOptions())
@@ -1891,6 +1974,7 @@ function build_branch_flow_sdp(input, optimizer=default_sdp_optimizer();
 
     objective = JuMP.AffExpr(0.0)
     port_rlt_diagnostics = NamedTuple[]
+    load_envelope_secant_diagnostics = NamedTuple[]
     function add_dispatch!(family, id, data, device)
         bus = device.bus
         layout = _bfm_dispatch_layout(device, "$family/$id")
@@ -1902,20 +1986,42 @@ function build_branch_flow_sdp(input, optimizer=default_sdp_optimizer();
         terminal_positions = device.terminal_bus_positions
         fixed_voltage = family == "voltage_source"
         if fixed_voltage
-            jr = Any[@variable(model) for _ in 1:coils]
-            ji = Any[@variable(model) for _ in 1:coils]
-            current = Any[jr[k] + im * ji[k] for k in 1:coils]
+            # An ideal source is a set of phase-to-ground EMFs, one per
+            # terminal, as in IVRSDP and the AC validator. Each terminal has
+            # its own free current; the currents need not sum to zero, so an
+            # ungrounded source neutral can still carry earth-return current.
+            # The validated source terminal map is the complete bus map, in
+            # bus order, so terminal and bus positions coincide.
+            nt = device.terminal_count
+            jr = Any[@variable(model) for _ in 1:nt]
+            ji = Any[@variable(model) for _ in 1:nt]
+            current = Any[jr[k] + im * ji[k] for k in 1:nt]
             bus_pu = source_voltages[String(id)] ./ vb
-            coil_voltage = D * bus_pu
-            terminal_current = transpose(D) * current
-            terminal = Any[bus_pu[a] * conj(terminal_current[b])
-                           for a in eachindex(bus_pu), b in eachindex(bus_pu)]
-            s = delta_terminal ?
-                Any[terminal[k, k] for k in terminal_positions] :
-                Any[coil_voltage[k] * conj(current[k]) for k in 1:coils]
+            terminal = Any[bus_pu[a] * conj(current[b]) for a in 1:nt, b in 1:nt]
+            s = Any[terminal[k, k] for k in 1:nt]
             push!(component_records, (; family=Symbol(family), id=String(id), bus,
-                D, block=nothing, C=nothing, J=nothing, law=:fixed_voltage,
-                current, current_kind=:terminal))
+                D=Matrix{Float64}(I, nt, nt), block=nothing, C=nothing, J=nothing,
+                law=:fixed_voltage, current, current_kind=:terminal))
+            _bfm_source_limits!(model, s, current, data, device, "$family/$id", sb, ib)
+            powers[(Symbol(family), String(id))] = s
+            _bfm_add_matrix!(balance[bus], terminal, -1)
+            priced = data
+            if haskey(data, "energy_cost_rate")
+                haskey(data, "cost") && data["cost"] != data["energy_cost_rate"] &&
+                    _bfm_refuse("$family/$id has conflicting cost aliases")
+                priced = copy(data); priced["cost"] = data["energy_cost_rate"]
+            end
+            costs = zeros(nt)
+            for (position, value) in something(_bfm_source_entries(priced, "cost",
+                    device.channel_positions, nt, "$family/$id"), ())
+                costs[position] = value
+            end
+            for k in 1:nt
+                coefficient = options.objective == :cost ? costs[k] * sb / 1000 :
+                    options.objective == :source_import ? sb : 0.0
+                JuMP.add_to_expression!(objective, coefficient * real(s[k]))
+            end
+            return s
         else
             local_moment = _bfm_component_block!(model, voltage_moments[bus], D,
                 options.cone, _bfm_live_positions(net, bus))
@@ -1937,7 +2043,7 @@ function build_branch_flow_sdp(input, optimizer=default_sdp_optimizer();
             layout.terminal_count, "$family/$id")
         imax = _bfm_phase_vector(data, "i_max", layout.positions,
             layout.terminal_count, "$family/$id")
-        if options.port_rlt && !fixed_voltage
+        if options.port_rlt
             pmin = _bfm_phase_vector(data, "p_min", layout.positions,
                 layout.terminal_count, "$family/$id")
             pmax = _bfm_phase_vector(data, "p_max", layout.positions,
@@ -1986,18 +2092,28 @@ function build_branch_flow_sdp(input, optimizer=default_sdp_optimizer();
             end
             if imax !== nothing
                 imax[k] >= 0 || _bfm_refuse("$family/$id has a negative current limit")
-                if fixed_voltage
-                    rated_current = delta_terminal ?
-                        terminal_current[terminal_positions[k]] : current[k]
-                    @constraint(model, [imax[k] / ib,
-                        real(rated_current), imag(rated_current)] in SecondOrderCone())
-                else
-                    gram = delta_terminal ?
-                        transpose(D) * local_moment.J * D : local_moment.J
-                    position = delta_terminal ? terminal_positions[k] : k
-                    @constraint(model,
-                        real(gram[position, position]) <= (imax[k] / ib)^2)
-                end
+                gram = delta_terminal ?
+                    transpose(D) * local_moment.J * D : local_moment.J
+                position = delta_terminal ? terminal_positions[k] : k
+                @constraint(model,
+                    real(gram[position, position]) <= (imax[k] / ib)^2)
+            end
+        end
+        # A complete terminal-map i_max also rates the return terminals of a
+        # wye or two-terminal device (e.g. the neutral, carrying -ΣJ), as in
+        # IVRSDP and the AC validator. Phase terminals carry their coil
+        # current and are already rated above.
+        raw_imax = get(data, "i_max", nothing)
+        if !delta_terminal && device.configuration != "DELTA" &&
+           raw_imax isa AbstractVector && length(raw_imax) == device.terminal_count
+            terminal_gram = transpose(D) * local_moment.J * D
+            for t in setdiff(1:device.terminal_count, device.channel_positions)
+                limit = Float64(raw_imax[t])
+                isfinite(limit) && limit >= 0 ||
+                    _bfm_refuse("$family/$id has an invalid current limit")
+                position = terminal_positions[t]
+                @constraint(model,
+                    real(terminal_gram[position, position]) <= (limit / ib)^2)
             end
         end
         powers[(Symbol(family), String(id))] = s
@@ -2011,8 +2127,7 @@ function build_branch_flow_sdp(input, optimizer=default_sdp_optimizer();
         costs = _bfm_phase_vector(priced, "cost", layout.positions,
             layout.terminal_count, "$family/$id"; default=zeros(n))
         for k in 1:n
-            coefficient = options.objective == :cost ? costs[k] * sb / 1000 :
-                options.objective == :source_import && family == "voltage_source" ? sb : 0.0
+            coefficient = options.objective == :cost ? costs[k] * sb / 1000 : 0.0
             JuMP.add_to_expression!(objective, coefficient * p[k])
         end
         s
@@ -2044,7 +2159,8 @@ function build_branch_flow_sdp(input, optimizer=default_sdp_optimizer();
                 _bfm_live_positions(net, device.bus))
             component_blocks[(:load, String(id))] = local_moment.block
             _bfm_load_law!(model, net, String(id), load, device, D, W,
-                local_moment.power, vb, sb)
+                local_moment.power, vb, sb, source_pu;
+                skipped_secants=load_envelope_secant_diagnostics)
             append!(s, local_moment.power)
             terminal = local_moment.terminal
             push!(component_records, (; family=:load, id=String(id), bus=device.bus,
@@ -2194,6 +2310,7 @@ function build_branch_flow_sdp(input, optimizer=default_sdp_optimizer();
         :device_bound_diagnostics => device_bound_diagnostics,
         :implied_current_limits => options.implied_current_limits,
         :port_rlt_diagnostics => port_rlt_diagnostics,
+        :load_envelope_secant_diagnostics => load_envelope_secant_diagnostics,
         :component_block_count => length(component_blocks),
         :matrix_kcl_entries => matrix_kcl_count,
         :global_voltage_closure => voltage_global !== nothing,

@@ -166,6 +166,12 @@ Negative exponents exclude zero voltage through their power-cone domain.
 This adds a relaxation **beyond dropping moment rank**. Even rank-one voltage
 moments do not establish that a recovered point satisfies the original load law.
 Affected load IDs appear in `load_envelopes` on builds/results and in diagnostics.
+Every load channel whose secant was skipped appears in
+`numerical_diagnostics[:load_envelope_secant_diagnostics]`. Each record gives the
+exponent, the squared voltage interval and a reason. Its `consequence` is
+`:factor_can_drop_to_zero` for ``0<a<1``: with a minimizing objective that load can
+be shed for free. Supply a finite voltage bound for those channels. `BranchFlowSDP`
+reports the same records.
 Clarabel supports these cones. Optional Mosek is tested too.
 
 ## Input and scope boundary

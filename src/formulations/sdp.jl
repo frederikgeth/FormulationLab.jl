@@ -279,6 +279,7 @@ function build_sdp_opf(input, optimizer=default_sdp_optimizer(); options::SDPOpt
         :max_kcl_support=>max_kcl_support,:split_kcl_rows=>split_kcl_rows,
         :kcl_auxiliary_coordinates=>kcl_auxiliaries,:kcl_split_size=>options.kcl_split_size)
     diagnostics[:port_rlt_diagnostics]=NamedTuple[]
+    diagnostics[:load_envelope_secant_diagnostics]=NamedTuple[]
     scales,scaling_info=_sdp_state_scales(net,voltage,devices,limits,size(A,2),vb,options.state_scaling)
     diagnostics[:state_scaling]=scaling_info
     model=optimizer===nothing || optimizer isa _SDPDefaultOptimizer ? JuMP.Model() : JuMP.Model(optimizer)
@@ -325,7 +326,8 @@ function build_sdp_opf(input, optimizer=default_sdp_optimizer(); options::SDPOpt
     for (family,id,v,i,d) in devices
         s=Any[lift(v[k],i[k]) for k in eachindex(v)];powers[(family,id)]=s;n=length(s)
         if family==:load
-            _sdp_load_law!(model,net,id,d,v,s,lift,terminal_rows,vb,sb;voltage_range)
+            _sdp_load_law!(model,net,id,d,v,s,lift,terminal_rows,vb,sb;voltage_range,
+                skipped_secants=diagnostics[:load_envelope_secant_diagnostics])
         elseif family==:ibr_internal
             if get(d,"dc_link_coupled",false)
                 for (key,lower) in (("p_dc_min",true),("p_dc_max",false))
@@ -374,7 +376,7 @@ function build_sdp_opf(input, optimizer=default_sdp_optimizer(); options::SDPOpt
                     end
                 end
             end
-            if _soc === nothing && options.port_rlt &&
+            if options.port_rlt &&
                family in (:generator,:voltage_source)
                 pl,pu=boxes[:p];ql,qu=boxes[:q]
                 if all(x->x!==nothing,(pl,pu,ql,qu))

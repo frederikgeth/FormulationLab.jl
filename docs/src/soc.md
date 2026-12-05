@@ -48,6 +48,8 @@ removed. Spectral calculations after solving are diagnostics only.
 `physical_projections=false` disables the physical voltage–current SOCs for
 experiments. Use `strengthening=:none` as well to isolate coordinate-wise minors.
 LNCs are independently selected with `lnc=:lines` or explicit `VoltageLNC`s.
+Operational-box port RLT cuts follow `port_rlt` (default `true`), as in `IVRSDP`;
+see [LNCs](lnc.md).
 
 ## Physical projections and linear cuts
 
