@@ -30,7 +30,7 @@ function _oa_mccormick!(ctx,X,f,g,bf,bg,family;square=false)
     m=ctx.model
     if square
         lf,uf=_oa_widen(ctx,bf...)
-        _oa_sqle!(ctx,[_oa_free(f)],X,family)
+        _oa_sqle!(ctx,[_oa_free(f)],X,family;label="square")
         _oa_finite(lf,uf) || return
         JuMP.@constraint(m,X<=(lf+uf)*f-lf*uf);_oa_count!(ctx,family)
         return
@@ -45,10 +45,10 @@ function _oa_mccormick!(ctx,X,f,g,bf,bg,family;square=false)
 end
 
 """Emit Σ t_k² ≤ r (r affine) as a cone or a convex quadratic row."""
-function _oa_sqle!(ctx,terms,r,family)
+function _oa_sqle!(ctx,terms,r,family;label="")
     m=ctx.model
     if ctx.conic
-        JuMP.@constraint(m,vcat(JuMP.AffExpr(0.5),r,terms) in JuMP.RotatedSecondOrderCone())
+        _oa_emit_rsoc!(ctx.lift,JuMP.AffExpr(0.5),r,terms,family,label;sa=0.0)
     else
         JuMP.@constraint(m,sum(t^2 for t in terms)<=r)
     end
@@ -64,10 +64,10 @@ gradient vanishes at the apex. `:smooth` (NLP default) uses the convex row
 is a slightly weaker but still valid outer approximation with no degenerate
 point.
 """
-function _oa_rsoc!(ctx,w,l,terms,family)
+function _oa_rsoc!(ctx,w,l,terms,family;label="")
     m=ctx.model
     if ctx.conic
-        JuMP.@constraint(m,vcat(0.5*w,l,terms) in JuMP.RotatedSecondOrderCone())
+        _oa_emit_rsoc!(ctx.lift,0.5*w,l,terms,family,label)
     elseif ctx.cones==:quadratic
         JuMP.@constraint(m,w>=0);JuMP.@constraint(m,l>=0)
         JuMP.@constraint(m,sum(t^2 for t in terms)-w*l<=0)
@@ -109,9 +109,9 @@ function _oa_family_power_cone!(ctx)
     for c in ctx.channels
         _oa_is_power(c) || continue
         w=_oa_w(L,c);l=_oa_l(L,c)
-        _oa_rsoc!(ctx,w,l,[_oa_p(L,c),_oa_q(L,c)],:power_cone)
-        _oa_sqle!(ctx,[_oa_free(c.ur),_oa_free(c.ui)],w,:power_cone)
-        _oa_sqle!(ctx,[_oa_free(c.ir),_oa_free(c.ii)],l,:power_cone)
+        _oa_rsoc!(ctx,w,l,[_oa_p(L,c),_oa_q(L,c)],:power_cone;label=c.label)
+        _oa_sqle!(ctx,[_oa_free(c.ur),_oa_free(c.ui)],w,:power_cone;label=c.label*"/w")
+        _oa_sqle!(ctx,[_oa_free(c.ir),_oa_free(c.ii)],l,:power_cone;label=c.label*"/l")
     end
 end
 
@@ -163,9 +163,10 @@ end
 """Pairwise 2×2 minors X_ab² ≤ X_aa X_bb over the lifted products present now."""
 function _oa_family_minor!(ctx)
     L=ctx.lift
-    for (a,b,X) in copy(L.pairs)
+    for (a,b,_) in copy(L.pairs)
         a==b && continue
-        _oa_rsoc!(ctx,_oa_X!(L,a,a),_oa_X!(L,b,b),[X],:minor)
+        X=_oa_X!(L,a,b)
+        _oa_rsoc!(ctx,_oa_X!(L,a,a),_oa_X!(L,b,b),[X],:minor;label="$(JuMP.name(a))*$(JuMP.name(b))")
     end
 end
 
@@ -201,7 +202,7 @@ function _oa_family_complex_minor!(ctx)
         fr,fi,gr,gi=real(z[k]),imag(z[k]),real(z[l]),imag(z[l])
         re=_oa_moment!(L,fr,gr)+_oa_moment!(L,fi,gi)
         im=_oa_moment!(L,fi,gr)-_oa_moment!(L,fr,gi)
-        _oa_rsoc!(ctx,w(k),w(l),[re,im],:complex_minor)
+        _oa_rsoc!(ctx,w(k),w(l),[re,im],:complex_minor;label="z$k*z$l")
     end
 end
 
@@ -224,7 +225,8 @@ end
 """Monomial McCormick on every lifted product, from the variable boxes."""
 function _oa_family_mccormick!(ctx)
     L=ctx.lift
-    for (a,b,X) in copy(L.pairs)
+    for (a,b,_) in copy(L.pairs)
+        X=_oa_X!(L,a,b)
         ba=_oa_varbound(ctx.bounds,a);bb=_oa_varbound(ctx.bounds,b)
         _oa_mccormick!(ctx,X,_oa_free(a),_oa_free(b),ba,bb,:mccormick;square=a==b)
     end

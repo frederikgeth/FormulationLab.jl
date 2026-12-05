@@ -25,7 +25,7 @@ const OA_NEAR=("OPTIMAL","ALMOST_OPTIMAL","SLOW_PROGRESS","LOCALLY_SOLVED","ALMO
 
 function oa_case(net,sb,configs;soc=false,containment_limit=20_000)
     row=Dict{String,Any}()
-    ivr=IVRNLPOptions(lifting=:powers,transformer_scaling=:nominal,s_base=sb,objective=:source_import)
+    ivr=IVRNLPOptions(lifting=:powers,transformer_scaling=:nominal,ground_scaling=:voltage,s_base=sb,objective=:source_import)
     scale=FL._ivrn_objective_scale(ivr)
     t=@elapsed ex=build_ivr_nlp_opf(net,Ipopt.Optimizer;options=ivr)
     r=FL.solve_ivr_nlp_opf(ex;solver_options=ivr_ipopt_options(max_cpu_time=OA_TIME_LIMIT))
@@ -61,6 +61,11 @@ function oa_case(net,sb,configs;soc=false,containment_limit=20_000)
             entry["dual_objective_W"]=finite(something(res.diagnostics[:dual_objective],NaN))
             entry["solve_seconds"]=res.diagnostics[:solve_seconds]
             entry["raw_objective_W"]=finite(something(res.diagnostics[:raw_objective],NaN))
+            sb_=res.diagnostics[:safe_bound]
+            if sb_!==nothing
+                entry["safe_bound_W"]=finite(sb_.bound);entry["safe_unboxed"]=sb_.unboxed
+                entry["safe_gap_percent"]=finite(100*(ub-sb_.bound)/abs(ub))
+            end
             entry["gap_percent"]=finite(100*(ub-res.objective)/abs(ub))
             # Near-optimal bound: conic dual objective if available, else the raw primal objective.
             dual=something(res.diagnostics[:dual_objective],NaN);raw=something(res.diagnostics[:raw_objective],NaN)
@@ -73,7 +78,7 @@ function oa_case(net,sb,configs;soc=false,containment_limit=20_000)
             entry["error"]=sprint(showerror,e)[1:min(end,600)]
         end
         println("  ",rpad(name,26)," ",get(entry,"status",get(entry,"error","?"))[1:min(end,60)],
-            " gap%=",get(entry,"bound_gap_percent","—")," build=",round(get(entry,"build_seconds",NaN);digits=2),
+            " gap%=",get(entry,"bound_gap_percent","—")," safe%=",get(entry,"safe_gap_percent","—")," build=",round(get(entry,"build_seconds",NaN);digits=2),
             " solve=",round(get(entry,"solve_seconds",NaN);digits=3));flush(stdout)
         GC.gc()
     end

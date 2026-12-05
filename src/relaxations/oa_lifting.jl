@@ -20,10 +20,32 @@ mutable struct _OALift
     variables::Dict{Int,JuMP.VariableRef}
     alias::Dict{Int,JuMP.AffExpr}   # eliminated variable => affine form in representatives
     homog::Set{Int}                 # fixed variables kept as lifted coordinates
+    probe::Union{Nothing,JuMP.VariableRef}  # interior-probe margin (diagnostics only)
+    cones::Vector{Tuple{Any,Symbol,String}} # (constraint, family, label) of every conic row
+    scale::Dict{Int,Float64}        # typical magnitude per variable; X_ab = s_a s_b Y_ab
 end
-_OALift(model;homog=Set{Int}())=_OALift(model,Dict{Tuple{Int,Int},JuMP.VariableRef}(),
+_OALift(model;homog=Set{Int}(),probe=nothing,scale=Dict{Int,Float64}())=_OALift(model,Dict{Tuple{Int,Int},JuMP.VariableRef}(),
     Tuple{JuMP.VariableRef,JuMP.VariableRef,JuMP.VariableRef}[],Dict{Int,JuMP.VariableRef}(),
-    Dict{Int,JuMP.AffExpr}(),homog)
+    Dict{Int,JuMP.AffExpr}(),homog,probe,Tuple{Any,Symbol,String}[],scale)
+_oa_scale(L::_OALift,a::JuMP.VariableRef)=get(L.scale,_oa_key(a),1.0)
+
+"""
+Emit `[a; b; terms] ∈ RSOC` (2ab ≥ ‖terms‖²) and register it. With an interior
+probe margin `t`, the cone is shifted to `[a - t·sa; b - t; terms]`, so `t > 0`
+certifies a strictly feasible point for it (`sa=0` when `a` is a constant).
+"""
+function _oa_emit_rsoc!(L::_OALift,a,b,terms,family::Symbol,label::String;sa=1.0)
+    # Normalize: the cone is invariant under (a,b,v) -> (αa, βb, sqrt(αβ) v).
+    mag(f)=f isa Number ? abs(f) : max(maximum(abs,values(f.terms);init=0.0),abs(f.constant))
+    α=mag(a);β=mag(b);α=α>0 ? 1/α : 1.0;β=β>0 ? 1/β : 1.0
+    a=α*a;b=β*b;terms=sqrt(α*β).*terms
+    t=L.probe
+    a2=t===nothing ? a : a-sa*0.5*t
+    b2=t===nothing ? b : b-t
+    c=JuMP.@constraint(L.model,vcat(a2,b2,terms) in JuMP.RotatedSecondOrderCone())
+    push!(L.cones,(c,family,label))
+    c
+end
 
 _oa_key(v::JuMP.VariableRef)=JuMP.index(v).value
 _oa_fixed(v)=JuMP.is_fixed(v)
@@ -45,21 +67,28 @@ end
 _oa_free(x::Number)=JuMP.AffExpr(float(real(x)))
 _oa_free(v::JuMP.VariableRef)=_oa_free(JuMP.AffExpr(0.0,v=>1.0))
 
-"""Lifted variable for x_a x_b (order-independent, shared)."""
+"""
+Lifted moment for x_a x_b (order-independent, shared), as an affine expression
+`s_a s_b Y_ab` in a scaled variable `Y_ab`. With typical magnitudes `s`, every
+`Y` is O(1): neutral moments (~1e-4…1e-8 in per unit) would otherwise sit next
+to O(1) current moments under absolute interior-point tolerances.
+"""
 function _oa_X!(L::_OALift,a::JuMP.VariableRef,b::JuMP.VariableRef)
     ka,kb=_oa_key(a),_oa_key(b)
     ka>kb && ((a,b,ka,kb)=(b,a,kb,ka))
-    get!(L.X,(ka,kb)) do
-        start=something(JuMP.start_value(a),0.0)*something(JuMP.start_value(b),0.0)
-        X=JuMP.@variable(L.model,base_name="oaX[$ka,$kb]",start=start)
+    σ=_oa_scale(L,a)*_oa_scale(L,b)
+    Y=get!(L.X,(ka,kb)) do
+        start=something(JuMP.start_value(a),0.0)*something(JuMP.start_value(b),0.0)/σ
+        Y=JuMP.@variable(L.model,base_name="oaX[$ka,$kb]",start=start)
         if _oa_fixed(a) && _oa_fixed(b)
-            JuMP.fix(X,_oa_fixval(a)*_oa_fixval(b))  # homogenizing coordinates: known moment
+            JuMP.fix(Y,_oa_fixval(a)*_oa_fixval(b)/σ)  # homogenizing coordinates: known moment
         elseif ka==kb
-            JuMP.set_lower_bound(X,0.0)
+            JuMP.set_lower_bound(Y,0.0)
         end
-        push!(L.pairs,(a,b,X));L.variables[ka]=a;L.variables[kb]=b
-        X
+        push!(L.pairs,(a,b,Y));L.variables[ka]=a;L.variables[kb]=b
+        Y
     end
+    σ==1.0 ? JuMP.AffExpr(0.0,Y=>1.0) : JuMP.AffExpr(0.0,Y=>σ)
 end
 
 """Substitute fixed variables except homogenizing coordinates."""
@@ -119,7 +148,8 @@ function _oa_aliases!(L::_OALift;max_terms=2,max_fill=typemax(Int))
             rhs=o.set.value-g.constant
             if length(t)==1
                 v,c=t[1];_oa_key(v) in L.homog && continue
-                JuMP.fix(v,rhs/c;force=true);fixed+=1;changed=true;continue
+                val=rhs/c;abs(rhs)<=1e-12*max(s,abs(o.set.value)) && (val=0.0)  # round-off from substitution
+                JuMP.fix(v,val;force=true);fixed+=1;changed=true;continue
             end
             cand=[k for (k,(v,c)) in enumerate(t) if !(_oa_key(v) in L.homog)]
             isempty(cand) && continue
@@ -231,4 +261,45 @@ function _oa_convex_factors(quad::JuMP.QuadExpr;tol=1e-12)
         push!(terms,t)
     end
     terms
+end
+
+"""
+Fix variables that the affine equality rows determine uniquely.
+
+A variable x_j is constant on {x : A x = b} iff e_j lies in the row space of A;
+then x_j = bᵀy for any y with Aᵀy = e_j. `candidates` (e.g. variables whose
+propagated interval nearly collapsed) are tested with one sparse QR of Aᵀ.
+FBBT alone only converges geometrically to such values and can leave
+coordinates at ±1e-10 that are identically zero, whose moments then make every
+minor through them tight (no Slater point). Returns the number fixed.
+"""
+function _oa_fix_determined!(model::JuMP.Model,candidates;tol=1e-9)
+    cand=[v for v in candidates if !_oa_fixed(v)]
+    isempty(cand) && return 0
+    rows=[JuMP.constraint_object(c) for c in JuMP.all_constraints(model,JuMP.AffExpr,JuMP.MOI.EqualTo{Float64})]
+    col=Dict{JuMP.VariableRef,Int}();I=Int[];J=Int[];V=Float64[];b=Float64[]
+    for o in rows
+        g=_oa_free(o.func);isempty(g.terms) && continue
+        push!(b,o.set.value-g.constant);r=length(b)
+        for (v,c) in g.terms;iszero(c) || (push!(I,r);push!(J,get!(col,v,length(col)+1));push!(V,c));end
+    end
+    isempty(b) && return 0
+    A=sparse(I,J,V,length(b),length(col))
+    F=qr(sparse(A'))
+    n=0
+    for v in cand
+        j=get(col,v,0);j==0 && continue
+        e=zeros(length(col));e[j]=1.0
+        y=F\e
+        # Strict, scale-aware test: a stiff row (e.g. a near-perfect ground with
+        # admittance ~1e11) makes a variable *nearly* determined; fixing it then
+        # cuts off feasible points by ~1e-11 with multipliers ~1e11.
+        norm(A'*y-e)<=tol*1e-3 || continue
+        any(c->0<abs(c)<1e-8*maximum(abs,A[:,j].nzval;init=0.0),A'*y) && continue
+        # Snap round-off to exact zero: the rows that determine x_j also imply
+        # lifted relations, and a 1e-16 mismatch can carry multipliers ~1e11.
+        val=dot(b,y);abs(val)<=1e-10*max(1.0,norm(b,Inf)*norm(y,Inf)) && (val=0.0)
+        JuMP.fix(v,val;force=true);n+=1
+    end
+    n
 end

@@ -4,7 +4,7 @@ if !isdefined(@__MODULE__,:linivr_case)
 end
 const _FLOA=FormulationLab
 
-_oa_ivr(sb)=IVRNLPOptions(lifting=:powers,transformer_scaling=:nominal,s_base=sb,objective=:source_import)
+_oa_ivr(sb)=IVRNLPOptions(lifting=:powers,transformer_scaling=:nominal,ground_scaling=:voltage,s_base=sb,objective=:source_import)
 function _oa_reference(net,sb)
     ex=build_ivr_nlp_opf(net,Ipopt.Optimizer;options=_oa_ivr(sb))
     r=_FLOA.solve_ivr_nlp_opf(ex;solver_options=ivr_ipopt_options(tol=1e-9))
@@ -28,6 +28,10 @@ end
     @test length(L.pairs)==2
     t=_FLOA._oa_convex_factors(_FLOA._oa_split_quad((x[1]-x[2])^2)[1])
     @test length(t)==1
+    # Rotated-cone projection lands in the cone and is idempotent there.
+    p=_FLOA._oa_proj_rsoc([1.0,-2.0,3.0,0.5])
+    @test p[1]>=-1e-12 && p[2]>=-1e-12 && sum(abs2,p[3:end])<=2p[1]p[2]+1e-9
+    @test _FLOA._oa_proj_rsoc([2.0,1.0,1.0])≈[2.0,1.0,1.0]
     @test _FLOA._oa_violation([0.5,0.0,0.0],MOI.RotatedSecondOrderCone(3))==0
 end
 
@@ -70,6 +74,13 @@ end
                 ([:network_rlt,:complex_minor,:rlt,:power_cone,:cp_secant,:sector],(aliasing=false,fix_zero_variables=false)))
             b=build_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(;ivr=_oa_ivr(sb),families,kw...))
             @test isempty(oa_containment_report(b,point;atol=1e-6))
+        end
+        # Certified bound: valid for every solver status, so it is tested unconditionally.
+        for families in ([:network_rlt,:complex_minor],[:network_rlt,:complex_minor,:rlt,:power_cone,:cp_secant,:sector])
+            r=solve_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(;ivr=_oa_ivr(sb),families),
+                solver_options=(verbose=false,))
+            sbd=r.diagnostics[:safe_bound]
+            @test sbd!==nothing && sbd.bound<=ub+1e-6*abs(ub)+1e-3
         end
         # Bounds: any usable solver bound must not exceed the exact local optimum.
         for (families,optimizer,so) in (

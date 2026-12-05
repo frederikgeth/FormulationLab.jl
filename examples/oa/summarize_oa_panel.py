@@ -19,12 +19,28 @@ def main(path, out=None):
         for k in c["oa"]:
             if k not in configs:
                 configs.append(k)
+    def table(title, cell):
+        out = ["", f"## {title}", "", head, "|" + "---|" * (head.count("|") - 1)]
+        for c in cases:
+            row = [c["name"], str(c.get("buses")), fmt(c["nlp"].get("objective_W"), 6)]
+            row += [cell(c["oa"].get(k, {})) for k in configs]
+            if "soc" in c:
+                s = c["soc"]
+                row.append(fmt(s.get("gap_percent")) if s.get("status") == "OPTIMAL" else s.get("status", "err")[:8])
+            out.append("| " + " | ".join(row) + " |")
+        return out
     lines = [f"# IVROA panel: {path}", "",
              "Gap = (local IVRNLP − bound) / |IVRNLP| in percent. Bound = conic dual objective "
              "(Ipopt: primal objective, an estimate). `*` = solver stopped near-optimal "
              "(ALMOST_OPTIMAL / SLOW_PROGRESS), not a clean OPTIMAL. Otherwise the status is shown.",
-             "", "## Gap (%)", ""]
+             ]
     head = "| Case | Buses | NLP W | " + " | ".join(configs) + (" | IVRSOC |" if any("soc" in c for c in cases) else " |")
+    def safe(e):
+        if "safe_gap_percent" in e and e["safe_gap_percent"] is not None:
+            return fmt(e["safe_gap_percent"])
+        return "−∞" if "safe_bound_W" in e else ("err" if "error" in e else "—")
+    lines += table("Certified gap (%) from oa_safe_bound (valid for any solver status; −∞ = unboxed)", safe)
+    lines += ["", "## Solver gap (%)", ""]
     lines += [head, "|" + "---|" * (head.count("|") - 1)]
     for c in cases:
         row = [c["name"], str(c.get("buses")), fmt(c["nlp"].get("objective_W"), 6)]

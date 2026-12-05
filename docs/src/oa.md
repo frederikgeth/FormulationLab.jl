@@ -36,13 +36,18 @@ strength at a fraction of its cost?*
    rotated channel boxes and constant-power device laws), `:obbt`
    (optimization over the current relaxation; optional objective cutoff).
    Each stage only intersects intervals.
-5. **Presolve before lifting.** Variables whose bound interval collapsed are
-   fixed, and one- and two-term equality rows are eliminated (`aliasing`;
+5. **Presolve and numerics before lifting.** Variables whose bound interval
+   collapsed are fixed (snapped to exact zero up to round-off). Variables the
+   equality rows determine exactly are fixed after a strict sparse-QR test,
+   which skips stiff rows. One- and two-term equality rows are eliminated (`aliasing`;
    `alias_max_terms`/`alias_max_fill` allow deeper sparse elimination). Moments
    are formed between representatives only. Lifting proportional coordinates
    makes their minors tight at every feasible point. `homogenize=true` keeps
    fixed source voltages as lifted coordinates with known moments, so
-   source power lives in moment space.
+   source power lives in moment space. `moment_scaling` (default on) lifts
+   ``X_{ab}=s_as_bY_{ab}`` with magnitudes from the bound store. Every cone row is
+   normalized using the invariance ``(a,b,v)\mapsto(\alpha a,\beta b,\sqrt{\alpha\beta}v)``.
+   The exact model uses `ground_scaling=:voltage` by default (see below).
 6. **Frames.** Each channel has reference angles (from the exact model's start
    point by default). Boxes are taken in the rotated coordinates
    ``e^{-j\theta}u``, so a phase near −120° gets a thin box rather than a
@@ -92,6 +97,36 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
    converge only for ε ≈ 1e-2. That costs bound strength (12–377% on the
    panel) and takes 1–100 s, so Ipopt is not competitive here.
 
+7. **Reliability follow-up: certified bounds and the stiff-ground root cause.**
+   - `oa_interior_probe` shifts every (normalized) cone by a margin and
+     maximizes it. On ENWL the margin is ≈ 0, i.e. no strictly feasible point.
+   - The binding minors all involve a source-bus neutral grounded through an
+     admittance of ~3.7e11. Its voltage is I/Y ≈ 1e-11 per unit: not
+     determined by the rows, but FBBT and a loose determinacy test treated it as
+     zero.
+   - With the 3.7e11 coupling, a 1e-11 error moved the bound by 4000 W.
+     Mosek even reported **OPTIMAL** at an objective 240% above a feasible
+     point. No solver status, OPTIMAL included, is trustworthy on such a
+     model.
+   - `oa_safe_bound` therefore computes a certified bound by weak duality.
+     The solver's multipliers are projected onto the dual cones, and the
+     Lagrangian is minimized over finite boxes (x from the bound store,
+     moments from factor intervals). It is valid for any status.
+   - After the fixes (strict determinacy test, snapping, ground scaling,
+     moment and cone scaling), certified bounds never exceeded the local
+     optimum on the tested cases. The 5-bus feeder is OPTIMAL with a certified
+     gap of 1e-5%.
+   - **Certified panel** (`oa_panel_enwl_safe_2026-12-05.md`): `net+minor/mosek`
+     (network RLT plus real pairwise minors) is the most reliable configuration.
+     Certified gaps are 0.09, 0.73, 0.31, 0.32 and 2.5% on five feeders and 8.3,
+     16 and 22% on the three hardest; IVRSOC reaches 2.2% on one of those and
+     stops ALMOST_OPTIMAL on the others. Complex minors and the local families
+     looked better on raw objectives, but they degrade conditioning. Their
+     duals are poor and their certified bounds weak (often 100–3000%), so
+     several earlier "good" raw numbers were invalid. Without `:propagate`
+     the certified bound is −∞ (unboxed variables). The default family set is
+     now `[:network_rlt, :minor]`.
+
 ## Cones and solvers
 
 `cones=:auto` uses rotated cones and PSD blocks with a conic solver (Clarabel).
@@ -102,18 +137,21 @@ no degenerate apex. The plain quadratic form ``\lVert v\rVert^2\le wl``
 (`cones=:quadratic`) vanishes in gradient at rank-one points and made Ipopt hit
 its time limit on a 5-bus case.
 
-A conic dual objective is a valid bound. An Ipopt objective is a numerical
-estimate, not a certificate.
+Only `oa_safe_bound` (attached to every conic result as `diagnostics[:safe_bound]`)
+is a certified lower bound. A conic dual objective is valid only at a genuinely
+converged solve, and on ill-posed instances even an OPTIMAL status can be wrong.
+An Ipopt objective is a numerical estimate.
 
 ## Usage
 
 ```julia
-using FormulationLab, Clarabel
+using FormulationLab, Clarabel  # Mosek (MosekTools) solves these more reliably
 f = IVROA(s_base=sb, objective=:source_import,
-          families=[:network_rlt, :complex_minor, :power_cone, :cp_secant, :sector, :rlt],
+          families=[:network_rlt, :minor],
           bounds=[:declared, :propagate])
 build = build_opf(net, f; optimizer=Clarabel.Optimizer)
 result = solve_ivr_oa_opf(build; solver_options=(verbose=false,))
+result.diagnostics[:safe_bound].bound   # certified lower bound (W)
 
 # Reuse and refine bounds in a second build:
 f2 = IVROA(s_base=sb, objective=:source_import, bounds=[:obbt],
@@ -122,13 +160,16 @@ build2 = build_opf(net, f2; optimizer=Clarabel.Optimizer, bounds=build.bounds)
 ```
 
 `oa_containment_report(build, oa_point(exact_model))` checks that an exact point
-(with ``X=xx^T``) satisfies every relaxation row and stored bound. The tests
-use it for every family combination.
+(with ``X=xx^T``) satisfies every relaxation row and stored bound, and that
+every presolve fix matches it. The tests use it for every family combination.
+`oa_safe_bound(build)` returns the certified bound of a solved build.
+`oa_interior_probe(input, optimizer; options)` reports the Slater margin and
+the cones that bind at it.
 
 ## Scope
 
-Quadratic exact models only. Bounds reported from non-OPTIMAL conic solves (dual
-objective at SLOW_PROGRESS) are near-valid, not certified. Voltage-dependent load laws (ZIP, exponential,
+Quadratic exact models only. Use `oa_safe_bound` for bounds; solver objectives
+are not certified. Voltage-dependent load laws (ZIP, exponential,
 constant current) are refused. The default exact options (no linear
 elimination) are assumed by `:network_rlt`. Rows eliminated by the exact
 compiler are skipped.

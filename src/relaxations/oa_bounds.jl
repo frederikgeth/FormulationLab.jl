@@ -281,22 +281,65 @@ function _oa_device_laws!(B::OABounds,channels)
     n
 end
 
+"""Single-variable term of an affine form, if it has exactly one and no constant."""
+function _oa_single(f)
+    f===nothing && return nothing
+    g=_oa_free(f);t=[(v,c) for (v,c) in g.terms if !iszero(c)]
+    (length(t)==1 && iszero(g.constant)) ? t[1] : nothing
+end
+
+"""
+Magnitude caps on channels that are single complex coordinates: |u| ≤ m gives
+|Re u|, |Im u| ≤ m directly. (A rotated box row has two unbounded terms, so FBBT
+alone cannot transfer it to the raw coordinates.)
+"""
+function _oa_channel_coordinate_caps!(B::OABounds,channels)
+    n=0
+    for c in channels
+        cb=_oa_cb(B,c)
+        for (re,im,m) in ((c.ur,c.ui,cb.umag[2]),(c.ir,c.ii,cb.imag[2]))
+            (re===nothing || !isfinite(m)) && continue
+            for f in (re,im)
+                t=_oa_single(f);t===nothing && continue
+                v,a=t;n+=_oa_setvar!(B,v,-m/abs(a),m/abs(a))
+            end
+        end
+    end
+    n
+end
+
+"""Box generator dispatch variables by |p|, |q| ≤ |u||i| from channel magnitudes."""
+function _oa_generator_caps!(B::OABounds,build::IVRNLPBuild,channels)
+    n=0
+    for c in channels
+        c.family==:generator || continue
+        cb=_oa_cb(B,c);smax=cb.umag[2]*cb.imag[2]
+        isfinite(smax) || continue
+        g=get(build.generator_variables,c.id,nothing);g===nothing && continue
+        r=g.power_base/build.electrical.sb
+        n+=_oa_setvar!(B,g.p[c.k],-smax/r,smax/r);n+=_oa_setvar!(B,g.q[c.k],-smax/r,smax/r)
+    end
+    n
+end
+
 """Alternate channel images, device laws and FBBT for `passes` rounds."""
 function _oa_propagate!(B::OABounds,build::IVRNLPBuild,channels;passes=3,sweeps=30)
     rows=_oa_linear_rows(build.model);total=0;laws=0
     for _ in 1:passes
         _oa_channel_intervals!(B,channels);_oa_unify!(B,channels)
         laws+=_oa_device_laws!(B,channels)
+        caps=_oa_channel_coordinate_caps!(B,channels)
         all_rows=vcat(rows,_oa_channel_rows(B,channels))
         changed=0
         for _ in 1:sweeps
             k=_oa_fbbt_sweep!(B,all_rows);changed+=k
             k==0 && break
         end
-        total+=changed
-        changed==0 && break
+        total+=changed+caps
+        changed+caps==0 && break
     end
     _oa_channel_intervals!(B,channels);_oa_unify!(B,channels)
+    total+=_oa_generator_caps!(B,build,channels)
     push!(B.log,(;stage=:propagate,variable_tightenings=total,law_updates=laws,rows=length(rows)))
     B
 end
