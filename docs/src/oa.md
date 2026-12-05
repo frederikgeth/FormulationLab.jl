@@ -151,6 +151,27 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
    solves OPTIMAL there at 8.0% (68 s). The local families did not scale
    (112% to thousands of percent).
 
+10. **Line-terminal cones and a certified portfolio.** Adding `:power_cone` on
+    every line end (`power_channels` including `:line_from`, `:line_to`, as in
+    IVRSOC's physical projections) closes most of the remaining strength gap.
+    Certified results: `network_13_Feeder_1` 8.2% → 2.6% (IVRSOC 2.2%),
+    `network_18_Feeder_9` 3.7% → 1.3%, 178 buses 2.7% → 1.4%, 241 buses
+    0.86% → 0.57%. It costs 2–10× the solve time and does not dominate: on two
+    cases its duals are poor. Every configuration relaxes the same problem, so
+    the best certified bound over configurations is certified (the summarizer's
+    "portfolio" table). The portfolio of the default and line-cone configurations
+    (`oa_panel_*_portfolio_2026-12-05.md`) certifies:
+    - 0.00002–0.64% on 7 of 9 small ENWL feeders, 2.6% and 1.3% on the other two;
+    - 1.4%, 0.57%, 0.29% and 0.19% on the 178-, 241- and 907-bus cases.
+
+    For comparison, IVRSOC reaches 0.003% and 2.2% where we have 0.037% and
+    2.6%, 0.75% and 0.70% where we have 0.088% and 0.26%, and no clean bound
+    on the other five.
+
+    The 538-bus feeder needs more solver time: the line-cone configuration with
+    8 threads and a 900 s limit certifies 1.8% in 137 s (single-threaded with a
+    120 s limit: 11%). The default configuration stalls there.
+
 ## Cones and solvers
 
 `cones=:auto` uses rotated cones and PSD blocks with a conic solver (Clarabel).

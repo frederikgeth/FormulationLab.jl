@@ -40,6 +40,15 @@ def main(path, out=None):
             return fmt(e["safe_gap_percent"])
         return "−∞" if "safe_bound_W" in e else ("err" if "error" in e else "—")
     lines += table("Certified gap (%) from oa_safe_bound (valid for any solver status; −∞ = unboxed)", safe)
+    # Every configuration relaxes the same problem, so the best certified bound
+    # over configurations is itself certified (a portfolio).
+    lines += ["", "## Best certified gap over configurations (portfolio)", "",
+              "| Case | Buses | best % | from | total build+solve s |", "|---|---|---|---|---|"]
+    for c in cases:
+        cand = [(e["safe_gap_percent"], k) for k, e in c["oa"].items() if e.get("safe_gap_percent") is not None]
+        tot = sum((e.get("build_seconds") or 0) + (e.get("solve_seconds") or 0) for e in c["oa"].values())
+        best = min(cand) if cand else (None, "—")
+        lines.append(f"| {c['name']} | {c.get('buses')} | {fmt(best[0])} | {best[1]} | {tot:.1f} |")
     lines += ["", "## Solver gap (%)", ""]
     lines += [head, "|" + "---|" * (head.count("|") - 1)]
     for c in cases:
