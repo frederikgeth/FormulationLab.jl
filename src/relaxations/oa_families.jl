@@ -1,0 +1,323 @@
+# Valid-inequality families for the lifted model.
+#
+# Each family only adds constraints that hold at every point (x, X = x x')
+# with x inside the current bound store. Families are independent switches so
+# experiments can measure each one's marginal strength and cost.
+
+"""Families understood by `OAOptions(families=...)`, in application order."""
+const OA_FAMILIES=(:network_rlt,:rlt,:power_cone,:cp_secant,:sector,:complex_minor,:minor,:local_psd,:mccormick)
+
+mutable struct _OAContext
+    model::JuMP.Model
+    exact::Any
+    lift::_OALift
+    bounds::OABounds
+    channels::Vector{_OAChannel}
+    conic::Bool
+    margin::Float64
+    counts::Dict{Symbol,Int}
+    settings::Dict{Symbol,Any}
+    cones::Symbol
+    smoothing::Float64
+end
+
+_oa_count!(ctx,family,n=1)=(ctx.counts[family]=get(ctx.counts,family,0)+n)
+_oa_widen(ctx,lo,hi)=(lo-ctx.margin*(1+abs(lo)),hi+ctx.margin*(1+abs(hi)))
+_oa_finite(lo,hi)=isfinite(lo) && isfinite(hi)
+
+"""McCormick envelope of X = f g on [lf,uf]×[lg,ug] (squares when `square`)."""
+function _oa_mccormick!(ctx,X,f,g,bf,bg,family;square=false)
+    m=ctx.model
+    if square
+        lf,uf=_oa_widen(ctx,bf...)
+        _oa_sqle!(ctx,[_oa_free(f)],X,family;label="square")
+        _oa_finite(lf,uf) || return
+        uf-lf<=1e-6*(1+max(abs(lf),abs(uf))) && (_oa_count!(ctx,:mccormick_skipped_degenerate);return)
+        JuMP.@constraint(m,X<=(lf+uf)*f-lf*uf);_oa_count!(ctx,family)
+        return
+    end
+    lf,uf=_oa_widen(ctx,bf...);lg,ug=_oa_widen(ctx,bg...)
+    _oa_finite(lf,uf) && _oa_finite(lg,ug) || return
+    # A (nearly) collapsed factor box turns the envelope into a pair of almost
+    # opposite rows, an implicit near-equality that made Mosek return
+    # "OPTIMAL" points violating rows by O(1). Skipping it is valid (weaker).
+    degenerate(l,u)=u-l<=1e-6*(1+max(abs(l),abs(u)))
+    (degenerate(lf,uf) || degenerate(lg,ug)) && (_oa_count!(ctx,:mccormick_skipped_degenerate);return)
+    JuMP.@constraint(m,X>=lf*g+lg*f-lf*lg)
+    JuMP.@constraint(m,X>=uf*g+ug*f-uf*ug)
+    JuMP.@constraint(m,X<=uf*g+lg*f-uf*lg)
+    JuMP.@constraint(m,X<=lf*g+ug*f-lf*ug)
+    _oa_count!(ctx,family,4)
+end
+
+"""Emit Σ t_k² ≤ r (r affine) as a cone or a convex quadratic row."""
+function _oa_sqle!(ctx,terms,r,family;label="")
+    m=ctx.model
+    if ctx.conic
+        _oa_emit_rsoc!(ctx.lift,JuMP.AffExpr(0.5),r,terms,family,label;sa=0.0)
+    else
+        JuMP.@constraint(m,sum(t^2 for t in terms)<=r)
+    end
+    _oa_count!(ctx,family)
+end
+
+"""
+Emit Σ t_k² ≤ w l (w, l ≥ 0).
+
+`:conic` uses a rotated cone. `:quadratic` uses the row Σt² - wl ≤ 0, whose
+gradient vanishes at the apex. `:smooth` (NLP default) uses the convex row
+`sqrt(Σt² + ((w-l)/2)² + ε²) ≤ (w+l)/2 + ε`, which is implied by the cone, so it
+is a slightly weaker but still valid outer approximation with no degenerate
+point.
+"""
+function _oa_rsoc!(ctx,w,l,terms,family;label="")
+    m=ctx.model
+    if ctx.conic
+        _oa_emit_rsoc!(ctx.lift,0.5*w,l,terms,family,label)
+    elseif ctx.cones==:quadratic
+        JuMP.@constraint(m,w>=0);JuMP.@constraint(m,l>=0)
+        JuMP.@constraint(m,sum(t^2 for t in terms)-w*l<=0)
+    else
+        ε=ctx.smoothing;d=0.5*(w-l)
+        JuMP.@constraint(m,w>=0);JuMP.@constraint(m,l>=0)
+        JuMP.@constraint(m,sqrt(sum(t^2 for t in terms)+d^2+ε^2)-0.5*(w+l)<=ε)
+    end
+    _oa_count!(ctx,family)
+end
+
+_oa_wbox(cb::NTuple{4,Float64})=((cb[1],cb[2]),(cb[3],cb[4]))
+
+function _oa_family_rlt!(ctx)
+    L=ctx.lift
+    for c in ctx.channels
+        cb=_oa_cb(ctx.bounds,c)
+        a,b=_oa_rotated_u(c);(ba,bb)=_oa_wbox(cb.u)
+        _oa_mccormick!(ctx,_oa_moment!(L,a,a),a,a,ba,ba,:rlt;square=true)
+        _oa_mccormick!(ctx,_oa_moment!(L,b,b),b,b,bb,bb,:rlt;square=true)
+        _oa_is_power(c) || continue
+        r,s=_oa_rotated_i(c);(br,bs)=_oa_wbox(cb.i)
+        _oa_mccormick!(ctx,_oa_moment!(L,r,r),r,r,br,br,:rlt;square=true)
+        _oa_mccormick!(ctx,_oa_moment!(L,s,s),s,s,bs,bs,:rlt;square=true)
+        for (f,bf) in ((a,ba),(b,bb)),(g,bg) in ((r,br),(s,bs))
+            _oa_mccormick!(ctx,_oa_moment!(L,f,g),f,g,bf,bg,:rlt)
+        end
+    end
+end
+
+_oa_w(L,c)=_oa_moment!(L,c.ur,c.ur)+_oa_moment!(L,c.ui,c.ui)
+_oa_l(L,c)=_oa_moment!(L,c.ir,c.ir)+_oa_moment!(L,c.ii,c.ii)
+_oa_p(L,c)=_oa_moment!(L,c.ur,c.ir)+_oa_moment!(L,c.ui,c.ii)
+_oa_q(L,c)=_oa_moment!(L,c.ui,c.ir)-_oa_moment!(L,c.ur,c.ii)
+
+"""Per-channel |s|² ≤ |u|²|i|² in lifted moments, plus |u|² ≥ ..., |i|² ≥ ... ."""
+function _oa_family_power_cone!(ctx)
+    L=ctx.lift;m=ctx.model
+    for c in ctx.channels
+        _oa_is_power(c) || continue
+        w=_oa_w(L,c);l=_oa_l(L,c)
+        _oa_rsoc!(ctx,w,l,[_oa_p(L,c),_oa_q(L,c)],:power_cone;label=c.label)
+        # Optional x–X coupling rows w ≥ |u(x)|², l ≥ |i(x)|²: valid, but they mix the raw
+        # coordinate scale with the lifted-moment scale and degraded dual quality in panels.
+        if get(ctx.settings,:power_cone_xlink,false)
+            _oa_sqle!(ctx,[_oa_free(c.ur),_oa_free(c.ui)],w,:power_cone;label=c.label*"/w")
+            _oa_sqle!(ctx,[_oa_free(c.ir),_oa_free(c.ii)],l,:power_cone;label=c.label*"/l")
+        end
+    end
+end
+
+"""Constant-power chord: l ≤ |s|²/w is convex in w, so its secant bounds l above."""
+function _oa_family_cp_secant!(ctx)
+    L=ctx.lift;m=ctx.model
+    for c in ctx.channels
+        (_oa_is_power(c) && c.s_nom!==nothing) || continue
+        cb=_oa_cb(ctx.bounds,c);a,b=cb.umag
+        lo,hi=_oa_widen(ctx,a^2,b^2);lo=max(lo,0.0)
+        (lo>0 && isfinite(hi)) || continue
+        s2=abs2(c.s_nom)*(1+ctx.margin)
+        JuMP.@constraint(m,_oa_l(L,c)+s2/(lo*hi)*_oa_w(L,c)<=s2/lo+s2/hi)
+        _oa_count!(ctx,:cp_secant)
+    end
+end
+
+"""Annular-sector hull cuts on u (and i): chord, wedge and lifted magnitude secant."""
+function _oa_sector_cuts!(ctx,re,im,box,mag,w)
+    pol=_oa_polar(box,mag);pol===nothing && return
+    mlo,mhi,αlo,αhi=pol;m=ctx.model
+    (αhi-αlo<π-1e-6 && mhi>0) || return
+    αlo-=ctx.margin;αhi+=ctx.margin;mlo=max(0.0,mlo*(1-ctx.margin));mhi*=1+ctx.margin
+    μ=(αlo+αhi)/2;h=(αhi-αlo)/2
+    rμ,_=_oa_rotate(re,im,μ)
+    _,ilo=_oa_rotate(re,im,αlo);_,ihi=_oa_rotate(re,im,αhi)
+    JuMP.@constraint(m,ilo>=0);JuMP.@constraint(m,ihi<=0)
+    _oa_count!(ctx,:sector,2)
+    if mlo>0
+        JuMP.@constraint(m,rμ>=mlo*cos(h));_oa_count!(ctx,:sector)
+    end
+    if w!==nothing && isfinite(mhi)
+        JuMP.@constraint(m,w<=(mlo+mhi)/cos(h)*rμ-mlo*mhi);_oa_count!(ctx,:sector)
+    end
+end
+
+function _oa_family_sector!(ctx)
+    L=ctx.lift
+    for c in ctx.channels
+        cb=_oa_cb(ctx.bounds,c)
+        a,b=_oa_rotated_u(c)
+        _oa_sector_cuts!(ctx,a,b,cb.u,cb.umag,_oa_w(L,c))
+        _oa_is_power(c) || continue
+        r,s=_oa_rotated_i(c)
+        _oa_sector_cuts!(ctx,r,s,cb.i,cb.imag,_oa_l(L,c))
+    end
+end
+
+"""Pairwise 2×2 minors X_ab² ≤ X_aa X_bb over the lifted products present now."""
+function _oa_family_minor!(ctx)
+    L=ctx.lift
+    for (a,b,_) in copy(L.pairs)
+        a==b && continue
+        X=_oa_X!(L,a,b)
+        _oa_rsoc!(ctx,_oa_X!(L,a,a),_oa_X!(L,b,b),[X],:minor;label="$(JuMP.name(a))*$(JuMP.name(b))")
+    end
+end
+
+"""
+Complex 2×2 minors |W_kl|² ≤ W_kk W_ll over complex state coordinates.
+
+Pairs are the complex coordinates (z_k, z_l) touched by any lifted real
+product present now. This is the sparse analogue of IVRSOC's coordinate
+minors: it ties Re/Im moments jointly and is stronger than the four real
+minors of the same pair.
+"""
+function _oa_family_complex_minor!(ctx)
+    L=ctx.lift;z=ctx.exact.state
+    owner=Dict{Int,Int}();groups=Dict{Any,Int}()
+    for (k,zk) in enumerate(z)
+        re,im=_oa_canon(L,real(zk)),_oa_canon(L,imag(zk))
+        sig=(sort!([_oa_key(v) for (v,c) in re.terms if !iszero(c)]),sort!([_oa_key(v) for (v,c) in im.terms if !iszero(c)]))
+        (isempty(sig[1]) && isempty(sig[2])) && continue
+        rep=get!(groups,sig,k) # proportional duplicates would give tight minors
+        for part in (re,im),(v,c) in part.terms
+            iszero(c) || (owner[_oa_key(v)]=rep)
+        end
+    end
+    pairs=Set{Tuple{Int,Int}}()
+    for (a,b,_) in L.pairs
+        k,l=get(owner,_oa_key(a),0),get(owner,_oa_key(b),0)
+        (k==0 || l==0 || k==l) && continue
+        push!(pairs,minmax(k,l))
+    end
+    W=Dict{Int,JuMP.AffExpr}()
+    w(k)=get!(()->_oa_moment!(L,real(z[k]),real(z[k]))+_oa_moment!(L,imag(z[k]),imag(z[k])),W,k)
+    for (k,l) in sort!(collect(pairs))
+        fr,fi,gr,gi=real(z[k]),imag(z[k]),real(z[l]),imag(z[l])
+        re=_oa_moment!(L,fr,gr)+_oa_moment!(L,fi,gi)
+        im=_oa_moment!(L,fi,gr)-_oa_moment!(L,fr,gi)
+        _oa_rsoc!(ctx,w(k),w(l),[re,im],:complex_minor;label="z$k*z$l")
+    end
+end
+
+"""Local 5×5 moment PSD on [1, u_r, u_i, i_r, i_i] per power channel (conic only)."""
+function _oa_family_local_psd!(ctx)
+    ctx.conic || throw(ArgumentError("family :local_psd requires a conic (SDP) optimizer"))
+    L=ctx.lift
+    for c in ctx.channels
+        _oa_is_power(c) || continue
+        f=[c.ur,c.ui,c.ir,c.ii]
+        M=Matrix{JuMP.AffExpr}(undef,5,5)
+        M[1,1]=JuMP.AffExpr(1.0)
+        for j in 1:4;M[1,j+1]=M[j+1,1]=_oa_free(f[j]);end
+        for j in 1:4,k in j:4;M[j+1,k+1]=M[k+1,j+1]=_oa_moment!(L,f[j],f[k]);end
+        JuMP.@constraint(ctx.model,LinearAlgebra.Symmetric(M) in JuMP.PSDCone())
+        _oa_count!(ctx,:local_psd)
+    end
+end
+
+"""Monomial McCormick on every lifted product, from the variable boxes."""
+function _oa_family_mccormick!(ctx)
+    L=ctx.lift
+    for (a,b,_) in copy(L.pairs)
+        X=_oa_X!(L,a,b)
+        ba=_oa_varbound(ctx.bounds,a);bb=_oa_varbound(ctx.bounds,b)
+        _oa_mccormick!(ctx,X,_oa_free(a),_oa_free(b),ba,bb,:mccormick;square=a==b)
+    end
+end
+
+"""
+Lifted network consistency (RLT of the exact linear circuit).
+
+Each retained KCL row at terminal (b,t) is multiplied by the voltage
+coordinates of bus b (`kcl_multipliers=:bus`) or of terminal t only
+(`:terminal`); every other circuit row is multiplied by all coordinates in its
+own support (`row_multipliers=:support`) or only its current coordinates
+(`:currents`). Voltage multipliers on Ohm rows give the lifted voltage-drop
+law that carries W from bus to bus. In lifted moments this gives per-terminal
+power balance and the lifted Ohm law `U_i Iᴴ - U_j Iᴴ = Z I Iᴴ`, i.e. a sparse
+lifted branch-flow model. Without it, device moments are not tied to the
+network and energy conservation (Tellegen) is lost in the relaxation.
+"""
+function _oa_family_network_rlt!(ctx)
+    exact=ctx.exact;e=exact.electrical;z=exact.state;L=ctx.lift
+    voltage=Set(k for (_,k) in e.voltage if k!=0)
+    bus=Dict{String,Vector{Int}}()
+    for ((b,_),k) in e.voltage;k==0 || push!(get!(bus,b,Int[]),k);end
+    policy=get(ctx.settings,:kcl_multipliers,:bus)
+    lifted=JuMP.AffExpr[]
+    for (identity,rec) in exact.model.ext[:ivr_circuit_rows]
+        rec.status==:retained || continue
+        coords=if identity[1]==:kcl
+            policy==:terminal ? [e.voltage[identity[2]]] : bus[identity[2][1]]
+        elseif get(ctx.settings,:row_multipliers,:support)==:support
+            collect(keys(rec.row))
+        else
+            [k for k in keys(rec.row) if !(k in voltage)]
+        end
+        isempty(coords) && continue
+        for c in rec.constraints
+            o=JuMP.constraint_object(c);lo,hi=_oa_set_bounds(o.set)
+            lo==hi || continue
+            g0=_oa_free(o.func-lo);s0=maximum(abs,values(g0.terms);init=0.0)
+            g=_oa_clean(_oa_canon(L,g0),1e-12s0)
+            # A row used by the elimination cancels identically: nothing to lift.
+            (isempty(g.terms) && abs(g.constant)<=1e-12max(s0,1.0)) && continue
+            for k in coords,f in (real(z[k]),imag(z[k]))
+                _oa_isconst(L,f) && continue
+                push!(lifted,_oa_moment!(L,g,f))
+            end
+        end
+    end
+    kept=get(ctx.settings,:rlt_presolve,:qr)==:qr ? _oa_independent_rows(lifted) : eachindex(lifted)
+    ctx.counts[:network_rlt_dependent]=length(lifted)-length(kept)
+    for k in kept
+        r=lifted[k];s=maximum(abs,values(r.terms);init=0.0)
+        s>1e-14 || continue
+        JuMP.@constraint(ctx.model,r/s==0);_oa_count!(ctx,:network_rlt)
+    end
+end
+
+"""Drop coefficients at or below `tol` (cancellation round-off)."""
+function _oa_clean(f::JuMP.AffExpr,tol)
+    g=JuMP.AffExpr(abs(f.constant)<=tol ? 0.0 : f.constant)
+    for (v,c) in f.terms;abs(c)>tol && JuMP.add_to_expression!(g,c,v);end
+    g
+end
+
+"""Indices of a maximal linearly independent subset of affine rows (sparse QR)."""
+function _oa_independent_rows(rows::Vector{JuMP.AffExpr};tol=1e-9)
+    isempty(rows) && return Int[]
+    col=Dict{JuMP.VariableRef,Int}();I=Int[];J=Int[];V=Float64[];b=Float64[]
+    for (k,r) in enumerate(rows)
+        s=maximum(abs,values(r.terms);init=0.0);s>0 || continue
+        for (v,c) in r.terms
+            iszero(c) && continue
+            push!(I,get!(col,v,length(col)+1));push!(J,k);push!(V,c/s)
+        end
+    end
+    isempty(col) && return Int[]
+    At=sparse(I,J,V,length(col),length(rows))  # columns = rows of the system
+    F=qr(At;tol)
+    sort!(F.pcol[1:rank(F)])
+end
+
+const _OA_FAMILY_FUNCTIONS=Dict(:network_rlt=>_oa_family_network_rlt!,:complex_minor=>_oa_family_complex_minor!,:rlt=>_oa_family_rlt!,:power_cone=>_oa_family_power_cone!,
+    :cp_secant=>_oa_family_cp_secant!,:sector=>_oa_family_sector!,:minor=>_oa_family_minor!,
+    :local_psd=>_oa_family_local_psd!,:mccormick=>_oa_family_mccormick!)

@@ -1,0 +1,265 @@
+# Exact-network outer approximation (IVROA, experimental)
+
+`IVROA` is a research scaffold for a cheap, reliable, scalable outer
+approximation of the multiconductor AC OPF, intended e.g. for root-node
+relaxations. It is built to answer one question by experiment: *which
+combination of lifting, valid inequalities and bounds gives most of the SDP's
+strength at a fraction of its cost?*
+
+## Construction
+
+1. **Exact model.** Build `IVRNLP` (power lifting on, so every row is at most
+   quadratic). Its variables, linear circuit rows (KCL, Ohm, transformers,
+   shunts, switches), objective and physical limits are reused unchanged.
+2. **Lifting.** Every quadratic row is classified after substituting fixed
+   variables. Nonconvex rows are replaced by their linear image in shared
+   moments ``X_{ab}\approx x_a x_b``; convex rows are kept (as explicit cones
+   for conic solvers) and, by default, also lifted. Nothing else is relaxed:
+   the network stays exact in ``x``.
+3. **Valid-inequality families** (independent switches, `OA_FAMILIES`):
+
+| Family | Adds | Needs bounds |
+|:--|:--|:--|
+| `:network_rlt` | KCL rows × bus voltages, other circuit rows × their own coordinates (lifted power balance, lifted Ohm law ``U_iI^H-U_jI^H=ZII^H`` and the voltage-drop law carrying ``W`` between buses) | no |
+| `:complex_minor` | ``\lvert W_{kl}\rvert^2\le W_{kk}W_{ll}`` over complex coordinate pairs | no |
+| `:minor` | ``X_{ab}^2\le X_{aa}X_{bb}`` for every lifted product | no |
+| `:power_cone` | per device channel ``p^2+q^2\le w\,l`` and ``w\ge\lvert u\rvert^2``, ``l\ge\lvert i\rvert^2`` | no |
+| `:cp_secant` | constant-power chord ``l\le \lvert s\rvert^2/w`` | magnitudes |
+| `:sector` | annular-sector hull: chord, angle wedge, lifted magnitude secant | sectors |
+| `:rlt` | factor McCormick on rotated channel coordinates | channel boxes |
+| `:mccormick` | monomial McCormick on every lifted product | variable boxes |
+| `:local_psd` | per-channel ``5\times5`` moment PSD (conic only) | no |
+
+4. **Bounds** (`OABounds`, keyed by stable variable indices and channel labels,
+   reusable across builds): `:declared` (variable boxes, diagonal convex rows,
+   matched magnitude rows), `:propagate` (alternating FBBT on linear rows,
+   rotated channel boxes and constant-power device laws), `:obbt`
+   (optimization over the current relaxation; optional objective cutoff).
+   Each stage only intersects intervals.
+5. **Presolve and numerics before lifting.** Variables whose bound interval
+   collapsed are fixed (snapped to exact zero up to round-off). Variables the
+   equality rows determine exactly are fixed after a strict sparse-QR test,
+   which skips stiff rows. One- and two-term equality rows are eliminated (`aliasing`;
+   `alias_max_terms`/`alias_max_fill` allow deeper sparse elimination). Moments
+   are formed between representatives only. Lifting proportional coordinates
+   makes their minors tight at every feasible point. `homogenize=true` keeps
+   fixed source voltages as lifted coordinates with known moments, so
+   source power lives in moment space. `moment_scaling` (default on) lifts
+   ``X_{ab}=s_as_bY_{ab}`` with magnitudes from the bound store. Every cone row is
+   normalized using the invariance ``(a,b,v)\mapsto(\alpha a,\beta b,\sqrt{\alpha\beta}v)``.
+   The exact model uses `ground_scaling=:voltage` by default (see below).
+6. **Frames.** Each channel has reference angles (from the exact model's start
+   point by default). Boxes are taken in the rotated coordinates
+   ``e^{-j\theta}u``, so a phase near −120° gets a thin box rather than a
+   wide one.
+
+## Findings so far (December 2026)
+
+Measured on small ENWL feeders (5–140 buses, minimum source import, DER at
+zero cost) and the four-wire `linivr_case` fixtures, against the local
+`IVRNLP` optimum. See the panel results in `examples/oa/results/`.
+
+1. **Device-local relaxation on an exact linear network does not work on its
+   own.** With the circuit exact in ``x`` and only device products lifted,
+   gaps were 800–4000%. The lifted device powers are not tied to the network.
+   Energy conservation (Tellegen) does not hold in moment space, so DER
+   power can be "produced" in ``X`` without the matching currents in ``x``.
+2. **Network consistency is the core.** `:network_rlt` plus pairwise minors
+   brings the gap to 0.1–1%, comparable to `IVRSOC`. Multiplying Ohm rows by
+   *voltages* matters: with currents only, ``W`` is not carried from bus
+   to bus and gaps stay at 1–10%.
+3. **Local families matter where ``x``–``X`` coupling is weak.** On ENWL they
+   add little once the core is present. On the four-wire fixtures (neutral
+   voltage limit binding) they take the gap from about 535% to 10–20%.
+4. **Interior-point solvers struggle on the lifted model (Slater).** Redundant
+   coordinates make minors tight on whole faces: pinned variables, and
+   currents equal up to scale through two-term KCL rows. RLT products of linear
+   equalities are also dependent (lifted Tellegen identities). Mosek and
+   Clarabel then report SLOW_PROGRESS or ALMOST_OPTIMAL with accurate
+   objectives. Presolve (pinning, two-term aliasing) helps in part. Deeper
+   elimination removes the redundancy but worsens conditioning. Adding
+   monomial McCormick on near-degenerate boxes makes Mosek return
+   `PRIM_ILLPOSED_CER`, a certificate that the primal problem is ill-posed.
+   This is the main open problem for reliability.
+5. **Panel (9 ENWL feeders, 5–140 buses, `oa_panel_enwl_2026-12-05.md`).**
+   The exact optimum lies in every configuration on every case.
+   `core+local/mosek` solves in 0.03–1.7 s. IVRSOC solved cleanly on five
+   feeders. Against those: 0.05% vs 0.00%, 0.14% vs 0.003%, 0.79% vs 0.75%, an
+   invalid near-optimal value (−2.4%) vs 0.70%, and 8.4% vs 2.2%. On the four
+   where IVRSOC stops ALMOST_OPTIMAL, `core+local` reports 0.32%, 3.6%, −1.4%
+   (invalid) and 1.15%. Lifting only and local-only give 800–16000%. Mosek ends nearly every run SLOW_PROGRESS,
+   and on 3 feeders the reported dual objective exceeds the local optimum (negative
+   "gap"). Near-optimal dual objectives are therefore **not** safe bounds yet.
+   Clarabel reports NUMERICAL_ERROR on the larger feeders. Monomial McCormick
+   makes Mosek report INFEASIBLE although the exact point is contained, i.e. a
+   numerical misclassification of an ill-posed problem.
+6. **Ipopt and cones.** The plain quadratic cone rows stall. ε-smoothed rows
+   converge only for ε ≈ 1e-2. That costs bound strength (12–377% on the
+   panel) and takes 1–100 s, so Ipopt is not competitive here.
+
+7. **Reliability follow-up: certified bounds and the stiff-ground root cause.**
+   - `oa_interior_probe` shifts every (normalized) cone by a margin and
+     maximizes it. On ENWL the margin is ≈ 0, i.e. no strictly feasible point.
+   - The binding minors all involve a source-bus neutral grounded through an
+     admittance of ~3.7e11. Its voltage is I/Y ≈ 1e-11 per unit: not
+     determined by the rows, but FBBT and a loose determinacy test treated it as
+     zero.
+   - With the 3.7e11 coupling, a 1e-11 error moved the bound by 4000 W.
+     Mosek even reported **OPTIMAL** at an objective 240% above a feasible
+     point. No solver status, OPTIMAL included, is trustworthy on such a
+     model.
+   - `oa_safe_bound` therefore computes a certified bound by weak duality.
+     The solver's multipliers are projected onto the dual cones, and the
+     Lagrangian is minimized over finite boxes (x from the bound store,
+     moments from factor intervals). It is valid for any status.
+   - After the fixes (strict determinacy test, snapping, ground scaling,
+     moment and cone scaling), certified bounds never exceeded the local
+     optimum on the tested cases. The 5-bus feeder is OPTIMAL with a certified
+     gap of 1e-5%.
+   - **Certified panel** (`oa_panel_enwl_safe_2026-12-05.md`): `net+minor/mosek`
+     (network RLT plus real pairwise minors) is the most reliable configuration.
+     Certified gaps are 0.09, 0.73, 0.31, 0.32 and 2.5% on five feeders and 8.3,
+     16 and 22% on the three hardest; IVRSOC reaches 2.2% on one of those and
+     stops ALMOST_OPTIMAL on the others. Complex minors and the local families
+     looked better on raw objectives, but they degrade conditioning. Their
+     duals are poor and their certified bounds weak (often 100–3000%), so
+     several earlier "good" raw numbers were invalid. Without `:propagate`
+     the certified bound is −∞ (unboxed variables). The default family set is
+     then `[:network_rlt, :minor]` (superseded by item 8).
+
+8. **Solve form and portfolio.** Mosek dualizes this model by default and
+   then often stalls. Solving it in primal form (`MSK_IPAR_INTPNT_SOLVE_FORM=1`)
+   usually reaches OPTIMAL, and the certified bound then matches the solver's
+   value: 16.7% → 5.3% and 21.7% → 1.4% on two hard feeders. Neither form wins
+   everywhere, so `solve_ivr_oa_opf(...; fallback_solver_options=...)`
+   re-solves after a non-OPTIMAL attempt and keeps the larger certified bound,
+   which is still certified. With primal form the rotated-frame RLT
+   family pays off: `[:network_rlt, :minor, :rlt]` (now the default) gives
+   certified gaps of 0.016, 0.16, 0.32, 0.38, 0.27, 8.2, 3.7, 0.91 and 1.1% on the
+   9 ENWL feeders (`oa_panel_enwl_primal_2026-12-05.md`). That beats IVRSOC
+   on the 36- and 45-bus feeders (0.32 vs 0.75%, 0.38 vs 0.70%) and trails it
+   on `network_13_Feeder_1` (8.2 vs 2.2%), the main remaining strength gap.
+
+9. **Scaling** (`oa_panel_large_2026-12-05.md`, Mosek primal form with dual-form
+   fallback, one thread). IVRSOC exceeded its construction budget on all of these
+   cases in the September panel. The default configuration gives certified gaps of:
+   - 2.7% at 178 buses (0.4 s build, 6.7 s solve);
+   - 0.86% at 241 buses (0.5 + 16 s);
+   - 0.29% and 0.35% on the 907-bus LV test case snapshots (1 + 10 s).
+
+   At 538 buses both forms stall, giving a 21.6% certified gap; `net+minor`
+   solves OPTIMAL there at 8.0% (68 s). The local families did not scale
+   (112% to thousands of percent).
+
+10. **Line-terminal cones and a certified portfolio.** Adding `:power_cone` on
+    every line end (`power_channels` including `:line_from`, `:line_to`, as in
+    IVRSOC's physical projections) closes most of the remaining strength gap.
+    Certified results: `network_13_Feeder_1` 8.2% → 2.6% (IVRSOC 2.2%),
+    `network_18_Feeder_9` 3.7% → 1.3%, 178 buses 2.7% → 1.4%, 241 buses
+    0.86% → 0.57%. It costs 2–10× the solve time and does not dominate: on two
+    cases its duals are poor. Every configuration relaxes the same problem, so
+    the best certified bound over configurations is certified (the summarizer's
+    "portfolio" table). The portfolio of the default and line-cone configurations
+    (`oa_panel_*_portfolio_2026-12-05.md`) certifies:
+    - 0.00002–0.64% on 7 of 9 small ENWL feeders, 2.6% and 1.3% on the other two;
+    - 1.4%, 0.57%, 0.29% and 0.19% on the 178-, 241- and 907-bus cases.
+
+    For comparison, IVRSOC reaches 0.003% and 2.2% where we have 0.037% and
+    2.6%, 0.75% and 0.70% where we have 0.088% and 0.26%, and no clean bound
+    on the other five.
+
+    The 538-bus feeder needs more solver time: the line-cone configuration with
+    8 threads and a 900 s limit certifies 1.8% in 137 s (single-threaded with a
+    120 s limit: 11%). The default configuration stalls there.
+
+11. **Exact grounds and the cone paradox** (after the literature review).
+    ENWL feeders earth the source neutral through a shunt of B = −1e10 S.
+    `oa_exact_grounds(net)` replaces such shunts with perfect grounds, so the
+    coordinate and its KCL row disappear. It is a preprocessing step, so the
+    exact reference and the relaxation see the same network. It speeds up
+    and slightly tightens the line-cone runs (e.g. 0.55% → 0.25% certified,
+    54 s → 13 s on `network_19_Feeder_4`).
+
+    It does **not** explain why adding cones can lower the reported bound.
+    In those runs Mosek returns OPTIMAL points that violate hundreds of lifted
+    RLT equalities by O(1). These are duplicated (anti-parallel) rows that
+    Mosek's presolve mishandles. Removing dependent rows by QR made things
+    worse (it also drops nearly-but-not-exactly dependent rows: 1554% on one
+    feeder), so it stays off. The x–X coupling rows of `:power_cone` are now
+    optional (`power_cone_xlink`, default off). They add real strength with line
+    cones (2.5% vs 4.1% on `network_13_Feeder_1`) and are kept in that
+    configuration. The certified bound remains the safeguard: these OPTIMAL
+    results are weak but still valid bounds.
+
+    Panels with exact grounds (`oa_panel_*_exactground_2026-12-05.md`, one thread,
+    120 s): the portfolio certifies 0.00002–0.6% on 8 of 9 small feeders (2.5% on
+    `network_13_Feeder_1`), plus:
+    - 1.3% at 178 buses, 0.59% at 241, 0.29% and 0.19% at 907;
+    - 4.7% at 538 buses, single-threaded (was 11–22%).
+
+    `network_19_Feeder_4` improved from 0.91% to 0.19%. Two small feeders lost a
+    little: 0.088% → 0.17% and 0.26% → 0.34%. IVRSOC also changes with exact
+    grounds: it now solves the 140-bus feeder cleanly at 0.29% (ours 0.60%),
+    and stays weaker at 36 and 45 buses (0.89% and 0.72% vs our 0.17% and
+    0.34%).
+
+## Cones and solvers
+
+`cones=:auto` uses rotated cones and PSD blocks with a conic solver (Clarabel).
+With an NLP solver (Ipopt) it uses ε-smoothed convex rows
+``\sqrt{\lVert v\rVert^2+\varepsilon^2}\le t+\varepsilon``. They are implied by
+``\lVert v\rVert\le t``, so the model remains an outer approximation, but it has
+no degenerate apex. The plain quadratic form ``\lVert v\rVert^2\le wl``
+(`cones=:quadratic`) vanishes in gradient at rank-one points and made Ipopt hit
+its time limit on a 5-bus case.
+
+Only `oa_safe_bound` (attached to every conic result as `diagnostics[:safe_bound]`)
+is a certified lower bound. A conic dual objective is valid only at a genuinely
+converged solve, and on ill-posed instances even an OPTIMAL status can be wrong.
+An Ipopt objective is a numerical estimate.
+
+## Usage
+
+```julia
+using FormulationLab, Clarabel  # Mosek (MosekTools) solves these more reliably
+f = IVROA(s_base=sb, objective=:source_import,
+          families=[:network_rlt, :minor, :rlt],
+          bounds=[:declared, :propagate])
+build = build_opf(net, f; optimizer=Clarabel.Optimizer)
+result = solve_ivr_oa_opf(build; solver_options=(verbose=false,))
+# With Mosek: solver_options=(MSK_IPAR_INTPNT_SOLVE_FORM=1,),
+#             fallback_solver_options=(MSK_IPAR_INTPNT_SOLVE_FORM=2,)
+result.diagnostics[:safe_bound].bound   # certified lower bound (W)
+
+# Reuse and refine bounds in a second build:
+f2 = IVROA(s_base=sb, objective=:source_import, bounds=[:obbt],
+           obbt_cutoff=ub/sb, obbt_targets=:all)
+build2 = build_opf(net, f2; optimizer=Clarabel.Optimizer, bounds=build.bounds)
+```
+
+`oa_containment_report(build, oa_point(exact_model))` checks that an exact point
+(with ``X=xx^T``) satisfies every relaxation row and stored bound, and that
+every presolve fix matches it. The tests use it for every family combination.
+`oa_safe_bound(build)` returns the certified bound of a solved build.
+`oa_interior_probe(input, optimizer; options)` reports the Slater margin and
+the cones that bind at it.
+
+## Scope
+
+Quadratic exact models only. Use `oa_safe_bound` for bounds; solver objectives
+are not certified. Voltage-dependent load laws (ZIP, exponential,
+constant current) are refused. The default exact options (no linear
+elimination) are assumed by `:network_rlt`. Rows eliminated by the exact
+compiler are skipped.
+
+## Experiments
+
+`examples/oa/oa_configs.jl` names configurations; `examples/oa/run_oa_panel.jl`
+runs a manifest of cases against the local `IVRNLP` solution and, optionally,
+`IVRSOC`:
+
+```sh
+julia --project=test/integration examples/oa/run_oa_panel.jl \
+    examples/oa/manifest_enwl_small.json examples/oa/results/panel.json "" 150 soc
+python3 examples/oa/summarize_oa_panel.py examples/oa/results/panel.json examples/oa/results/panel.md
+```

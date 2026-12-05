@@ -5,7 +5,9 @@ makedocs(;
     sitename="FormulationLab.jl",
     authors="Frederik Geth",
     format=Documenter.HTML(prettyurls=get(ENV,"CI","false")=="true",
-                           edit_link="main", size_threshold_warn=150*1024),
+                           edit_link="main", size_threshold_warn=150*1024,
+                           # tutorial_exact_ivr is ~200 KiB; the default hard limit left no headroom for nav entries.
+                           size_threshold=250*1024),
     checkdocs=:none, # The public API is growing; referenced docs and links stay strict.
     pages=[
         "Home"=>"index.md",
@@ -25,6 +27,7 @@ makedocs(;
             "Static AC components"=>"sdp_static.md",
             "Fixed transformers and regulators"=>"sdp_transformers.md",
             "Lifted nonlinear cuts"=>"lnc.md",
+            "Exact-network outer approximation"=>"oa.md",
         ],
         "Exact IVR"=>[
             "Performance findings"=>"ivr_findings.md",

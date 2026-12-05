@@ -1,0 +1,141 @@
+using Test, FormulationLab, JuMP, Ipopt, Clarabel, LinearAlgebra
+if !isdefined(@__MODULE__,:linivr_case)
+    include("../examples/linivr_cases.jl")
+end
+const _FLOA=FormulationLab
+
+_oa_ivr(sb)=IVRNLPOptions(lifting=:powers,transformer_scaling=:nominal,ground_scaling=:voltage,s_base=sb,objective=:source_import)
+function _oa_reference(net,sb)
+    ex=build_ivr_nlp_opf(net,Ipopt.Optimizer;options=_oa_ivr(sb))
+    r=_FLOA.solve_ivr_nlp_opf(ex;solver_options=ivr_ipopt_options(tol=1e-9))
+    @test r.solve.optimal
+    r.objective,oa_point(ex.model)
+end
+
+@testset "IVROA lifting primitives" begin
+    m=Model();@variable(m,x[1:3]);fix(x[3],2.0)
+    L=_FLOA._OALift(m)
+    q=x[1]*x[2]+x[1]*x[3]+3x[3]^2
+    quad,aff=_FLOA._oa_split_quad(q)
+    @test length(quad.terms)==1 && aff.constant≈12 && aff.terms[x[1]]≈2
+    @test _FLOA._oa_curvature(_FLOA._oa_split_quad(x[1]^2+x[2]^2)[1])==:convex
+    @test _FLOA._oa_curvature(_FLOA._oa_split_quad(x[1]*x[2])[1])==:indefinite
+    @test _FLOA._oa_curvature(_FLOA._oa_split_quad(-(x[1]-x[2])^2)[1])==:concave
+    # The moment of (x1 + 1)(x1 - x2) reuses one X per monomial.
+    f=_FLOA._oa_moment!(L,x[1]+1,x[1]-x[2])
+    @test length(L.pairs)==2
+    g=_FLOA._oa_moment!(L,x[2],x[1])
+    @test length(L.pairs)==2
+    t=_FLOA._oa_convex_factors(_FLOA._oa_split_quad((x[1]-x[2])^2)[1])
+    @test length(t)==1
+    # Rotated-cone projection lands in the cone and is idempotent there.
+    p=_FLOA._oa_proj_rsoc([1.0,-2.0,3.0,0.5])
+    @test p[1]>=-1e-12 && p[2]>=-1e-12 && sum(abs2,p[3:end])<=2p[1]p[2]+1e-9
+    @test _FLOA._oa_proj_rsoc([2.0,1.0,1.0])≈[2.0,1.0,1.0]
+    @test _FLOA._oa_violation([0.5,0.0,0.0],MOI.RotatedSecondOrderCone(3))==0
+end
+
+@testset "IVROA exact grounds" begin
+    net=linivr_case(segments=2,ground=1e-9)   # earth shunts of 1e9 S on every neutral
+    net["shunt"]["soft"]=Dict("bus"=>"b1","terminal_map"=>["n"],"G_1_1"=>10.0)
+    g,rep=oa_exact_grounds(net)
+    @test length(rep)==2 && all(r->r.admittance_S>=1e6,rep)
+    @test haskey(g["shunt"],"soft") && !any(startswith("earth"),keys(g["shunt"]))
+    @test "n" in g["bus"]["b1"]["perfectly_grounded_terminals"]
+    @test haskey(net["shunt"],"earth1")          # the input is not modified
+    # The exact and relaxed models stay consistent on the grounded network.
+    ub,point=_oa_reference(g,1e4)
+    b=build_ivr_oa_opf(g,Clarabel.Optimizer;options=OAOptions(ivr=_oa_ivr(1e4)))
+    @test isempty(oa_containment_report(b,point;atol=1e-6))
+end
+
+@testset "IVROA options" begin
+    f=IVROA(s_base=1e4,objective=:source_import,families=[:network_rlt])
+    @test f.options.ivr.s_base==1e4 && f.options.ivr.lifting==:powers
+    @test formulation_kind(f)==:relaxation
+    @test_throws ArgumentError IVROA(families=[:nonsense])
+    @test_throws ArgumentError IVROA(bounds=[:magic])
+    @test_throws ArgumentError IVROA(lifting=:off)
+end
+
+@testset "IVROA contains the exact local optimum and bounds it" begin
+    for (label,net) in (("wye dispatch",linivr_case(segments=3,dispatch=true)),
+                        ("delta",linivr_case(segments=2,delta=true,loading=1.5)))
+        sb=1e4
+        ub,point=_oa_reference(net,sb)
+        # Every stored bound must contain the exact point.
+        ex=build_ivr_nlp_opf(net,nothing;options=_oa_ivr(sb))
+        opts=OAOptions(ivr=_oa_ivr(sb))
+        ch=_FLOA._oa_channels(ex,opts);B=OABounds()
+        _FLOA._oa_declared!(B,ex,ch);_FLOA._oa_propagate!(B,ex,ch)
+        for (k,(lo,hi)) in B.variables
+            @test lo-1e-7<=point[k]<=hi+1e-7
+        end
+        for c in ch
+            cb=_FLOA._oa_cb(B,c);val=v->get(point,_FLOA._oa_key(v),0.0)
+            ur,ui=_FLOA._oa_rotated_u(c)
+            @test cb.u[1]-1e-7<=_FLOA._oa_eval(ur,val)<=cb.u[2]+1e-7
+            @test cb.u[3]-1e-7<=_FLOA._oa_eval(ui,val)<=cb.u[4]+1e-7
+        end
+        # Validity is structural: the exact optimum (with X = x x') satisfies every
+        # row of every family combination, including all presolve options.
+        for (families,kw) in (
+                ([:network_rlt,:complex_minor],(;)),
+                ([:network_rlt,:complex_minor,:rlt,:power_cone,:cp_secant,:sector],(;)),
+                ([:network_rlt,:complex_minor,:minor,:rlt,:power_cone,:cp_secant,:sector,:mccormick,:local_psd],(;)),
+                ([:network_rlt,:complex_minor,:rlt,:power_cone,:cp_secant,:sector],(homogenize=true,)),
+                ([:network_rlt,:complex_minor,:rlt,:power_cone,:cp_secant,:sector],(alias_max_terms=8,alias_max_fill=24)),
+                ([:network_rlt,:complex_minor,:rlt,:power_cone,:cp_secant,:sector],(aliasing=false,fix_zero_variables=false)))
+            b=build_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(;ivr=_oa_ivr(sb),families,kw...))
+            @test isempty(oa_containment_report(b,point;atol=1e-6))
+        end
+        # Certified bound: valid for every solver status, so it is tested unconditionally.
+        for families in ([:network_rlt,:complex_minor],[:network_rlt,:complex_minor,:rlt,:power_cone,:cp_secant,:sector])
+            r=solve_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(;ivr=_oa_ivr(sb),families),
+                solver_options=(verbose=false,))
+            sbd=r.diagnostics[:safe_bound]
+            @test sbd!==nothing && sbd.bound<=ub+1e-6*abs(ub)+1e-3
+        end
+        # Bounds: any usable solver bound must not exceed the exact local optimum.
+        for (families,optimizer,so) in (
+                ([:network_rlt,:minor],Clarabel.Optimizer,(verbose=false,)),
+                ([:complex_minor,:rlt,:power_cone,:cp_secant,:sector],Clarabel.Optimizer,(verbose=false,)),
+                ([:network_rlt,:complex_minor,:rlt,:power_cone,:cp_secant,:sector],Ipopt.Optimizer,
+                    ivr_ipopt_options(max_cpu_time=60.0)))
+            o=OAOptions(;ivr=_oa_ivr(sb),families,cone_smoothing=1e-2)
+            r=solve_ivr_oa_opf(net,optimizer;options=o,solver_options=so)
+            # A dual objective is only a bound at a converged solve.
+            if r.solve.optimal
+                @test r.objective<=ub+1e-6*abs(ub)+1e-3
+                d=r.diagnostics[:dual_objective]
+                d===nothing || @test d<=ub+1e-6*abs(ub)+1e-3
+            end
+        end
+    end
+end
+
+@testset "IVROA network consistency and OBBT keep validity" begin
+    net=linivr_case(segments=3,dispatch=true);sb=1e4
+    ub,point=_oa_reference(net,sb)
+    # Network RLT tightens the lifted model (Clarabel solves these cleanly).
+    solve(families)=solve_ivr_oa_opf(net,Clarabel.Optimizer;
+        options=OAOptions(;ivr=_oa_ivr(sb),families),solver_options=(verbose=false,))
+    lift=solve([:minor]);core=solve([:network_rlt,:minor])
+    @test lift.solve.optimal && core.solve.optimal
+    @test core.objective>=lift.objective-1e-6*abs(lift.objective)
+    @test core.objective<=ub+1e-3
+    # OBBT with the exact objective as cutoff keeps the exact point.
+    b=build_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(ivr=_oa_ivr(sb),
+        families=[:network_rlt,:minor,:rlt,:sector],bounds=[:declared,:propagate,:obbt],
+        obbt_cutoff=ub/sb+1e-6,obbt_targets=:voltage,obbt_solver_options=(verbose=false,)))
+    @test isempty(oa_containment_report(b,point;atol=1e-6))
+    @test any(x->x.stage==:obbt,b.bounds.log)
+    # Fallback portfolio: a second attempt only after a non-OPTIMAL first one,
+    # and the reported certified bound is the best of the attempts.
+    r=solve_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(ivr=_oa_ivr(sb)),
+        solver_options=(verbose=false,max_iter=3),fallback_solver_options=(max_iter=200,))
+    a=r.diagnostics[:attempts]
+    @test length(a)==2 && a[1].status!="OPTIMAL"
+    @test r.diagnostics[:safe_bound].bound==maximum(x->something(x.safe_bound,-Inf),a)
+    @test r.diagnostics[:safe_bound].bound<=ub+1e-3
+end
