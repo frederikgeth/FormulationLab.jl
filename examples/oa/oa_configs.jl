@@ -82,6 +82,10 @@ const OA_CONFIGS=Dict{String,NamedTuple}(
     "default+linecone/nominal/drop/mosek" => _cfg([:network_rlt,:minor,:rlt,:power_cone],:mosek;
         extra=(power_channels=[:load,:generator,:voltage_source,:ibr,:ibr_internal,:line_from,:line_to],power_cone_xlink=true,
                moment_scaling=:nominal,row_conditioning=:clean_equilibrate,minor_basis=:drop)),
+    "default+linecone/obbt-v/nominal/drop/mosek" => _cfg([:network_rlt,:minor,:rlt,:power_cone],:mosek;bounds=[OA_PROP;:obbt],
+        extra=(power_channels=[:load,:generator,:voltage_source,:ibr,:ibr_internal,:line_from,:line_to],power_cone_xlink=true,
+               obbt_targets=:voltage,obbt_families=[:network_rlt,:minor],obbt_time_limit=600.0,obbt_threads=Threads.nthreads(),
+               moment_scaling=:nominal,row_conditioning=:clean_equilibrate,minor_basis=:drop)),
     # Presolve / coordinate ablations on core+local.
     "full/declared/mosek"      => _cfg([OA_CORE;OA_LOCAL],:mosek;bounds=[:declared]),
     "full/noframe/mosek"       => _cfg([OA_CORE;OA_LOCAL],:mosek;extra=(frames=:none,)),

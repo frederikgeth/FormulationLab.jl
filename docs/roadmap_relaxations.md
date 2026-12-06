@@ -1,7 +1,7 @@
 # Roadmap: cheap, reliable, scalable convex relaxations
 
 Working document (not part of the rendered docs). Update it whenever a finding
-changes the plan. Last updated: 2026-12-06 (2b: drop-basis minors).
+changes the plan. Last updated: 2026-12-06 (OBBT with drop minors).
 
 ## Goal
 
@@ -90,7 +90,9 @@ base sets Ipopt's `nlp_scaling_method` or `obj_scaling_factor`.
    `minor_basis=:drop` fixes most of them (finding 19). Open: the remaining
    tight cones on neutral coordinates (magnitude ~5e-3) and narrow boxes,
    which likely need per-coordinate (neutral) bases, and making the drop
-   basis work with box-derived scales. Original plan: The interior probe shows zero cone margin in every IVROA
+   basis work with box-derived scales, and selecting short-line pairs
+   independently of the (OBBT-tightened) boxes so that tightening is
+   monotone (finding 20). Original plan: The interior probe shows zero cone margin in every IVROA
    configuration, so no scaling can make the IPM well posed. Detect linear
    implicit equalities (an LP maximising a common slack on the inequality rows,
    e.g. McCormick/RLT) and either write them as equalities or remove the
@@ -151,6 +153,11 @@ base sets Ipopt's `nlp_scaling_method` or `obj_scaling_factor`.
 
 ## Log
 
+- 2026-12-06: OBBT on top of nominal + drop minors: 13_1 0.85% (was 1.69%
+  best overall), 18_9 0.40%; all 14 feeders ≤1.3%. Still not monotone on
+  5_6/18_6/19_4/13_4: the solver stops at SLOW_PROGRESS, and the drop-pair
+  selection depends on the boxes (OBBT removes 5–15% of the drop minors).
+  Next: box-independent drop selection.
 - 2026-12-06: 2b done. The no-interior cause is minors of nearly equal
   voltages across short lines (drop/|V| ~5e-4), not linear implicit
   equalities. Drop-basis minors (`minor_basis=:drop`, with nominal scales)

@@ -399,6 +399,43 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
     Drop minors in seconds now match or beat 10 minutes of OBBT on most large
     feeders.
 
+20. **OBBT on top of drop minors** (`default+linecone/obbt-v/nominal/drop/mosek`,
+    voltage targets, 600 s, 12 threads; `oa_panel_{enwl,large}_obbt_drop_2026-12-06.md`).
+    Certified %, containment intact everywhere, no failed OBBT solves:
+
+    | Feeder | nominal + drop | + OBBT | earlier nominal + OBBT (no drop) | OBBT solves done |
+    |---|---|---|---|---|
+    | 5_6 | **0.031** | 0.108 | 0.194 | 792/792 |
+    | 18_6 | **0.036** | 0.075 | 0.109 | 936/936 |
+    | 22_4 | 0.082 | **0.018** | 0.019 | 1188/1188 |
+    | 13_1 | 2.399 | **0.849** | 1.841 | 1616/1616 |
+    | 18_9 | 1.165 | **0.403** | 0.747 | 1220/2072 |
+    | 19_4 | 0.095 | 0.156 | **0.054** | 1944/2264 |
+    | 3_2 | 0.357 | **0.176** | 0.376 | 1106/3020 |
+    | 13_4 | 1.094 | 1.282 | **1.020** | 859/3572 |
+    | 2_4 | 0.500 | **0.482** | 0.603 | 346/5344 |
+    | 8_2 | 0.662 | **0.597** | 0.845 | 111/12016 |
+    | t500 | 0.059 | **0.007** | 0.071 | 441/4332 |
+    | t1000 | 0.172 | **0.081** | 0.141 | 397/4332 |
+
+    The hard feeders gain the most: 13_1 falls to 0.85% (from 1.69%, the
+    previous best over all configurations), and 18_9 to 0.40%. Every
+    feeder in the panel is now at or below 1.3%, and all but 13_4 are below 1%.
+
+    OBBT still sometimes makes the certified bound worse (5_6, 18_6, 19_4,
+    13_4). Two causes:
+    - **Solver accuracy.** Every solve ends at SLOW_PROGRESS, and the certified
+      bound tracks the dual objective to within 0.001 pts, so the loss sits in
+      the dual Mosek returns, not in the certification.
+    - **The relaxation itself changes with the boxes.** `_oa_short_drops` picks
+      short-line pairs from the box magnitudes, and after OBBT it keeps 5–15%
+      fewer drop minors on 5_6 (269 → 227), 18_6 and 19_4. So the tightened
+      model is not a subset of the untightened one.
+
+    On 13_4 the drop set is unchanged, so only the first cause applies there.
+    Until drop selection is decoupled from the boxes, report the better of the
+    runs with and without OBBT (a portfolio).
+
 ## Cones and solvers
 
 `cones=:auto` uses rotated cones and PSD blocks with a conic solver (Clarabel).
