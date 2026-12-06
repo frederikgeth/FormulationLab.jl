@@ -1,7 +1,7 @@
 # Roadmap: cheap, reliable, scalable convex relaxations
 
 Working document (not part of the rendered docs). Update it whenever a finding
-changes the plan. Last updated: 2026-12-06 (OBBT on re-based rows).
+changes the plan. Last updated: 2026-12-07 (auto dual repair).
 
 ## Goal
 
@@ -152,6 +152,15 @@ base sets Ipopt's `nlp_scaling_method` or `obj_scaling_factor`.
 
 ## Log
 
+- 2026-12-07: The post-OBBT loss was mostly run-to-run variance: time-limited
+  threaded OBBT gives different boxes each run. 3_2 certified 0.375 / 0.143 /
+  0.139 / 0.142% with dual objective 0.129% every time. Tighter tolerances,
+  presolve off and form 1 don't help; LP dual repair does on 13_4 (1.16 →
+  0.98%, 3 s). `repair_threshold` (panel `OA_REPAIR=auto`: 5e-4, 60 s): repair
+  runs only where the certified bound trails the dual objective. Now every
+  feeder except 8_2 improves with OBBT (8_2: 406/12016 OBBT solves, repair LP
+  too big). Next: cheaper OBBT for 500+ buses (target selection, reduced-cost
+  tightening), a cheaper repair for big models.
 - 2026-12-06: OBBT with re-based rows and form 2 (subproblems and final solve):
   OBBT 3–5× faster, completes on all feeders ≤110 buses; monotone there
   (5_6 0.007%, 18_9 0.187%, 13_1 0.84%). On 3_2/13_4/8_2 the dual objective

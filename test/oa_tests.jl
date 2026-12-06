@@ -169,6 +169,12 @@ end
     s=r.diagnostics[:safe_bound]
     @test s.bound>=s.solver_bound
     @test s.bound<=ub+1e-6*abs(ub)+1e-3
+    # repair_threshold: a huge threshold skips the LP (bound = solver bound).
+    r=solve_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(ivr=_oa_ivr(sb)),
+        solver_options=(verbose=false,max_iter=12),repair_optimizer=Clarabel.Optimizer,
+        repair_solver_options=(verbose=false,),repair_threshold=1e6)
+    s=r.diagnostics[:safe_bound]
+    @test !s.repaired && s.bound==s.solver_bound
 end
 
 @testset "IVROA implicit equalities" begin

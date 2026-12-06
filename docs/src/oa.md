@@ -590,6 +590,52 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
       OBBT finishes subproblems in a different order, which changes the boxes
       slightly).
 
+24. **The post-OBBT loss is run-to-run variance plus a certification loss
+    that repair recovers.**
+    - **Variance, not a systematic loss.** OBBT is time-limited and threaded,
+      so each run ends with slightly different boxes, and the final solve's
+      accuracy depends on them. Rebuilding from one run's boxes reproduces
+      that run exactly. Across separate runs, 3_2 certified at 0.375% (2813
+      OBBT solves; final relative gap 2.4e-4), 0.143% (2936 solves), 0.139%
+      (all 3020) and 0.142% (2574). Its dual objective is 0.129% every time,
+      so the 0.375% run was an inaccurate final solve. Doing more OBBT solves
+      does not make the result better.
+    - **Final-solve variants**, run on fixed post-OBBT boxes for 3_2, 13_4 and
+      8_2. Tighter Mosek tolerances: no change, or 0.003 pts. Presolve off:
+      worse, and the unrepaired bound becomes unboxed. Form 1: worse
+      (relative gap about 1e-3). Only LP dual repair helps, and only on 13_4:
+      0.988 → 0.725%, in 4 s.
+    - **`repair_threshold`.** `solve_ivr_oa_opf` runs the repair LP only when
+      the certified bound trails the conic dual objective by more than that
+      fraction of it. The panel now defaults to `OA_REPAIR=auto` (threshold
+      5e-4, LP limit 60 s). `OA_REPAIR=1` always repairs; `OA_REPAIR=0`
+      never does.
+
+    Panel with auto repair (`oa_panel_{enwl,large}_obbt_rltcomb_rep_2026-12-07.md`),
+    certified %:
+
+    | Feeder | finding 23 run | this run |
+    |---|---|---|
+    | 5_6 | 0.007 | 0.005 |
+    | 18_6 | 0.016 | 0.018 |
+    | 22_4 | 0.019 | 0.018 |
+    | 13_1 | 0.840 | 0.823 |
+    | 18_9 | 0.187 | 0.207 |
+    | 19_4 | 0.025 | 0.026 |
+    | 3_2 | 0.375 | 0.142 |
+    | 13_4 | 1.167 | 0.979 (repaired from 1.162 in 3 s) |
+    | 2_4 | 0.365 | 0.357 |
+    | 8_2 | 0.776 | 0.660 (repair: 60 s LP limit, no gain) |
+    | t500 | 0.008 | 0.007 |
+    | t1000 | 0.079 | 0.079 |
+
+    Repair runs on 2 of 14 feeders and costs 3 s and 65 s. With OBBT, every
+    feeder except 8_2 now beats the same model without OBBT. 8_2 completes
+    only 406 of 12016 OBBT solves in 600 s, so its dual objective barely
+    moves (0.544 vs 0.549%), and 0.12 pts of certification loss remain
+    because the repair LP is too large. Run to run, the certified bounds vary
+    by about ±0.02 pts on feeders whose OBBT finishes.
+
 ## Cones and solvers
 
 `cones=:auto` uses rotated cones and PSD blocks with a conic solver (Clarabel).

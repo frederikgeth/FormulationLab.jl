@@ -31,12 +31,14 @@ const OA_NEAR=("OPTIMAL","ALMOST_OPTIMAL","SLOW_PROGRESS","LOCALLY_SOLVED","ALMO
 # Exact grounding of near-ideal earthing shunts (OA_EXACT_GROUNDS=0 disables).
 # The exact reference and every relaxation are built from the same network.
 const OA_EXACT_GROUNDS=get(ENV,"OA_EXACT_GROUNDS","1")=="1"
-# LP dual repair before the certified bound (OA_REPAIR=1 enables). Off by
-# default: on ENWL it gained at most 0.05 points and its LP can cost more than
-# the conic solve (docs/src/oa.md, finding 12).
-const OA_REPAIR=get(ENV,"OA_REPAIR","0")=="1"
-_oa_repair(s)=OA_REPAIR && s!=:ipopt ? (repair_optimizer=Mosek.Optimizer,
-    repair_solver_options=(QUIET=true,MSK_IPAR_NUM_THREADS=1,MSK_DPAR_OPTIMIZER_MAX_TIME=OA_TIME_LIMIT)) : (;)
+# LP dual repair before the certified bound. OA_REPAIR=1: always; OA_REPAIR=auto
+# (default): only when the certified bound trails the dual objective by more
+# than 0.05% of it, with a 60 s LP limit (docs/src/oa.md, findings 12, 22, 24);
+# OA_REPAIR=0: never.
+const OA_REPAIR=get(ENV,"OA_REPAIR","auto")
+_oa_repair(s)=OA_REPAIR=="0" || s==:ipopt ? (;) : (repair_optimizer=Mosek.Optimizer,
+    repair_solver_options=(QUIET=true,MSK_IPAR_NUM_THREADS=1,MSK_DPAR_OPTIMIZER_MAX_TIME=OA_REPAIR=="1" ? OA_TIME_LIMIT : 60.0),
+    repair_threshold=OA_REPAIR=="1" ? 0.0 : 5e-4)
 function _oa_prepare(path)
     net,sb,changes,prov=prepare_case(path)
     if OA_EXACT_GROUNDS
