@@ -1,7 +1,7 @@
 # Roadmap: cheap, reliable, scalable convex relaxations
 
 Working document (not part of the rendered docs). Update it whenever a finding
-changes the plan. Last updated: 2026-12-06 (re-based network RLT rows).
+changes the plan. Last updated: 2026-12-06 (form 2 first; remaining stall benign).
 
 ## Goal
 
@@ -152,6 +152,12 @@ base sets Ipopt's `nlp_scaling_method` or `obj_scaling_factor`.
 
 ## Log
 
+- 2026-12-06: Remaining stall: not dense columns (splitting has no effect). With
+  re-based rows Mosek form 2 reaches a duality gap of 1e-5 to 1e-6 (benign
+  SLOW_PROGRESS) and beats form 1 everywhere, 2–6× faster → panel tries form 2
+  first. 13_1's 2.1% is relaxation strength. Remaining loss is certification
+  (≤0.16 pts); dual repair recovers 13_4 1.18 → 1.04% but can hit 120 s. Next:
+  accept small relative duality gaps as converged (skip the fallback).
 - 2026-12-06: Option 1 (interior) probe: no always-tight cones on 5_6; thin
   neutral cones on 13_1. Neutral moment scales (`small_scale_ratio`): negative.
   Real cause of the form/presolve spread: near-dependent network RLT groups

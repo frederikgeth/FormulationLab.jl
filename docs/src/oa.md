@@ -506,6 +506,34 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
     one cause of the stall but not the only one. Containment is intact
     everywhere.
 
+22. **After re-basing, the rest of the "stall" is benign; certification loss
+    remains.**
+    - **Dense columns ruled out.** Splitting the 514 columns in more than 40
+      rows (hub-bus diagonal moments, up to 323 rows) into 1748 copies changes
+      neither status nor objective.
+    - **Form 2 is accurate.** With `rlt_basis=:combine`, Mosek's dual form
+      (form 2) stops at a relative duality gap of 6e-7 (5_6) and 1e-5 (13_1):
+      SLOW_PROGRESS only means feasibility did not reach 1e-8. 13_1's ≈2.1% is
+      therefore relaxation strength, not solver error.
+    - **Form 1 stalls.** It sticks at a gap of about 1e-3. On the panel, form
+      2 is better on every feeder and 2–6× faster, so the panel runner now
+      tries form 2 first (`OA_MOSEK_FORM`, form 1 as fallback). Before
+      re-basing it was the other way round.
+    - **Certification loss.** What remains is the difference between the
+      certified bound and the dual objective: up to 0.16 pts on 13_4 and 0.1
+      pts on 8_2. LP dual repair (`OA_REPAIR=1`) on form-2 duals recovers
+      13_4 (1.183 → 1.035%) and t500 (0.059 → 0.041%), and gains ≤0.02 pts
+      elsewhere. Its LP hits the 120 s limit on 18_6, 19_4, 2_4 and 8_2, so
+      it stays opt-in. Run it when the certified bound and the dual objective
+      differ by more than a few hundredths of a point.
+
+    Certified %, `oa_panel_{enwl,large}_rltcomb_f2rep_2026-12-06.md`: 5_6
+    0.031, 18_6 0.034, 22_4 0.080, 13_1 2.112, 18_9 1.180, 19_4 0.044, 3_2
+    0.364, 13_4 1.035, 2_4 0.508, 8_2 0.646, t500 0.041, t1000 0.164.
+    Containment intact. Because SLOW_PROGRESS is never "optimal", the fallback
+    form still runs every time. Accepting a small relative duality gap as
+    converged would halve the solve time.
+
 ## Cones and solvers
 
 `cones=:auto` uses rotated cones and PSD blocks with a conic solver (Clarabel).

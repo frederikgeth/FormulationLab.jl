@@ -14,10 +14,13 @@ const FL=FormulationLab
 
 const OA_TIME_LIMIT=120.0
 _oa_optimizer(s)=s==:clarabel ? Clarabel.Optimizer : s==:mosek ? Mosek.Optimizer : Ipopt.Optimizer
+# Mosek solve form tried first (the other is the fallback). Form 1 (primal)
+# was the default until 2026-12-06: before `rlt_basis=:combine`, the dual
+# form stalled on near-dependent network RLT rows. With re-based rows form 2
+# is better on every panel feeder and 2-6x faster (docs/src/oa.md, finding 22).
+const OA_MOSEK_FORM=parse(Int,get(ENV,"OA_MOSEK_FORM","2"))
 _oa_solver_options(s)=s==:clarabel ? (verbose=false,time_limit=OA_TIME_LIMIT) :
-    # Primal form: Mosek's default dualization of this model stalls (SLOW_PROGRESS),
-    # and the certified bound then loses up to 20 points to dual residuals.
-    s==:mosek ? (QUIET=true,MSK_DPAR_OPTIMIZER_MAX_TIME=OA_TIME_LIMIT,MSK_IPAR_NUM_THREADS=1,MSK_IPAR_INTPNT_SOLVE_FORM=1) :
+    s==:mosek ? (QUIET=true,MSK_DPAR_OPTIMIZER_MAX_TIME=OA_TIME_LIMIT,MSK_IPAR_NUM_THREADS=1,MSK_IPAR_INTPNT_SOLVE_FORM=OA_MOSEK_FORM) :
     ivr_ipopt_options(max_cpu_time=OA_TIME_LIMIT,max_iter=3000)
 _oa_obbt_options(s)=s==:clarabel ? (verbose=false,time_limit=30.0) :
     s==:mosek ? (QUIET=true,MSK_IPAR_NUM_THREADS=1,MSK_IPAR_INTPNT_SOLVE_FORM=1) : ivr_ipopt_options(max_cpu_time=30.0)
@@ -78,7 +81,7 @@ function oa_case(net,sb,configs;soc=false,containment_limit=20_000)
                 isempty(rep) || (entry["containment_example"]=string(first(rep)))
             end
             res=solve_ivr_oa_opf(b;solver_options=_oa_solver_options(c.solver),
-                fallback_solver_options=c.solver==:mosek ? (MSK_IPAR_INTPNT_SOLVE_FORM=2,) : nothing,_oa_repair(c.solver)...)
+                fallback_solver_options=c.solver==:mosek ? (MSK_IPAR_INTPNT_SOLVE_FORM=3-OA_MOSEK_FORM,) : nothing,_oa_repair(c.solver)...)
             entry["attempts"]=[Dict("status"=>a.status,"seconds"=>a.seconds,"safe_bound_W"=>finite(something(a.safe_bound,NaN)),
                 "solver_safe_bound_W"=>finite(something(a.solver_safe_bound,NaN))) for a in res.diagnostics[:attempts]]
             entry["status"]=res.solve.termination_status
@@ -129,7 +132,7 @@ function run_oa_panel(manifest,output;configs=OA_DEFAULT_PANEL,max_buses=600,soc
     cases=JSON3.read(read(manifest,String),Vector{Dict{String,Any}})
     data=Dict("julia"=>string(VERSION),"ipopt"=>string(pkgversion(Ipopt)),"clarabel"=>string(pkgversion(Clarabel)),
         "formulationlab_revision"=>readchomp(`git rev-parse HEAD`),"time_limit_seconds"=>OA_TIME_LIMIT,
-        "exact_grounds"=>OA_EXACT_GROUNDS,"dual_repair"=>OA_REPAIR,
+        "exact_grounds"=>OA_EXACT_GROUNDS,"dual_repair"=>OA_REPAIR,"mosek_form"=>OA_MOSEK_FORM,
         "configs"=>Dict(n=>Dict("families"=>OA_CONFIGS[n].families,"bounds"=>OA_CONFIGS[n].bounds,
             "solver"=>OA_CONFIGS[n].solver,"extra"=>Dict(string(k)=>string(v) for (k,v) in pairs(OA_CONFIGS[n].extra))) for n in configs),
         "cases"=>Any[])
