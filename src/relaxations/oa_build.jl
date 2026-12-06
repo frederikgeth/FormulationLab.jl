@@ -17,8 +17,17 @@ from independent switches:
     `:support` (all row coordinates) or `:currents`; `rlt_presolve=:qr` drops
     linearly dependent lifted rows (`:none` keeps them)
 - `fix_zero_variables`: fix variables whose bound interval has collapsed
-- `moment_scaling`: lift `X_ab = s_a s_b Y_ab` with typical magnitudes `s`
-  from the bound store, so all moment variables are O(1)
+- `moment_scaling`: lift `X_ab = s_a s_b Y_ab`. `:bounds` (or `true`) takes
+  `s` from the current bound store, clamped to `[moment_scale_floor, 100]`;
+  `:nominal` from the declared-stage magnitudes (`OABounds.nominal`, per-unit
+  ratings), clamped to `[1, 100]`, so the scales do not change under OBBT or
+  branching; `:none` (or `false`) uses `s = 1`
+- `moment_scale_floor`: smallest magnitude `s` used by `:bounds` scaling
+- `row_conditioning`: `:none`; `:clean` moves terms below `row_clean_tol`
+  (relative to the row's largest coefficient) into the row's bounds using the
+  box of their variable (a valid relaxation of the row); `:clean_equilibrate`
+  also scales every linear row by a power of two so its largest coefficient
+  lies in `[0.5, 1)`
 - `homogenize`: keep fixed source-voltage coordinates as lifted coordinates
   with known moments, so source power and Tellegen's balance live in moment
   space (as in SDP/IVRSOC) instead of coupling linear x to lifted X
@@ -45,6 +54,8 @@ from independent switches:
   tightening; `nothing` gives feasibility-based OBBT only. Every OBBT bound is
   certified (safe bound of the subproblem), but with Mosek a cutoff row left
   the subproblem duals so inaccurate that no bound improved on ENWL feeders
+- `obbt_threads`: Julia threads solving OBBT subproblems in parallel (each
+  with its own model; start Julia with `-t N`)
 - `obbt_families`: families of the relaxation solved by OBBT (`nothing`: the
   same as `families`); a cheaper relaxation can tighten boxes for a stronger one
 - `cones`: `:auto` (conic if the optimizer supports cones, else `:smooth`),
@@ -68,6 +79,7 @@ Base.@kwdef struct OAOptions
     obbt_time_limit::Float64=Inf
     obbt_solver_options::Any=()
     obbt_families::Union{Nothing,Vector{Symbol}}=nothing
+    obbt_threads::Int=1
     cones::Symbol=:auto
     kcl_multipliers::Symbol=:bus
     row_multipliers::Symbol=:support
@@ -76,7 +88,10 @@ Base.@kwdef struct OAOptions
     aliasing::Bool=true
     merge_duplicate_rows::Bool=false
     homogenize::Bool=false
-    moment_scaling::Bool=true
+    moment_scaling::Union{Bool,Symbol}=true
+    row_conditioning::Symbol=:none
+    row_clean_tol::Float64=1e-9
+    moment_scale_floor::Float64=1e-4
     alias_max_terms::Int=2
     alias_max_fill::Int=typemax(Int)
     cone_smoothing::Float64=1e-6
@@ -89,6 +104,8 @@ function _oa_check(o::OAOptions)
     o.frames in (:start,:point,:none) || throw(ArgumentError("unknown OA frames :$(o.frames)"))
     o.obbt_targets in (:voltage,:current,:all) || throw(ArgumentError("unknown OBBT targets :$(o.obbt_targets)"))
     o.cones in (:auto,:conic,:quadratic,:smooth) || throw(ArgumentError("unknown cones mode :$(o.cones)"))
+    o.moment_scaling in (true,false,:bounds,:nominal,:none) || throw(ArgumentError("unknown moment_scaling $(o.moment_scaling)"))
+    o.row_conditioning in (:none,:clean,:clean_equilibrate) || throw(ArgumentError("unknown row_conditioning :$(o.row_conditioning)"))
     o.ivr.lifting==:off && throw(ArgumentError("IVROA requires power lifting (ivr lifting != :off) to keep limits quadratic"))
     o
 end
@@ -212,11 +229,16 @@ function _oa_assemble(input,optimizer,options::OAOptions,B::OABounds;conic::Bool
     channels=_oa_channels(exact,options)
     probe=probe_margin ? JuMP.@variable(model,base_name="oa_probe",upper_bound=1.0) : nothing
     scale=Dict{Int,Float64}()
-    if options.moment_scaling
+    ms=options.moment_scaling===true ? :bounds : options.moment_scaling===false ? :none : options.moment_scaling
+    if ms==:bounds
         # Typical magnitude per variable from the bound store (unbounded: 1).
         for (k,(lo,hi)) in B.variables
-            m=max(abs(lo),abs(hi));isfinite(m) && (scale[k]=clamp(m,1e-4,1e2))
+            m=max(abs(lo),abs(hi));isfinite(m) && (scale[k]=clamp(m,options.moment_scale_floor,1e2))
         end
+    elseif ms==:nominal
+        # Per-unit ratings from the declared stage: fixed under OBBT/branching.
+        # Small magnitudes are never scaled up (that broke OBBT boxes).
+        for (k,m) in B.nominal;scale[k]=clamp(m,1.0,1e2);end
     end
     L=_OALift(model;homog,probe,scale)
     aliasing=options.aliasing ? _oa_aliases!(L;max_terms=options.alias_max_terms,max_fill=options.alias_max_fill) : (fixed=0,aliased=0)
@@ -229,9 +251,12 @@ function _oa_assemble(input,optimizer,options::OAOptions,B::OABounds;conic::Bool
         f in options.families && _OA_FAMILY_FUNCTIONS[f](ctx)
     end
     duplicates=options.merge_duplicate_rows ? _oa_merge_duplicate_rows!(model) : (groups=0,rows_removed=0)
+    conditioning=options.row_conditioning==:none ? (cleaned_terms=0,rows=0) :
+        _oa_condition_rows!(model,_oa_safe_box(model,L,B);tol=options.row_clean_tol,
+            equilibrate=options.row_conditioning==:clean_equilibrate)
     optimizer===nothing || JuMP.set_optimizer(model,optimizer)
     exact,channels,L,(;lifting=stats,families=copy(ctx.counts),lifted_products=length(L.pairs),
-        fixed_zero_variables=zeros,determined_variables=determined,aliasing,duplicates)
+        fixed_zero_variables=zeros,determined_variables=determined,aliasing,duplicates,conditioning)
 end
 
 """
@@ -241,42 +266,91 @@ Every new bound is certified: each subproblem is posed as a minimization
 (of ±coordinate) and its value is the safe bound of its multipliers
 (`_oa_safe_min`), independent of the solver status. A subproblem without
 usable duals leaves its bound unchanged.
+
+`assemble()` returns a fresh `(exact, channels, lift, stats)` relaxation. With
+`obbt_threads > 1` every worker thread assembles its own model and takes
+subproblems from a shared queue. All subproblems of a round use the boxes from
+the start of the round, so the result does not depend on the thread count
+(up to the time limit).
 """
-function _oa_obbt!(B::OABounds,model,channels,options,L)
-    t0=time();solves=0;improved=0;failed=0
-    original=JuMP.objective_function(model);sense=JuMP.objective_sense(model)
-    cut=options.obbt_cutoff===nothing ? nothing : JuMP.@constraint(model,original<=options.obbt_cutoff)
-    _set_solver_options!(model,options.obbt_solver_options)
-    targets=Any[];seen=Set{Any}()
+function _oa_obbt!(B::OABounds,assemble,options)
+    t0=time()
+    ex,channels,L,_=assemble()
+    targets=Tuple{String,Symbol}[];seen=Set{Any}()
     for c in channels
         if options.obbt_targets in (:voltage,:all)
             key=(c.vkey,round(c.θu;digits=12))
-            key in seen || (push!(seen,key);push!(targets,(c,:u)))
+            key in seen || (push!(seen,key);push!(targets,(c.label,:u)))
         end
-        options.obbt_targets in (:current,:all) && _oa_is_power(c) && push!(targets,(c,:i))
+        options.obbt_targets in (:current,:all) && _oa_is_power(c) && push!(targets,(c.label,:i))
     end
+    # Widest boxes first: under a time limit, they have the most to gain.
+    bylabel=Dict(c.label=>c for c in channels)
+    width(t)=begin
+        cb=_oa_cb(B,bylabel[targets[t][1]]);x=targets[t][2]==:u ? cb.u : cb.i
+        w=max(x[2]-x[1],x[4]-x[3]);isfinite(w) ? w : Inf
+    end
+    order=sortperm(eachindex(targets);by=width,rev=true)
+    jobs=[(t,k) for t in order for k in 1:4]
+    values=fill(NaN,length(jobs));done=falses(length(jobs))
+    next=Threads.Atomic{Int}(0)
+    function worker(model,chs,Lw,Bw)
+        JuMP.set_silent(model)
+        local original=JuMP.objective_function(model)
+        options.obbt_cutoff===nothing || JuMP.@constraint(model,original<=options.obbt_cutoff)
+        _set_solver_options!(model,options.obbt_solver_options)
+        # `local`: these names also exist in the enclosing function, and a
+        # closure would otherwise share them across worker threads.
+        local bl=Dict(c.label=>c for c in chs)
+        while true
+            local j=Threads.atomic_add!(next,1)+1
+            (j>length(jobs) || time()-t0>options.obbt_time_limit) && break
+            local (t,k)=jobs[j];local (label,part)=targets[t]
+            local c=bl[label]
+            local (re,im)=part==:u ? _oa_rotated_u(c) : _oa_rotated_i(c)
+            local f=k<=2 ? re : im;local sg=isodd(k) ? 1.0 : -1.0
+            JuMP.set_objective(model,JuMP.MOI.MIN_SENSE,sg*f);JuMP.optimize!(model)
+            values[j]=sg*_oa_safe_min(model,Lw,Bw);done[j]=true
+        end
+    end
+    nt=max(1,options.obbt_threads)
+    if nt==1
+        worker(ex.model,channels,L,B)
+    else
+        # Build worker models one at a time (cheap; the input dictionary is
+        # shared), then solve in parallel.
+        lk=ReentrantLock()
+        @sync for w in 1:nt
+            Threads.@spawn begin
+                if w==1
+                    worker(ex.model,channels,L,B)
+                else
+                    Bw,built=lock(lk) do
+                        Bc=deepcopy(B);(Bc,assemble(Bc))
+                    end
+                    worker(built[1].model,built[2],built[3],Bw)
+                end
+            end
+        end
+    end
+    solves=count(done);failed=count(j->done[j] && !isfinite(values[j]),eachindex(jobs));improved=0
     margin=options.margin
-    for (c,part) in targets
-        time()-t0>options.obbt_time_limit && break
-        re,im=part==:u ? _oa_rotated_u(c) : _oa_rotated_i(c)
-        cb=_oa_cb(B,c);box=collect(part==:u ? cb.u : cb.i)
-        for (k,(f,s)) in enumerate(((re,JuMP.MOI.MIN_SENSE),(re,JuMP.MOI.MAX_SENSE),(im,JuMP.MOI.MIN_SENSE),(im,JuMP.MOI.MAX_SENSE)))
-            sg=s==JuMP.MOI.MIN_SENSE ? 1.0 : -1.0
-            JuMP.set_objective(model,JuMP.MOI.MIN_SENSE,sg*f);JuMP.optimize!(model);solves+=1
-            lb=_oa_safe_min(model,L,B)
-            if !isfinite(lb);failed+=1;continue;end
-            v=sg*lb;v-=sg*margin*(1+abs(v))
-            old=box[k]
-            box[k]=s==JuMP.MOI.MIN_SENSE ? max(old,v) : min(old,v)
+    for (pos,t) in enumerate(order)
+        label,part=targets[t]
+        c=bylabel[label];cb=_oa_cb(B,c);box=collect(part==:u ? cb.u : cb.i)
+        for k in 1:4
+            j=4(pos-1)+k;v=values[j]
+            (done[j] && isfinite(v)) || continue
+            sg=isodd(k) ? 1.0 : -1.0
+            v-=sg*margin*(1+abs(v))
+            old=box[k];box[k]=sg>0 ? max(old,v) : min(old,v)
             box[k]!=old && (improved+=1)
         end
         part==:u ? (cb.u=Tuple(box)) : (cb.i=Tuple(box))
         part==:u && cb.u[1]>0 && (cb.umag=(max(cb.umag[1],cb.u[1]),cb.umag[2]))
     end
-    cut===nothing || JuMP.delete(model,cut)
-    JuMP.set_objective(model,sense,original)
     _oa_unify!(B,channels)
-    push!(B.log,(;stage=:obbt,targets=length(targets),solves,improved,failed,seconds=time()-t0))
+    push!(B.log,(;stage=:obbt,targets=length(targets),solves,improved,failed,threads=nt,seconds=time()-t0))
     B
 end
 
@@ -308,9 +382,7 @@ function build_ivr_oa_opf(input,optimizer;options::OAOptions=OAOptions(),bounds:
             OAOptions(;(f=>getfield(options,f) for f in fieldnames(OAOptions))...,families=options.obbt_families)
         for _ in 1:options.obbt_rounds
             timings[:obbt]+=@elapsed begin
-                ex,ch,Lo,_=_oa_assemble(input,optimizer,oopt,B;conic)
-                JuMP.set_silent(ex.model)
-                _oa_obbt!(B,ex.model,ch,options,Lo)
+                _oa_obbt!(B,(Bw=B)->_oa_assemble(input,optimizer,oopt,Bw;conic),options)
                 # Propagate on a fresh exact model: bounds are keyed by original
                 # variable indices, never by lifted variables of a relaxation.
                 if :propagate in options.bounds
@@ -324,7 +396,7 @@ function build_ivr_oa_opf(input,optimizer;options::OAOptions=OAOptions(),bounds:
     timings[:assemble]=t
     diagnostics=Dict{Symbol,Any}(:timings=>timings,:conic=>conic,:families=>stats.families,
         :lifting=>stats.lifting,:lifted_products=>stats.lifted_products,:fixed_pinned_variables=>stats.fixed_zero_variables,
-        :aliasing=>stats.aliasing,:determined_variables=>stats.determined_variables,:duplicate_rows=>stats.duplicates,
+        :aliasing=>stats.aliasing,:determined_variables=>stats.determined_variables,:duplicate_rows=>stats.duplicates,:row_conditioning=>stats.conditioning,
         :variables=>JuMP.num_variables(exact.model),
         :constraints=>JuMP.num_constraints(exact.model;count_variable_in_set_constraints=false),
         :channels=>(power=count(_oa_is_power,channels),voltage=count(!_oa_is_power,channels)),

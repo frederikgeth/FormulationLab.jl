@@ -1,7 +1,7 @@
 # Certified OBBT probe: tighten voltage boxes with a cheap relaxation, then solve
 # the line-cone configuration with and without the tightened boxes.
 #
-#   CUT=0 julia --project=test/integration examples/oa/obbt_probe.jl CASE.json [TARGETS] [TIME_LIMIT] [OBBT_FAMILIES]
+#   CUT=0 julia -t 8 --project=test/integration examples/oa/obbt_probe.jl CASE.json [TARGETS] [TIME_LIMIT] [OBBT_FAMILIES]
 #
 # CUT=1 adds the local IVRNLP objective as an OBBT cutoff (with Mosek its duals
 # were too inaccurate to certify any tightening on ENWL). BOUNDS_OUT=path saves
@@ -29,7 +29,8 @@ function run(B,label)
 end
 run(nothing,"linecone")
 o=OAOptions(;ivr,families=ofam,bounds=[:declared,:propagate,:obbt],obbt_targets=targets,obbt_time_limit=tl,
-    obbt_cutoff=get(ENV,"CUT","0")=="1" ? ub/scale*(1+1e-6) : nothing,obbt_solver_options=_oa_obbt_options(:mosek))
+    obbt_cutoff=get(ENV,"CUT","0")=="1" ? ub/scale*(1+1e-6) : nothing,obbt_solver_options=_oa_obbt_options(:mosek),
+    obbt_threads=parse(Int,get(ENV,"OBBT_THREADS",string(Threads.nthreads()))))
 bt=@elapsed b=build_ivr_oa_opf(net,Mosek.Optimizer;options=o)
 println("OBBT ",ofam," ",targets,": ",filter(x->x.stage==:obbt,b.bounds.log)," seconds=",round(bt;digits=1))
 println("containment violations after OBBT: ",length(oa_containment_report(b,point;atol=1e-6)))

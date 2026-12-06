@@ -22,13 +22,17 @@ _OAChannelBounds()=_OAChannelBounds((-Inf,Inf,-Inf,Inf),(-Inf,Inf,-Inf,Inf),(0.0
 
 Reusable bound store: free-variable intervals (by JuMP index) and per-channel
 rotated boxes/magnitudes (by channel label). `log` records each stage.
+`nominal` holds each variable's magnitude after the declared stage (equipment
+ratings and voltage limits in per-unit); it never changes afterwards and sets
+the moment scales of `moment_scaling=:nominal`.
 """
 mutable struct OABounds
     variables::Dict{Int,NTuple{2,Float64}}
     channels::Dict{String,_OAChannelBounds}
     log::Vector{NamedTuple}
+    nominal::Dict{Int,Float64}
 end
-OABounds()=OABounds(Dict{Int,NTuple{2,Float64}}(),Dict{String,_OAChannelBounds}(),NamedTuple[])
+OABounds()=OABounds(Dict{Int,NTuple{2,Float64}}(),Dict{String,_OAChannelBounds}(),NamedTuple[],Dict{Int,Float64}())
 
 _oa_cb(B::OABounds,c::_OAChannel)=get!(_OAChannelBounds,B.channels,c.label)
 _oa_meet(a::NTuple{2,Float64},b::NTuple{2,Float64})=(max(a[1],b[1]),min(a[2],b[2]))
@@ -146,6 +150,12 @@ function _oa_declared!(B::OABounds,build::IVRNLPBuild,channels)
                 m=(sqrt(max(l,0.0)),h<0 ? 0.0 : sqrt(h))
                 setfield!(cb,field,_oa_meet(getfield(cb,field),m));matched+=1
             end
+        end
+    end
+    # Nominal magnitudes: recorded once, from the first declared stage.
+    if isempty(B.nominal)
+        for (k,(lo,hi)) in B.variables
+            m=max(abs(lo),abs(hi));isfinite(m) && (B.nominal[k]=m)
         end
     end
     push!(B.log,(;stage=:declared,variable_tightenings=n,matched_magnitudes=matched))

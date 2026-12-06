@@ -86,7 +86,9 @@ end
                 ([:network_rlt,:complex_minor,:rlt,:power_cone,:cp_secant,:sector],(homogenize=true,)),
                 ([:network_rlt,:complex_minor,:rlt,:power_cone,:cp_secant,:sector],(alias_max_terms=8,alias_max_fill=24)),
                 ([:network_rlt,:complex_minor,:rlt,:power_cone,:cp_secant,:sector],(aliasing=false,fix_zero_variables=false)),
-                ([:network_rlt,:minor,:rlt,:power_cone],(merge_duplicate_rows=true,)))
+                ([:network_rlt,:minor,:rlt,:power_cone],(merge_duplicate_rows=true,)),
+                ([:network_rlt,:minor,:rlt,:power_cone],(moment_scaling=:nominal,row_conditioning=:clean_equilibrate)),
+                ([:network_rlt,:complex_minor,:rlt,:power_cone,:sector],(row_conditioning=:clean,row_clean_tol=1e-3)))
             b=build_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(;ivr=_oa_ivr(sb),families,kw...))
             @test isempty(oa_containment_report(b,point;atol=1e-6))
         end
@@ -138,6 +140,16 @@ end
     @test isempty(oa_containment_report(b,point;atol=1e-6))
     lg=only(filter(x->x.stage==:obbt,b.bounds.log))
     @test lg.solves>0 && lg.improved>0
+    # Threaded OBBT: same subproblems, same boxes (workers own their models).
+    obbt(n)=build_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(ivr=_oa_ivr(sb),
+        families=[:network_rlt,:minor],bounds=[:declared,:propagate,:obbt],obbt_targets=:voltage,
+        obbt_threads=n,obbt_solver_options=(verbose=false,))).bounds
+    b1,b2=obbt(1),obbt(3)
+    # The nominal snapshot is taken at the declared stage and never tightened.
+    bd=build_ivr_oa_opf(net,nothing;options=OAOptions(ivr=_oa_ivr(sb),bounds=[:declared])).bounds
+    @test !isempty(b1.nominal) && b1.nominal==bd.nominal
+    @test keys(b1.channels)==keys(b2.channels)
+    @test all(isapprox(collect(b1.channels[k].u),collect(b2.channels[k].u);atol=1e-6) for k in keys(b1.channels))
     # Fallback portfolio: a second attempt only after a non-OPTIMAL first one,
     # and the reported certified bound is the best of the attempts.
     r=solve_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(ivr=_oa_ivr(sb)),

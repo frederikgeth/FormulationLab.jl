@@ -362,3 +362,52 @@ function _oa_merge_duplicate_rows!(model::JuMP.Model;rtol=1e-12)
     for c in deleted;JuMP.delete(model,c);end
     (groups=merged,rows_removed=length(deleted)-merged)
 end
+
+"""
+Condition every linear row of the relaxation (after all families).
+
+Terms whose coefficient is below `tol` times the row's largest coefficient are
+mostly round-off from eliminations and rotations; with ratios up to 1e10 in
+one row they defeat interior-point scaling. A term `a⋅y` with a finite box
+`y ∈ [l, u]` is removed and the row's bounds are widened by the range of `a⋅y`,
+so the new row is implied by the old one (a valid relaxation; an equality may
+become a narrow interval). Terms of unboxed variables are kept. With
+`equilibrate`, each row is then scaled by a power of two (exact in floating
+point) so its largest coefficient lies in [0.5, 1).
+"""
+function _oa_condition_rows!(model::JuMP.Model,box;tol=1e-9,equilibrate=true)
+    cleaned=0;changed=0
+    for (F,S) in collect(JuMP.list_of_constraint_types(model))
+        F==JuMP.AffExpr || continue
+        refs=JuMP.all_constraints(model,F,S);new=JuMP.ScalarConstraint[];keep=trues(length(refs))
+        for (n,c) in enumerate(refs)
+            o=JuMP.constraint_object(c);f=o.func
+            isempty(f.terms) && continue
+            amax=maximum(abs,values(f.terms))
+            lo,hi=_oa_interval(o.set) .- f.constant
+            g=JuMP.AffExpr(0.0);k=0
+            for (v,a) in f.terms
+                l,u=get(box,v,(-Inf,Inf))
+                if abs(a)<tol*amax && isfinite(l) && isfinite(u)
+                    cl,cu=minmax(a*l,a*u);lo-=cu;hi-=cl;k+=1
+                else
+                    JuMP.add_to_expression!(g,a,v)
+                end
+            end
+            (k==0 && !equilibrate) && continue
+            σ=1.0
+            if equilibrate && !isempty(g.terms)
+                e=exponent(maximum(abs,values(g.terms)))+1;σ=2.0^(-e)  # max |σa| in [0.5, 1)
+            end
+            (k==0 && σ==1.0) && continue
+            g=σ*g;lo,hi=σ*lo,σ*hi
+            set=lo==hi ? JuMP.MOI.EqualTo(lo) : isinf(lo) ? JuMP.MOI.LessThan(hi) :
+                isinf(hi) ? JuMP.MOI.GreaterThan(lo) : JuMP.MOI.Interval(lo,hi)
+            push!(new,JuMP.ScalarConstraint(g,set));keep[n]=false
+            cleaned+=k;changed+=1
+        end
+        for (n,c) in enumerate(refs);keep[n] || JuMP.delete(model,c);end
+        for con in new;JuMP.add_constraint(model,con);end
+    end
+    (cleaned_terms=cleaned,rows=changed)
+end

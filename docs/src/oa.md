@@ -257,6 +257,36 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
     (default configuration: [6.5%, 7.6%] and [1.3%, 3.3%]). With line cones,
     solver error costs at most 0.2 points; the rest is relaxation strength.
 
+15. **Threaded OBBT and box-derived scaling.** OBBT subproblems run on
+    `obbt_threads` worker threads, each with its own model, widest boxes first.
+    The result does not depend on the thread count. `network_13_Feeder_1` with
+    8 threads: all 912 subproblems in 7.4 min (serial: 900 in 40 min), certified
+    1.28%. A panel run then showed that OBBT cut short by the time limit can
+    make the certified bound much *worse* (`network_19_Feeder_4`: 0.19% →
+    9.97%). The cause was moment scaling from the current boxes
+    (`s = clamp(max|bound|, 1e-4, 100)`): coordinates such as neutral voltages
+    got scales around 0.01, and the lifted rows reached coefficient ratios of
+    1e10. Without scaling, or with a floor of 1 (`moment_scale_floor`), the
+    same OBBT boxes certify 0.08–0.14%.
+
+16. **Physics-based scaling (roadmap A1–A2,
+    `oa_panel_enwl_nominal_2026-12-06.md`).**
+    - `moment_scaling=:nominal` takes scales from the declared-stage
+      magnitudes (`OABounds.nominal`, per-unit ratings, never tightened),
+      clamped to [1, 100].
+    - `row_conditioning=:clean_equilibrate` moves terms below 1e-9 of the
+      row's largest coefficient into its bounds using their boxes (a valid
+      relaxation), then scales each row by a power of two.
+
+    With nominal scales there is almost nothing left to clean (0–9 terms), so
+    the 1e10 spread was created by box scaling, not by the network. The best
+    certified gap improves on 7 of 9 small feeders: 0.19 → 0.086% at 110
+    buses, 0.34 → 0.20% at 45, 0.04 → 0% at 24, and 7.6 → 6.9% for the
+    default configuration on `network_13_Feeder_1`. It is worse with line
+    cones on the two hard feeders: 2.52 → 3.32% and 1.29 → 1.54%. There,
+    Mosek converges worse, although its points are much closer to feasible.
+    Both are certified, so they are portfolio members; defaults are unchanged.
+
 ## Cones and solvers
 
 `cones=:auto` uses rotated cones and PSD blocks with a conic solver (Clarabel).

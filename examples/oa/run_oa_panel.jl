@@ -70,6 +70,8 @@ function oa_case(net,sb,configs;soc=false,containment_limit=20_000)
             for k in (:timings,:families,:lifting,:lifted_products,:variables,:constraints,:channels,:bound_summary,:conic)
                 v=b.diagnostics[k];entry[string(k)]=v isa NamedTuple ? Dict(string(a)=>finite(x) for (a,x) in pairs(v)) : v
             end
+            ob=filter(x->x.stage==:obbt,b.bounds.log)
+            isempty(ob) || (entry["obbt"]=[Dict(string(k)=>v for (k,v) in pairs(x)) for x in ob])
             if point!==nothing
                 rep=oa_containment_report(b,point;atol=1e-6)
                 entry["containment_violations"]=length(rep)
