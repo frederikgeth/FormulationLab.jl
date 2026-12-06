@@ -1,7 +1,7 @@
 # Roadmap: cheap, reliable, scalable convex relaxations
 
 Working document (not part of the rendered docs). Update it whenever a finding
-changes the plan. Last updated: 2026-12-06 (convergence rule).
+changes the plan. Last updated: 2026-12-06 (OBBT on re-based rows).
 
 ## Goal
 
@@ -152,6 +152,13 @@ base sets Ipopt's `nlp_scaling_method` or `obj_scaling_factor`.
 
 ## Log
 
+- 2026-12-06: OBBT with re-based rows and form 2 (subproblems and final solve):
+  OBBT 3–5× faster, completes on all feeders ≤110 buses; monotone there
+  (5_6 0.007%, 18_9 0.187%, 13_1 0.84%). On 3_2/13_4/8_2 the dual objective
+  improves, but the final solve stops at a relative gap of 3e-5 to 2e-4, and
+  the certified bound loses ~0.2 pts (8_2 0.776 vs 0.646 without OBBT). Next:
+  recover that certification loss on the final post-OBBT solve (dual repair
+  or a polished re-solve); reduced-cost tightening.
 - 2026-12-06: `converged_gap=1e-5` (relative primal–dual gap) skips the fallback
   form: identical bounds, fallback skipped on 9/14, panel solve time 282 → 190 s.
   Next: OBBT on re-based rows with form 2; reduced-cost tightening.

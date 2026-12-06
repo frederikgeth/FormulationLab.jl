@@ -23,7 +23,7 @@ _oa_solver_options(s)=s==:clarabel ? (verbose=false,time_limit=OA_TIME_LIMIT) :
     s==:mosek ? (QUIET=true,MSK_DPAR_OPTIMIZER_MAX_TIME=OA_TIME_LIMIT,MSK_IPAR_NUM_THREADS=1,MSK_IPAR_INTPNT_SOLVE_FORM=OA_MOSEK_FORM) :
     ivr_ipopt_options(max_cpu_time=OA_TIME_LIMIT,max_iter=3000)
 _oa_obbt_options(s)=s==:clarabel ? (verbose=false,time_limit=30.0) :
-    s==:mosek ? (QUIET=true,MSK_IPAR_NUM_THREADS=1,MSK_IPAR_INTPNT_SOLVE_FORM=1) : ivr_ipopt_options(max_cpu_time=30.0)
+    s==:mosek ? (QUIET=true,MSK_IPAR_NUM_THREADS=1,MSK_IPAR_INTPNT_SOLVE_FORM=parse(Int,get(ENV,"OA_OBBT_FORM",string(OA_MOSEK_FORM)))) : ivr_ipopt_options(max_cpu_time=30.0)
 # A bound is reported from the conic dual objective when the solver stopped
 # near-optimal; only OPTIMAL (conic) / LOCALLY_SOLVED (NLP estimate) are "clean".
 const OA_NEAR=("OPTIMAL","ALMOST_OPTIMAL","SLOW_PROGRESS","LOCALLY_SOLVED","ALMOST_LOCALLY_SOLVED")

@@ -542,6 +542,54 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
     21 → 3 s). The other 5 feeders stop at a gap of 1e-5 to 4e-5, and their
     form-1 fallback (gap of 3e-4 to 2e-3) never wins.
 
+23. **OBBT on re-based rows with form 2: 3–5× faster OBBT; monotone on the
+    small feeders; certification loss on three large ones.** Config
+    `default+linecone/obbt-v/nominal/drop/rltcomb/mosek`: drop minors chosen
+    on the pre-OBBT boxes, `rlt_basis=:combine`, and form 2 for both the OBBT
+    subproblems and the final solve. Certified %, against the same model
+    without OBBT (`rltcomb_conv`) and the earlier OBBT run (form 1, plain
+    rows, decoupled selection where it was rerun):
+
+    | Feeder | no OBBT | old OBBT | new OBBT | OBBT s old → new | solves done |
+    |---|---|---|---|---|---|
+    | 5_6 | 0.031 | 0.078 | **0.007** | 118 → 37 | all |
+    | 18_6 | 0.037 | 0.025 | **0.016** | 138 → 38 | all |
+    | 22_4 | 0.081 | 0.018 | 0.019 | 285 → 82 | all |
+    | 13_1 | 2.123 | 0.909 | **0.840** | 579 → 118 | all |
+    | 18_9 | 1.180 | 0.403 | **0.187** | 604* → 218 | 1220 → 2071 of 2072 |
+    | 19_4 | 0.045 | 0.029 | **0.025** | 604* → 257 | 1736 → all 2264 |
+    | 3_2 | 0.375 | 0.176 | 0.375 | 605* → 602* | 1106 → 2813 of 3020 |
+    | 13_4 | 1.183 | 1.021 | 1.167 | 612* → 604* | 675 → 1229 of 3572 |
+    | 2_4 | 0.508 | 0.482 | **0.365** | 617* → 604* | 346 → 1871 of 5344 |
+    | 8_2 | 0.646 | 0.597 | 0.776 | 649* → 613* | 111 → 415 of 12016 |
+    | t500 | 0.059 | 0.007 | 0.008 | 614* → 602* | 441 → 2239 of 4332 |
+    | t1000 | 0.172 | 0.081 | **0.079** | 616* → 603* | 397 → 2082 of 4332 |
+
+    `*` = 600 s OBBT limit reached. Files:
+    `oa_panel_{enwl,large}_obbt_rltcomb_2026-12-06.md`.
+
+    - **Faster OBBT.** Each subproblem converges in form 2 within the
+      `converged_gap` rule, so OBBT finishes on every feeder up to 110 buses
+      (it used to time out on 18_9 and 19_4) and does 2–5× more solves in
+      600 s on the large ones.
+    - **Monotone on the small feeders.** OBBT now improves on the bound
+      without OBBT on every feeder up to 110 buses, including 5_6 (0.031 →
+      0.007), the case where tighter boxes used to give a worse bound. 18_9
+      halves (0.403 → 0.187).
+    - **Certification loss on 3_2, 13_4 and 8_2.** Here the relaxation itself
+      is tighter after OBBT. The dual objective gives 0.152 vs 0.345 (3_2),
+      0.966 vs 1.020 (13_4) and 0.545 vs 0.549 (8_2). But the final solve
+      stops at a relative gap of 3e-5 to 2.4e-4, against about 1e-5 without
+      OBBT. The certified bound then loses 0.2 pts (3_2: 0.152 → 0.375; 8_2:
+      0.545 → 0.776; 13_4: 0.966 → 1.167). The form-1 fallback is worse
+      (gap about 2e-3). So on these feeders the shrunken boxes make the final
+      IPM solve less accurate, and the lost bound is certification, not
+      strength. The earlier form-1 run certified 3_2 at 0.176, so a different
+      solve of the same final model can recover it.
+    - 13_1 run to run: 0.819 in a single-feeder run, 0.840 here (threaded
+      OBBT finishes subproblems in a different order, which changes the boxes
+      slightly).
+
 ## Cones and solvers
 
 `cones=:auto` uses rotated cones and PSD blocks with a conic solver (Clarabel).
