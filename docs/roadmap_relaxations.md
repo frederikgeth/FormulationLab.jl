@@ -1,7 +1,7 @@
 # Roadmap: cheap, reliable, scalable convex relaxations
 
 Working document (not part of the rendered docs). Update it whenever a finding
-changes the plan. Last updated: 2026-12-06 (form 2 first; remaining stall benign).
+changes the plan. Last updated: 2026-12-06 (convergence rule).
 
 ## Goal
 
@@ -152,6 +152,9 @@ base sets Ipopt's `nlp_scaling_method` or `obj_scaling_factor`.
 
 ## Log
 
+- 2026-12-06: `converged_gap=1e-5` (relative primal–dual gap) skips the fallback
+  form: identical bounds, fallback skipped on 9/14, panel solve time 282 → 190 s.
+  Next: OBBT on re-based rows with form 2; reduced-cost tightening.
 - 2026-12-06: Remaining stall: not dense columns (splitting has no effect). With
   re-based rows Mosek form 2 reaches a duality gap of 1e-5 to 1e-6 (benign
   SLOW_PROGRESS) and beats form 1 everywhere, 2–6× faster → panel tries form 2

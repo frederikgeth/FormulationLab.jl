@@ -83,7 +83,7 @@ function oa_case(net,sb,configs;soc=false,containment_limit=20_000)
             res=solve_ivr_oa_opf(b;solver_options=_oa_solver_options(c.solver),
                 fallback_solver_options=c.solver==:mosek ? (MSK_IPAR_INTPNT_SOLVE_FORM=3-OA_MOSEK_FORM,) : nothing,_oa_repair(c.solver)...)
             entry["attempts"]=[Dict("status"=>a.status,"seconds"=>a.seconds,"safe_bound_W"=>finite(something(a.safe_bound,NaN)),
-                "solver_safe_bound_W"=>finite(something(a.solver_safe_bound,NaN))) for a in res.diagnostics[:attempts]]
+                "solver_safe_bound_W"=>finite(something(a.solver_safe_bound,NaN)),"relative_gap"=>finite(a.relative_gap)) for a in res.diagnostics[:attempts]]
             entry["status"]=res.solve.termination_status
             entry["objective_W"]=finite(res.objective)
             entry["dual_objective_W"]=finite(something(res.diagnostics[:dual_objective],NaN))

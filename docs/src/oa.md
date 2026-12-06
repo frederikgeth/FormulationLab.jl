@@ -531,8 +531,16 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
     0.031, 18_6 0.034, 22_4 0.080, 13_1 2.112, 18_9 1.180, 19_4 0.044, 3_2
     0.364, 13_4 1.035, 2_4 0.508, 8_2 0.646, t500 0.041, t1000 0.164.
     Containment intact. Because SLOW_PROGRESS is never "optimal", the fallback
-    form still runs every time. Accepting a small relative duality gap as
-    converged would halve the solve time.
+    form still runs every time.
+
+    **Convergence rule.** `solve_ivr_oa_opf` now treats an attempt as
+    converged when it is OPTIMAL or its primal and dual objectives agree to
+    `converged_gap=1e-5` (relative). Only an unconverged attempt triggers the
+    fallback. On the panel (`oa_panel_{enwl,large}_rltcomb_conv_2026-12-06.md`)
+    every certified bound is identical, and the fallback is skipped on 9 of 14
+    feeders. Total solve time falls from 282 s to 190 s (2_4: 59 → 6 s; 3_2:
+    21 → 3 s). The other 5 feeders stop at a gap of 1e-5 to 4e-5, and their
+    form-1 fallback (gap of 3e-4 to 2e-3) never wins.
 
 ## Cones and solvers
 

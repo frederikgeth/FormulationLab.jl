@@ -188,6 +188,12 @@ end
     net,sb=linivr_case(segments=3),1e4
     b=build_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(;ivr=_oa_ivr(sb),families=[:network_rlt,:minor],minor_basis=:drop))
     @test get(b.diagnostics[:families],:minor_drop,0)>0
+    # Convergence rule for the fallback: OPTIMAL, or primal/dual objectives within the gap.
+    fake(st,opt,raw,dual)=(;outcome=(;optimal=opt,has_primal=raw!==nothing),raw,dual)
+    @test _FLOA._oa_converged(fake(:x,false,1.0,1.0-1e-7),1e-5)
+    @test !_FLOA._oa_converged(fake(:x,false,1.0,0.99),1e-5)
+    @test !_FLOA._oa_converged(fake(:x,false,1.0,1.0-1e-7),0.0)
+    @test _FLOA._oa_converged(fake(:x,true,nothing,nothing),1e-5)
     # Re-based network RLT keeps the row count (row operations only).
     bc=build_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(;ivr=_oa_ivr(sb),families=[:network_rlt,:minor],rlt_basis=:combine))
     bp=build_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(;ivr=_oa_ivr(sb),families=[:network_rlt,:minor]))

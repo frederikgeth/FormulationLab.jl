@@ -452,24 +452,32 @@ end
 
 """
     solve_ivr_oa_opf(build; solver_options=(), fallback_solver_options=nothing,
-                     repair_optimizer=nothing, repair_solver_options=())
+                     repair_optimizer=nothing, repair_solver_options=(),
+                     converged_gap=1e-5)
 
 Solve a built outer approximation. Objectives are in the exact model's SI
 units. Diagnostics include `:safe_bound` (see `oa_safe_bound`), the only bound
 valid independently of the solver status.
 
-If `fallback_solver_options` is given and the first solve is not OPTIMAL, the
-model is solved again with those options (e.g. another interior-point form),
+If `fallback_solver_options` is given and the first solve has not converged,
+the model is solved again with those options (e.g. another interior-point form),
 and the attempt with the larger certified bound is reported. Taking the best
 of several certified bounds is itself certified. `:attempts` records both.
 `repair_optimizer` (an LP solver) repairs the linear multipliers before the
 certified bound is computed (see `oa_safe_bound`).
+
+A solve counts as converged when it is OPTIMAL, or when its primal and dual
+objectives agree to `converged_gap` (relative). Interior-point solvers often
+stop at SLOW_PROGRESS with a duality gap of 1e-6 because feasibility cannot
+reach 1e-8; a second form then rarely helps. `converged_gap=0` restores
+"fallback on anything but OPTIMAL". Convergence only decides whether to try
+again: the reported bound is always the certified one.
 """
 function solve_ivr_oa_opf(build::IVROABuild;solver_options=(),fallback_solver_options=nothing,
-        repair_optimizer=nothing,repair_solver_options=())
+        repair_optimizer=nothing,repair_solver_options=(),converged_gap=1e-5)
     repair=(;repair_optimizer,repair_solver_options)
     attempts=[_oa_attempt(build,solver_options;repair)]
-    if fallback_solver_options!==nothing && !attempts[1].outcome.optimal
+    if fallback_solver_options!==nothing && !_oa_converged(attempts[1],converged_gap)
         push!(attempts,_oa_attempt(build,fallback_solver_options;repair))
     end
     score(a)=a.safe===nothing ? (a.outcome.optimal ? 0.0 : -Inf) : a.safe.bound
@@ -477,15 +485,20 @@ function solve_ivr_oa_opf(build::IVROABuild;solver_options=(),fallback_solver_op
     d=copy(build.diagnostics)
     d[:solve_seconds]=sum(a.seconds for a in attempts)
     d[:dual_objective]=best.dual;d[:raw_objective]=best.raw;d[:safe_bound]=best.safe
-    d[:attempts]=[(;status=string(a.outcome.termination_status),seconds=a.seconds,
+    d[:attempts]=[(;status=string(a.outcome.termination_status),seconds=a.seconds,relative_gap=_oa_relgap(a),
         safe_bound=a.safe===nothing ? nothing : a.safe.bound,
         solver_safe_bound=a.safe===nothing ? nothing : a.safe.solver_bound) for a in attempts]
     IVROAResult(best.objective,SolveStatus(best.outcome),d)
 end
 solve_ivr_oa_opf(input,optimizer;options=OAOptions(),solver_options=(),fallback_solver_options=nothing,bounds=nothing,
-        repair_optimizer=nothing,repair_solver_options=())=
+        repair_optimizer=nothing,repair_solver_options=(),converged_gap=1e-5)=
     solve_ivr_oa_opf(build_ivr_oa_opf(input,optimizer;options,bounds);solver_options,fallback_solver_options,
-        repair_optimizer,repair_solver_options)
+        repair_optimizer,repair_solver_options,converged_gap)
+
+# Relative primal-dual objective gap of an attempt (NaN without both values).
+_oa_relgap(a)=(a.raw===nothing || a.dual===nothing || !isfinite(a.raw) || !isfinite(a.dual)) ? NaN :
+    abs(a.raw-a.dual)/max(abs(a.raw),abs(a.dual),eps())
+_oa_converged(a,tol)=a.outcome.optimal || (a.outcome.has_primal && _oa_relgap(a)<=tol)
 
 build_opf(input,f::IVROA;optimizer=nothing,bounds=nothing,kwargs...)=
     build_ivr_oa_opf(input,optimizer;options=f.options,bounds)
