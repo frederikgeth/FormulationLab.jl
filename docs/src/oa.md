@@ -287,6 +287,59 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
     Mosek converges worse, although its points are much closer to feasible.
     Both are certified, so they are portfolio members; defaults are unchanged.
 
+17. **Why scaling changes results: no strict interior.** With line cones,
+    Mosek stalls (SLOW_PROGRESS) at a fixed iteration (65 with box scales, 80
+    with nominal) whatever the iteration limit or tolerances, so different
+    scalings only change where it stalls. `oa_interior_probe` gives a cone
+    margin of about 0 (−1e-6 to −3e-4) in every configuration and scaling on
+    `network_13_Feeder_1` and `network_19_Feeder_4`, with 600–1000 minors
+    binding. The no-interior certificate rests on a few minors over coordinates
+    with wide boxes that are *not* linearly dependent on the circuit equations
+    (23 of 639 binding minors are; tested by random projection onto the
+    equality nullspace). The likely cause is implicit equalities among the
+    linear inequality rows (McCormick, RLT), which pin moments and put every
+    feasible point on a face. Detecting them (an LP maximising a common slack,
+    i.e. cheap facial reduction) is the next reliability step.
+
+    The floor-1 OBBT configuration improves every small feeder, even when
+    OBBT is cut short at 600 s: 13_1 2.52 → 1.69%, 18_9 1.29 → 0.76%,
+    3_2 0.60 → 0.46%, 22_4 0.113 → 0.025%, 19_4 0.19 → 0.073%
+    (`oa_panel_enwl_obbt_2026-12-06.md`).
+
+    On the large feeders (`oa_panel_large_obbt_2026-12-06.md`) a scale floor
+    of 1 alone removes the two failures of box-derived scales:
+    `Network_8_Feeder_2` 4.69 → 0.86% and `lvtestcase_t500` 3929 → 0.33%.
+    It is worse on `lvtestcase_t1000` (0.19 → 0.68%). OBBT is cut short at
+    600 s, after 2–12% of the solves, and its gain is small: t500 0.33 → 0.12%,
+    13_4 1.04 → 0.99%; `network_2_Feeder_4` gets worse (0.588 → 0.669%). A
+    tighter box should never weaken a relaxation, so this is solver noise from
+    the missing interior. The portfolio is ≤1% on every large feeder.
+
+18. **OBBT with nominal scales** (`default+linecone/obbt-v/nominal/mosek`,
+    `oa_panel_{enwl,large}_obbt_nominal_2026-12-06.md`). Certified gaps (%):
+
+    | Feeder | floor 1 | floor 1 + OBBT | nominal | nominal + OBBT |
+    |---|---|---|---|---|
+    | 5_6 | 0.195 | **0.101** | 0.124 | 0.194 |
+    | 18_6 | 0.171 | 0.126 | 0.200 | **0.109** |
+    | 22_4 | 0.109 | 0.025 | 0.107 | **0.019** |
+    | 13_1 | 2.884 | **1.691** | 3.321 | 1.841 |
+    | 18_9 | 1.609 | 0.759 | 1.540 | **0.747** |
+    | 19_4 | 0.081 | 0.073 | 0.086 | **0.054** |
+    | 3_2 | 0.688 | 0.457 | 0.562 | **0.376** |
+    | 13_4 | 1.045 | **0.990** | 1.055 | 1.020 |
+    | 2_4 | **0.588** | 0.669 | 0.606 | 0.603 |
+    | 8_2 | 0.858 | 0.822 | **0.807** | 0.845 |
+    | t500 | 0.328 | 0.121 | 0.640 | **0.071** |
+    | t1000 | 0.682 | 0.454 | 0.489 | **0.141** |
+
+    Nominal + OBBT is best on 8 of 14 feeders (two trivial ones are 0 in every
+    configuration) and recovers t1000 (0.141%, against 0.193% for box-scaled
+    line cones). Containment holds everywhere. Neither scaling dominates, and
+    monotonicity still fails: on 5_6, OBBT completes all 792 solves, yet the
+    certified gap rises from 0.124% to 0.194%. Scaling cannot fix this. The
+    cause is the missing strict interior (finding 17).
+
 ## Cones and solvers
 
 `cones=:auto` uses rotated cones and PSD blocks with a conic solver (Clarabel).

@@ -1,7 +1,7 @@
 # Roadmap: cheap, reliable, scalable convex relaxations
 
 Working document (not part of the rendered docs). Update it whenever a finding
-changes the plan. Last updated: 2026-12-06 (A1–A2).
+changes the plan. Last updated: 2026-12-06 (nominal OBBT, 2b next).
 
 ## Goal
 
@@ -85,6 +85,12 @@ base sets Ipopt's `nlp_scaling_method` or `obj_scaling_factor`.
    `row_conditioning=:clean_equilibrate`. Safe tiny-coefficient removal plus
    power-of-two equilibration. Helps with nominal scales (13_1 line-cone
    3.65 → 3.32%).
+2b. **Implicit-equality detection (cheap facial reduction)** — new top
+   reliability item. The interior probe shows zero cone margin in every IVROA
+   configuration, so no scaling can make the IPM well posed. Detect linear
+   implicit equalities (an LP maximising a common slack on the inequality rows,
+   e.g. McCormick/RLT) and either write them as equalities or remove the
+   coordinates they pin; then re-probe and rerun the scaling comparison.
 3. **Bring zone bases and bound-normalised limits to IVRSOC and IVRSDP**
    (`transformer_scaling`, `_ivrn_upper!`-style rows). Measure on MV/LV cases;
    ENWL is mostly single-zone LV, so add multi-zone benchmarks (IEEE 13/123,
@@ -140,6 +146,18 @@ base sets Ipopt's `nlp_scaling_method` or `obj_scaling_factor`.
 - How much of the line-cone gain survives in an Ipopt-friendly form?
 
 ## Log
+
+- 2026-12-06: Nominal-scale OBBT: best on 8 of 14 feeders (13_1
+  1.84% vs 1.69% floor-1); floor-1 OBBT is best on the others. Taking the best
+  configuration per feeder gives ≤1% everywhere except 13_1 (1.69%). Tighter
+  boxes still sometimes weaken the certified bound (5_6), so 2b (implicit
+  equalities) is confirmed as the next step. On large feeders, a scale floor of
+  1 alone fixes the catastrophic box-scale failures (8_2, t500).
+
+- 2026-12-06: Line-cone convergence under nominal scales diagnosed: no strict
+  interior in any configuration (probe margin ≈ 0); the binding minors are not
+  over linearly dependent coordinates. Next: implicit-equality detection (2b).
+  Floor-1 OBBT improves all small feeders, even when cut short.
 
 - 2026-12-06: Threaded certified OBBT (5× faster). Box-derived moment scales
   explained the "OBBT makes it worse" cases. A1–A2 implemented opt-in
