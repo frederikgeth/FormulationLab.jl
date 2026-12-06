@@ -340,6 +340,65 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
     certified gap rises from 0.124% to 0.194%. Scaling cannot fix this. The
     cause is the missing strict interior (finding 17).
 
+19. **The missing interior comes from short lines (roadmap 2b).**
+    `oa_implicit_equalities` gives every inequality side (and, with
+    `cone_slacks=true`, every cone) its own slack and maximises the sum over
+    rounds. Sides that can never move by more than `tol` are reported with the
+    family that added them. On `network_13_Feeder_1`:
+    - **Linear rows: no implicit equalities.** With network RLT plus minors,
+      every linear row can be strict at once. With McCormick (`:rlt`) the
+      slack LP itself becomes numerically infeasible: a very thin polyhedron,
+      not exact equalities.
+    - **Cones: 364 minors are always tight** (633 cones with line cones). All
+      are minors of two voltage coordinates at the ends of a line whose box
+      drop bound is a median 5·10⁻⁴ of the voltage magnitude. Such a minor
+      is within O(δ²) of singular at every feasible point.
+    - Writing it as (X_aa − 2X_ab + X_bb)/δ² cancels catastrophically at
+      solver accuracy, and the detector still flags the cones.
+
+    `minor_basis=:drop` writes the minor of such a pair on `(a, d)`, with
+    `d = (a − b)/δ` expressed through the circuit row's other terms (the
+    line's Z·I). At an exact point both minors are rank-one identities, so
+    containment is unchanged, and no new lifted products appear. On 13_1, with
+    network RLT plus minors: always-tight cones 364 → 0, interior margin
+    −1.2·10⁻⁴ → +2.1·10⁻⁵, certified gap 11.5 → 7.8%. With line cones: 633 → 196
+    (the rest: neutral coordinates of magnitude ~5·10⁻³ and narrow boxes), and
+    the margin becomes positive.
+
+    Small ENWL panel (`oa_panel_enwl_drop_2026-12-06.md`), certified %, line
+    cones:
+
+    | Feeder | floor 1 | floor 1 + drop | nominal | nominal + drop |
+    |---|---|---|---|---|
+    | 5_6 | 0.195 | 0.232 | 0.124 | **0.031** |
+    | 18_6 | 0.171 | 0.039 | 0.200 | **0.036** |
+    | 22_4 | 0.109 | **0.081** | 0.107 | 0.082 |
+    | 13_1 | 2.884 | 2.888 | 3.321 | **2.399** |
+    | 18_9 | 1.609 | **1.132** | 1.540 | 1.165 |
+    | 19_4 | 0.081 | **0.068** | 0.086 | 0.095 |
+    | 3_2 | 0.688 | 0.373 | 0.562 | **0.357** |
+
+    Without OBBT and at similar solve times, nominal + drop beats every earlier
+    configuration without OBBT on most feeders. It beats the 600 s OBBT results
+    on 5_6, 18_6 and 3_2. With box-derived moment scales, drop minors can fail
+    badly (`default/drop` on 5_6: 13.5%; `net+minor/drop` on 18_6: 632%): the
+    1/δ coefficients need scales that do not shrink with the boxes. Use drop
+    minors with `moment_scaling=:nominal` or a scale floor of 1.
+
+    Large feeders (`oa_panel_large_drop_2026-12-06.md`), certified %, line
+    cones, 12–135 s per solve, containment intact:
+
+    | Feeder | floor 1 | floor 1 + drop | nominal | nominal + drop | best 600 s OBBT |
+    |---|---|---|---|---|---|
+    | 13_4 | 1.045 | **1.041** | 1.055 | 1.094 | 0.990 |
+    | 2_4 | 0.588 | 0.506 | 0.606 | **0.500** | 0.603 |
+    | 8_2 | 0.858 | **0.590** | 0.807 | 0.662 | 0.822 |
+    | t500 | 0.328 | 0.071 | 0.640 | **0.059** | 0.071 |
+    | t1000 | 0.682 | 0.225 | 0.489 | **0.172** | 0.141 |
+
+    Drop minors in seconds now match or beat 10 minutes of OBBT on most large
+    feeders.
+
 ## Cones and solvers
 
 `cones=:auto` uses rotated cones and PSD blocks with a conic solver (Clarabel).
@@ -381,7 +440,11 @@ every presolve fix matches it. The tests use it for every family combination.
 `repair_optimizer=HiGHS.Optimizer` (any LP solver) repairs its linear
 multipliers first, also available through `solve_ivr_oa_opf`.
 `oa_interior_probe(input, optimizer; options)` reports the Slater margin and
-the cones that bind at it.
+the cones that bind at it. `oa_implicit_equalities(build; optimizer,
+cone_slacks=true)` lists the rows and cones that are tight at every feasible
+point (numerical, with tolerance `tol`), tagged by family.
+`OAOptions(minor_basis=:drop)` writes minors of short-line voltage pairs on
+the drop coordinate.
 
 ## Scope
 

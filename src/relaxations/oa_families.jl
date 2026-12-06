@@ -170,14 +170,68 @@ function _oa_family_sector!(ctx)
     end
 end
 
-"""Pairwise 2×2 minors X_ab² ≤ X_aa X_bb over the lifted products present now."""
+"""
+Pairwise 2×2 minors X_ab² ≤ X_aa X_bb over the lifted products present now.
+
+With `minor_basis=:drop`, a pair whose difference `a − b` is a short drop
+(`|a − b| ≤ δ` by a circuit row and the boxes, `δ` well below `|a|`) gets the
+minor of `(a, d)` instead, with `d = (a − b)/δ` written through the row's
+other terms (`d = −(Σ cₖ xₖ + c₀)/(c δ)`, e.g. the line's Z·I). At every exact
+point both minors are rank-one identities, so validity is unchanged. The plain
+minor of two nearly equal voltages is within O(δ²) of singular at every
+feasible point, which leaves interior-point solvers without a usable interior;
+forming `X_aa − 2X_ab + X_bb` instead would cancel catastrophically.
+"""
 function _oa_family_minor!(ctx)
     L=ctx.lift
+    drops=get(ctx.settings,:minor_basis,:plain)==:drop ? _oa_short_drops(ctx) : Dict{Tuple{Int,Int},Any}()
     for (a,b,_) in copy(L.pairs)
         a==b && continue
-        X=_oa_X!(L,a,b)
-        _oa_rsoc!(ctx,_oa_X!(L,a,a),_oa_X!(L,b,b),[X],:minor;label="$(JuMP.name(a))*$(JuMP.name(b))")
+        d=get(drops,minmax(_oa_key(a),_oa_key(b)),nothing)
+        if d!==nothing
+            _oa_rsoc!(ctx,_oa_X!(L,a,a),_oa_moment!(L,d.expr,d.expr),[_oa_moment!(L,a,d.expr)],:minor;
+                label="$(JuMP.name(a))*$(JuMP.name(b))/drop")
+            _oa_count!(ctx,:minor_drop)
+        else
+            X=_oa_X!(L,a,b)
+            _oa_rsoc!(ctx,_oa_X!(L,a,a),_oa_X!(L,b,b),[X],:minor;label="$(JuMP.name(a))*$(JuMP.name(b))")
+        end
     end
+end
+
+"""
+Short drops between coordinate pairs, from the retained circuit rows: a row
+`c·a − c·b + Σ cₖ xₖ + c₀ = 0` gives `a − b = −(Σ cₖ xₖ + c₀)/c` with
+`|a − b| ≤ δ = (Σ |cₖ| maxₖ + |c₀|)/|c|` over the current boxes. Pairs with
+`δ ≥ ratio · min(max|a|, max|b|)` are not short and are left out. Returns
+`Dict(minmax(key_a, key_b) => (δ, expr))` with `expr = (a − b)/δ` written
+through the other terms (tightest row per pair).
+"""
+function _oa_short_drops(ctx;ratio=0.25)
+    B=ctx.bounds.variables;drops=Dict{Tuple{Int,Int},Any}()
+    mag(v)=(x=get(B,_oa_key(v),(-Inf,Inf));max(abs(x[1]),abs(x[2])))
+    for (_,info) in get(ctx.model.ext,:ivr_circuit_rows,Dict()),c in info.constraints
+        JuMP.is_valid(ctx.model,c) || continue
+        f=JuMP.constraint_object(c).func
+        ts=[(v,a) for (v,a) in f.terms if !iszero(a) && !_oa_fixed(v)]
+        c0=f.constant+sum((a*_oa_fixval(v) for (v,a) in f.terms if _oa_fixed(v));init=0.0)
+        total=sum((abs(a)*mag(v) for (v,a) in ts);init=0.0)+abs(c0)
+        isfinite(total) || continue
+        for i in eachindex(ts),j in i+1:length(ts)
+            (va,ca),(vb,cb)=ts[i],ts[j]
+            abs(ca+cb)<=1e-9*max(abs(ca),abs(cb)) || continue
+            δ=(total-abs(ca)*mag(va)-abs(cb)*mag(vb))/abs(ca)
+            (δ>0 && δ<ratio*min(mag(va),mag(vb))) || continue
+            k=minmax(_oa_key(va),_oa_key(vb))
+            haskey(drops,k) && drops[k].δ<=δ && continue
+            # ca·a − ca·b + rest = 0  ⇒  (a − b)/δ = −rest/(ca·δ); orient to (first, second) of k.
+            sgn=_oa_key(va)==k[1] ? 1.0 : -1.0
+            e=JuMP.AffExpr(-sgn*c0/(ca*δ))
+            for (n,(v,a)) in enumerate(ts);(n==i || n==j) || JuMP.add_to_expression!(e,-sgn*a/(ca*δ),v);end
+            drops[k]=(;δ,expr=e)
+        end
+    end
+    drops
 end
 
 """

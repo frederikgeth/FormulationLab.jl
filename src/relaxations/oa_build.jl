@@ -28,6 +28,10 @@ from independent switches:
   box of their variable (a valid relaxation of the row); `:clean_equilibrate`
   also scales every linear row by a power of two so its largest coefficient
   lies in `[0.5, 1)`
+- `minor_basis`: `:plain` writes each 2×2 minor on its coordinates `(a, b)`;
+  `:drop` writes it on `(a, (a − b)/δ)` when a circuit row gives `a − b` as
+  a short voltage drop with box bound `δ` (an equivalent cone, so the same
+  relaxation, but with an O(1) interior margin instead of O(δ²))
 - `homogenize`: keep fixed source-voltage coordinates as lifted coordinates
   with known moments, so source power and Tellegen's balance live in moment
   space (as in SDP/IVRSOC) instead of coupling linear x to lifted X
@@ -96,6 +100,7 @@ Base.@kwdef struct OAOptions
     alias_max_fill::Int=typemax(Int)
     cone_smoothing::Float64=1e-6
     power_cone_xlink::Bool=false
+    minor_basis::Symbol=:plain
 end
 
 function _oa_check(o::OAOptions)
@@ -105,6 +110,7 @@ function _oa_check(o::OAOptions)
     o.obbt_targets in (:voltage,:current,:all) || throw(ArgumentError("unknown OBBT targets :$(o.obbt_targets)"))
     o.cones in (:auto,:conic,:quadratic,:smooth) || throw(ArgumentError("unknown cones mode :$(o.cones)"))
     o.moment_scaling in (true,false,:bounds,:nominal,:none) || throw(ArgumentError("unknown moment_scaling $(o.moment_scaling)"))
+    o.minor_basis in (:plain,:drop) || throw(ArgumentError("unknown minor_basis :$(o.minor_basis)"))
     o.row_conditioning in (:none,:clean,:clean_equilibrate) || throw(ArgumentError("unknown row_conditioning :$(o.row_conditioning)"))
     o.ivr.lifting==:off && throw(ArgumentError("IVROA requires power lifting (ivr lifting != :off) to keep limits quadratic"))
     o
@@ -242,18 +248,21 @@ function _oa_assemble(input,optimizer,options::OAOptions,B::OABounds;conic::Bool
     end
     L=_OALift(model;homog,probe,scale)
     aliasing=options.aliasing ? _oa_aliases!(L;max_terms=options.alias_max_terms,max_fill=options.alias_max_fill) : (fixed=0,aliased=0)
+    tags=Dict{JuMP.ConstraintRef,Symbol}();model.ext[:oa_row_tags]=tags
+    _oa_tag_rows!(tags,model,:exact)
     stats=_oa_lift_model!(L,options;conic)
+    _oa_tag_rows!(tags,model,:lift)
     ctx=_OAContext(model,exact,L,B,channels,conic,options.margin,Dict{Symbol,Int}(),
         Dict{Symbol,Any}(:kcl_multipliers=>options.kcl_multipliers,:row_multipliers=>options.row_multipliers,
-            :rlt_presolve=>options.rlt_presolve,:power_cone_xlink=>options.power_cone_xlink),
+            :rlt_presolve=>options.rlt_presolve,:power_cone_xlink=>options.power_cone_xlink,:minor_basis=>options.minor_basis),
         conic ? :conic : options.cones==:auto ? :smooth : options.cones,options.cone_smoothing)
     for f in OA_FAMILIES
-        f in options.families && _OA_FAMILY_FUNCTIONS[f](ctx)
+        f in options.families && (_OA_FAMILY_FUNCTIONS[f](ctx);_oa_tag_rows!(tags,model,f))
     end
     duplicates=options.merge_duplicate_rows ? _oa_merge_duplicate_rows!(model) : (groups=0,rows_removed=0)
     conditioning=options.row_conditioning==:none ? (cleaned_terms=0,rows=0) :
         _oa_condition_rows!(model,_oa_safe_box(model,L,B);tol=options.row_clean_tol,
-            equilibrate=options.row_conditioning==:clean_equilibrate)
+            equilibrate=options.row_conditioning==:clean_equilibrate,tags)
     optimizer===nothing || JuMP.set_optimizer(model,optimizer)
     exact,channels,L,(;lifting=stats,families=copy(ctx.counts),lifted_products=length(L.pairs),
         fixed_zero_variables=zeros,determined_variables=determined,aliasing,duplicates,conditioning)

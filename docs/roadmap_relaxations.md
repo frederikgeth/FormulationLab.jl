@@ -1,7 +1,7 @@
 # Roadmap: cheap, reliable, scalable convex relaxations
 
 Working document (not part of the rendered docs). Update it whenever a finding
-changes the plan. Last updated: 2026-12-06 (nominal OBBT, 2b next).
+changes the plan. Last updated: 2026-12-06 (2b: drop-basis minors).
 
 ## Goal
 
@@ -85,8 +85,12 @@ base sets Ipopt's `nlp_scaling_method` or `obj_scaling_factor`.
    `row_conditioning=:clean_equilibrate`. Safe tiny-coefficient removal plus
    power-of-two equilibration. Helps with nominal scales (13_1 line-cone
    3.65 → 3.32%).
-2b. **Implicit-equality detection (cheap facial reduction)** — new top
-   reliability item. The interior probe shows zero cone margin in every IVROA
+2b. ~~Implicit-equality detection~~ **done**: `oa_implicit_equalities`.
+   The always-tight rows are minors over short lines, not linear rows;
+   `minor_basis=:drop` fixes most of them (finding 19). Open: the remaining
+   tight cones on neutral coordinates (magnitude ~5e-3) and narrow boxes,
+   which likely need per-coordinate (neutral) bases, and making the drop
+   basis work with box-derived scales. Original plan: The interior probe shows zero cone margin in every IVROA
    configuration, so no scaling can make the IPM well posed. Detect linear
    implicit equalities (an LP maximising a common slack on the inequality rows,
    e.g. McCormick/RLT) and either write them as equalities or remove the
@@ -146,6 +150,15 @@ base sets Ipopt's `nlp_scaling_method` or `obj_scaling_factor`.
 - How much of the line-cone gain survives in an Ipopt-friendly form?
 
 ## Log
+
+- 2026-12-06: 2b done. The no-interior cause is minors of nearly equal
+  voltages across short lines (drop/|V| ~5e-4), not linear implicit
+  equalities. Drop-basis minors (`minor_basis=:drop`, with nominal scales)
+  restore a positive interior margin on 13_1 and, without OBBT, beat every
+  earlier configuration without OBBT on most small feeders (13_1 2.40%,
+  18_9 1.17%, 5_6 0.03%), and on large feeders match or beat 600 s OBBT
+  (8_2 0.59%, t500 0.06%). Next: neutral-coordinate bases for the remaining
+  tight cones; then retest OBBT monotonicity with drop minors.
 
 - 2026-12-06: Nominal-scale OBBT: best on 8 of 14 feeders (13_1
   1.84% vs 1.69% floor-1); floor-1 OBBT is best on the others. Taking the best

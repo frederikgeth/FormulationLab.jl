@@ -375,11 +375,11 @@ become a narrow interval). Terms of unboxed variables are kept. With
 `equilibrate`, each row is then scaled by a power of two (exact in floating
 point) so its largest coefficient lies in [0.5, 1).
 """
-function _oa_condition_rows!(model::JuMP.Model,box;tol=1e-9,equilibrate=true)
+function _oa_condition_rows!(model::JuMP.Model,box;tol=1e-9,equilibrate=true,tags=nothing)
     cleaned=0;changed=0
     for (F,S) in collect(JuMP.list_of_constraint_types(model))
         F==JuMP.AffExpr || continue
-        refs=JuMP.all_constraints(model,F,S);new=JuMP.ScalarConstraint[];keep=trues(length(refs))
+        refs=JuMP.all_constraints(model,F,S);new=JuMP.ScalarConstraint[];keep=trues(length(refs));newtags=Symbol[]
         for (n,c) in enumerate(refs)
             o=JuMP.constraint_object(c);f=o.func
             isempty(f.terms) && continue
@@ -404,10 +404,22 @@ function _oa_condition_rows!(model::JuMP.Model,box;tol=1e-9,equilibrate=true)
             set=lo==hi ? JuMP.MOI.EqualTo(lo) : isinf(lo) ? JuMP.MOI.LessThan(hi) :
                 isinf(hi) ? JuMP.MOI.GreaterThan(lo) : JuMP.MOI.Interval(lo,hi)
             push!(new,JuMP.ScalarConstraint(g,set));keep[n]=false
+            tags===nothing || push!(newtags,get(tags,c,:unknown))
             cleaned+=k;changed+=1
         end
-        for (n,c) in enumerate(refs);keep[n] || JuMP.delete(model,c);end
-        for con in new;JuMP.add_constraint(model,con);end
+        for (n,c) in enumerate(refs);keep[n] || (JuMP.delete(model,c);tags===nothing || delete!(tags,c));end
+        for (n,con) in enumerate(new)
+            c=JuMP.add_constraint(model,con);tags===nothing || (tags[c]=newtags[n])
+        end
     end
     (cleaned_terms=cleaned,rows=changed)
+end
+
+"""Tag every untagged row (affine or conic) of `model` with `tag` (row provenance for diagnostics)."""
+function _oa_tag_rows!(tags,model::JuMP.Model,tag::Symbol)
+    for (F,S) in JuMP.list_of_constraint_types(model)
+        F==JuMP.VariableRef && continue
+        for c in JuMP.all_constraints(model,F,S);haskey(tags,c) || (tags[c]=tag);end
+    end
+    tags
 end
