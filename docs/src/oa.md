@@ -433,8 +433,28 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
       model is not a subset of the untightened one.
 
     On 13_4 the drop set is unchanged, so only the first cause applies there.
-    Until drop selection is decoupled from the boxes, report the better of the
-    runs with and without OBBT (a portfolio).
+
+    **Decoupled selection.** `OABounds.selection` now snapshots the boxes before
+    OBBT. Drop pairs, with their δ and circuit row, come from that snapshot,
+    plus any pairs that become short only after tightening. OBBT therefore adds
+    to the relaxation and never removes from it. Rerun
+    (`oa_panel_regress_obbt_dropsel_2026-12-06.md`), certified %, containment
+    intact:
+
+    | Feeder | no OBBT | OBBT, old selection | OBBT, decoupled |
+    |---|---|---|---|
+    | 5_6 | **0.031** | 0.108 | 0.078 |
+    | 18_6 | 0.036 | 0.075 | **0.025** |
+    | 19_4 | 0.095 | 0.156 | **0.029** |
+    | 13_4 | 1.094 | 1.282 | **1.021** |
+    | 13_1 | 2.399 | **0.849** | 0.909 (ITERATION_LIMIT) |
+
+    18_6, 19_4 and 13_4 now improve with OBBT. 5_6 is still worse than without
+    OBBT. Its model contains every row of the run without OBBT, so the
+    remaining loss is the SLOW_PROGRESS dual: interior-point accuracy, not
+    the relaxation. On 13_1 the solver hit its iteration limit and gave up
+    0.06 pts. Keep the runs with and without OBBT as a portfolio until the
+    solver reliably reaches OPTIMAL.
 
 ## Cones and solvers
 

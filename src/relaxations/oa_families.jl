@@ -184,7 +184,14 @@ forming `X_aa − 2X_ab + X_bb` instead would cancel catastrophically.
 """
 function _oa_family_minor!(ctx)
     L=ctx.lift
-    drops=get(ctx.settings,:minor_basis,:plain)==:drop ? _oa_short_drops(ctx) : Dict{Tuple{Int,Int},Any}()
+    drops=Dict{Tuple{Int,Int},Any}()
+    if get(ctx.settings,:minor_basis,:plain)==:drop
+        # Pairs (with δ and row) chosen on the pre-OBBT boxes take precedence;
+        # pairs that only become short after tightening are added.
+        drops=_oa_short_drops(ctx)
+        S=ctx.bounds.selection
+        S===nothing || merge!(drops,_oa_short_drops(ctx;boxes=S))
+    end
     for (a,b,_) in copy(L.pairs)
         a==b && continue
         d=get(drops,minmax(_oa_key(a),_oa_key(b)),nothing)
@@ -202,13 +209,13 @@ end
 """
 Short drops between coordinate pairs, from the retained circuit rows: a row
 `c·a − c·b + Σ cₖ xₖ + c₀ = 0` gives `a − b = −(Σ cₖ xₖ + c₀)/c` with
-`|a − b| ≤ δ = (Σ |cₖ| maxₖ + |c₀|)/|c|` over the current boxes. Pairs with
+`|a − b| ≤ δ = (Σ |cₖ| maxₖ + |c₀|)/|c|` over `boxes` (default: the current ones). Pairs with
 `δ ≥ ratio · min(max|a|, max|b|)` are not short and are left out. Returns
 `Dict(minmax(key_a, key_b) => (δ, expr))` with `expr = (a − b)/δ` written
 through the other terms (tightest row per pair).
 """
-function _oa_short_drops(ctx;ratio=0.25)
-    B=ctx.bounds.variables;drops=Dict{Tuple{Int,Int},Any}()
+function _oa_short_drops(ctx;ratio=0.25,boxes=ctx.bounds.variables)
+    B=boxes;drops=Dict{Tuple{Int,Int},Any}()
     mag(v)=(x=get(B,_oa_key(v),(-Inf,Inf));max(abs(x[1]),abs(x[2])))
     for (_,info) in get(ctx.model.ext,:ivr_circuit_rows,Dict()),c in info.constraints
         JuMP.is_valid(ctx.model,c) || continue

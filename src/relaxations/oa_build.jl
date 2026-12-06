@@ -387,6 +387,7 @@ function build_ivr_oa_opf(input,optimizer;options::OAOptions=OAOptions(),bounds:
     if :obbt in options.bounds
         optimizer===nothing && throw(ArgumentError("OBBT requires an optimizer"))
         timings[:obbt]=0.0
+        B.selection===nothing && (B.selection=copy(B.variables))
         oopt=options.obbt_families===nothing ? options :
             OAOptions(;(f=>getfield(options,f) for f in fieldnames(OAOptions))...,families=options.obbt_families)
         for _ in 1:options.obbt_rounds

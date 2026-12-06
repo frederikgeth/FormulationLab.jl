@@ -186,4 +186,9 @@ end
     net,sb=linivr_case(segments=3),1e4
     b=build_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(;ivr=_oa_ivr(sb),families=[:network_rlt,:minor],minor_basis=:drop))
     @test get(b.diagnostics[:families],:minor_drop,0)>0
+    # OBBT never removes drop minors: pairs chosen on the pre-OBBT boxes are kept.
+    bo=build_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(;ivr=_oa_ivr(sb),families=[:network_rlt,:minor],
+        minor_basis=:drop,bounds=[:declared,:propagate,:obbt],obbt_solver_options=(verbose=false,)))
+    @test bo.bounds.selection!==nothing
+    @test get(bo.diagnostics[:families],:minor_drop,0)>=get(b.diagnostics[:families],:minor_drop,0)
 end

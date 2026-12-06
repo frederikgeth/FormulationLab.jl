@@ -1,7 +1,7 @@
 # Roadmap: cheap, reliable, scalable convex relaxations
 
 Working document (not part of the rendered docs). Update it whenever a finding
-changes the plan. Last updated: 2026-12-06 (OBBT with drop minors).
+changes the plan. Last updated: 2026-12-06 (box-independent drop selection).
 
 ## Goal
 
@@ -90,9 +90,8 @@ base sets Ipopt's `nlp_scaling_method` or `obj_scaling_factor`.
    `minor_basis=:drop` fixes most of them (finding 19). Open: the remaining
    tight cones on neutral coordinates (magnitude ~5e-3) and narrow boxes,
    which likely need per-coordinate (neutral) bases, and making the drop
-   basis work with box-derived scales, and selecting short-line pairs
-   independently of the (OBBT-tightened) boxes so that tightening is
-   monotone (finding 20). Original plan: The interior probe shows zero cone margin in every IVROA
+   basis work with box-derived scales. (Drop pairs are now chosen on the
+   pre-OBBT boxes, so OBBT only adds rows: finding 20.) Original plan: The interior probe shows zero cone margin in every IVROA
    configuration, so no scaling can make the IPM well posed. Detect linear
    implicit equalities (an LP maximising a common slack on the inequality rows,
    e.g. McCormick/RLT) and either write them as equalities or remove the
@@ -153,6 +152,10 @@ base sets Ipopt's `nlp_scaling_method` or `obj_scaling_factor`.
 
 ## Log
 
+- 2026-12-06: Drop pairs chosen on the pre-OBBT boxes (`OABounds.selection`).
+  OBBT now helps on 18_6 (0.025%), 19_4 (0.029%) and 13_4 (1.02%). 5_6 is
+  still worse than without OBBT (0.078 vs 0.031) although its model is a
+  superset, so the loss is IPM accuracy (SLOW_PROGRESS).
 - 2026-12-06: OBBT on top of nominal + drop minors: 13_1 0.85% (was 1.69%
   best overall), 18_9 0.40%; all 14 feeders ≤1.3%. Still not monotone on
   5_6/18_6/19_4/13_4: the solver stops at SLOW_PROGRESS, and the drop-pair

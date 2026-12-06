@@ -24,15 +24,19 @@ Reusable bound store: free-variable intervals (by JuMP index) and per-channel
 rotated boxes/magnitudes (by channel label). `log` records each stage.
 `nominal` holds each variable's magnitude after the declared stage (equipment
 ratings and voltage limits in per-unit); it never changes afterwards and sets
-the moment scales of `moment_scaling=:nominal`.
+the moment scales of `moment_scaling=:nominal`. `selection` snapshots the
+variable boxes before OBBT; structural choices that depend on the boxes (the
+short-drop pairs of `minor_basis=:drop`) are made on it as well, so OBBT only
+ever adds to the relaxation.
 """
 mutable struct OABounds
     variables::Dict{Int,NTuple{2,Float64}}
     channels::Dict{String,_OAChannelBounds}
     log::Vector{NamedTuple}
     nominal::Dict{Int,Float64}
+    selection::Union{Nothing,Dict{Int,NTuple{2,Float64}}}
 end
-OABounds()=OABounds(Dict{Int,NTuple{2,Float64}}(),Dict{String,_OAChannelBounds}(),NamedTuple[],Dict{Int,Float64}())
+OABounds()=OABounds(Dict{Int,NTuple{2,Float64}}(),Dict{String,_OAChannelBounds}(),NamedTuple[],Dict{Int,Float64}(),nothing)
 
 _oa_cb(B::OABounds,c::_OAChannel)=get!(_OAChannelBounds,B.channels,c.label)
 _oa_meet(a::NTuple{2,Float64},b::NTuple{2,Float64})=(max(a[1],b[1]),min(a[2],b[2]))
