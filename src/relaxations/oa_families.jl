@@ -184,14 +184,7 @@ forming `X_aa − 2X_ab + X_bb` instead would cancel catastrophically.
 """
 function _oa_family_minor!(ctx)
     L=ctx.lift
-    drops=Dict{Tuple{Int,Int},Any}()
-    if get(ctx.settings,:minor_basis,:plain)==:drop
-        # Pairs (with δ and row) chosen on the pre-OBBT boxes take precedence;
-        # pairs that only become short after tightening are added.
-        drops=_oa_short_drops(ctx)
-        S=ctx.bounds.selection
-        S===nothing || merge!(drops,_oa_short_drops(ctx;boxes=S))
-    end
+    drops=get(ctx.settings,:minor_basis,:plain)==:drop ? _oa_drops(ctx) : Dict{Tuple{Int,Int},Any}()
     for (a,b,_) in copy(L.pairs)
         a==b && continue
         d=get(drops,minmax(_oa_key(a),_oa_key(b)),nothing)
@@ -204,6 +197,18 @@ function _oa_family_minor!(ctx)
             _oa_rsoc!(ctx,_oa_X!(L,a,a),_oa_X!(L,b,b),[X],:minor;label="$(JuMP.name(a))*$(JuMP.name(b))")
         end
     end
+end
+
+"""
+Short-drop pairs of the model, computed once per assembly. Pairs (with δ and
+row) chosen on the pre-OBBT boxes (`OABounds.selection`) take precedence;
+pairs that only become short after tightening are added.
+"""
+_oa_drops(ctx)=get!(ctx.settings,:drops) do
+    drops=_oa_short_drops(ctx)
+    S=ctx.bounds.selection
+    S===nothing || merge!(drops,_oa_short_drops(ctx;boxes=S))
+    drops
 end
 
 """
@@ -235,7 +240,7 @@ function _oa_short_drops(ctx;ratio=0.25,boxes=ctx.bounds.variables)
             sgn=_oa_key(va)==k[1] ? 1.0 : -1.0
             e=JuMP.AffExpr(-sgn*c0/(ca*δ))
             for (n,(v,a)) in enumerate(ts);(n==i || n==j) || JuMP.add_to_expression!(e,-sgn*a/(ca*δ),v);end
-            drops[k]=(;δ,expr=e)
+            drops[k]=(;δ,expr=e,row=c)
         end
     end
     drops
@@ -322,7 +327,7 @@ function _oa_family_network_rlt!(ctx)
     bus=Dict{String,Vector{Int}}()
     for ((b,_),k) in e.voltage;k==0 || push!(get!(bus,b,Int[]),k);end
     policy=get(ctx.settings,:kcl_multipliers,:bus)
-    lifted=JuMP.AffExpr[]
+    lifted=JuMP.AffExpr[];index=Dict{Tuple{JuMP.ConstraintRef,Int},Int}();rowexpr=Dict{JuMP.ConstraintRef,JuMP.AffExpr}()
     for (identity,rec) in exact.model.ext[:ivr_circuit_rows]
         rec.status==:retained || continue
         coords=if identity[1]==:kcl
@@ -340,12 +345,15 @@ function _oa_family_network_rlt!(ctx)
             g=_oa_clean(_oa_canon(L,g0),1e-12s0)
             # A row used by the elimination cancels identically: nothing to lift.
             (isempty(g.terms) && abs(g.constant)<=1e-12max(s0,1.0)) && continue
+            rowexpr[c]=g
             for k in coords,f in (real(z[k]),imag(z[k]))
                 _oa_isconst(L,f) && continue
                 push!(lifted,_oa_moment!(L,g,f))
+                fk=_oa_single_key(f);fk===nothing || (index[(c,fk)]=length(lifted))
             end
         end
     end
+    get(ctx.settings,:rlt_basis,:plain)==:combine && _oa_combine_short_rlt!(ctx,lifted,index,rowexpr)
     kept=get(ctx.settings,:rlt_presolve,:qr)==:qr ? _oa_independent_rows(lifted) : eachindex(lifted)
     ctx.counts[:network_rlt_dependent]=length(lifted)-length(kept)
     for k in kept
@@ -353,6 +361,83 @@ function _oa_family_network_rlt!(ctx)
         s>1e-14 || continue
         JuMP.@constraint(ctx.model,r/s==0);_oa_count!(ctx,:network_rlt)
     end
+end
+
+_oa_single_key(f)=f isa JuMP.VariableRef ? _oa_key(f) :
+    (f isa JuMP.AffExpr && iszero(f.constant) && length(f.terms)==1 && isone(first(values(f.terms)))) ? _oa_key(first(keys(f.terms))) : nothing
+
+"""
+Re-basis nearly dependent network RLT rows on lines (`rlt_basis=:combine`).
+
+For two circuit rows `g₁` (drop over the pair `p₁`, two coordinates with
+opposite equal coefficients) and `g₂` (pair `p₂`),
+each multiplied by both coordinates of the other's pair, the four products
+`g₁·p₂[1], g₁·p₂[2], g₂·p₁[1], g₂·p₁[2]` cancel in their leading
+voltage–voltage moments (`(Δ₁)(Δ₂)` appears in both `g₁·Δ₂` and `g₂·Δ₁`):
+only the small Z·I terms keep them independent, so their multipliers become
+huge and tiny violations move the objective. The row `g₁·p₂[2]` is replaced
+by the cancelled combination `g₁·Δ₂ ± g₂·Δ₁` (scaled by the caller): the row
+space, and so the relaxation, is unchanged.
+"""
+function _oa_combine_short_rlt!(ctx,lifted,index,rowexpr;lead=0.1)
+    # Leading part D_g of every circuit row: its coordinates with coefficients
+    # within `lead` of the largest (on a line, the end voltages; a fixed end,
+    # e.g. the source or a grounded neutral, is a constant). The product g·D_h
+    # of a row with another row's leading part is a combination of network RLT
+    # rows (a fixed coordinate contributes value × g, an exact row).
+    fixv=Dict{Int,Float64}()
+    leadof=Dict{JuMP.ConstraintRef,Vector{Tuple{Int,Float64}}}()
+    for (id,info) in get(ctx.model.ext,:ivr_circuit_rows,Dict())
+        id[1]==:kcl && continue
+        for c in info.constraints
+            (JuMP.is_valid(ctx.model,c) && haskey(rowexpr,c)) || continue
+            ts=Tuple{Int,Float64}[]
+            for (v,a) in JuMP.constraint_object(c).func.terms
+                iszero(a) && continue
+                k=_oa_key(v);_oa_fixed(v) && (fixv[k]=_oa_fixval(v));push!(ts,(k,a))
+            end
+            isempty(ts) && continue
+            m=maximum(abs(a) for (_,a) in ts)
+            D=[(k,a) for (k,a) in ts if abs(a)>=lead*m]
+            any(!haskey(fixv,k) for (k,_) in D) && (leadof[c]=D)
+        end
+    end
+    mul(g,k)=haskey(index,(g,k)) ? lifted[index[(g,k)]] : haskey(fixv,k) ? fixv[k]*rowexpr[g] : nothing
+    prod(g,D)=begin
+        e=JuMP.AffExpr(0.0)
+        for (k,a) in D;x=mul(g,k);x===nothing && return nothing;JuMP.add_to_expression!(e,a,x);end
+        e
+    end
+    bykey=Dict{Int,Vector{JuMP.ConstraintRef}}()
+    for (g,k) in keys(index);push!(get!(bykey,k,JuMP.ConstraintRef[]),g);end
+    mx(e)=maximum(abs,values(e.terms);init=0.0)
+    n=0;done=Set{Int}()
+    # Deterministic order (row indices), so the same model is built every run.
+    ord(c)=JuMP.index(c).value
+    for g1 in sort!(collect(keys(leadof));by=ord)
+        D1=leadof[g1]
+        free1=[k for (k,_) in D1 if !haskey(fixv,k)]
+        cand=sort!(reduce(intersect,[get(bykey,k,JuMP.ConstraintRef[]) for k in free1]);by=ord)
+        for g2 in cand
+            (g2==g1 || !haskey(leadof,g2)) && continue
+            D2=leadof[g2]
+            a=prod(g1,D2);b=prod(g2,D1)
+            (a===nothing || b===nothing) && continue
+            # The row to replace: a lifted product g1·k (k in D2) not replaced before.
+            r=[(index[(g1,k)],c) for (k,c) in D2 if haskey(index,(g1,k)) && !(index[(g1,k)] in done)]
+            isempty(r) && continue
+            v=nothing;av=0.0
+            for (u,c) in a.terms;(abs(c)>abs(av) && haskey(b.terms,u)) && (v=u;av=c);end
+            v===nothing && continue
+            best=_oa_clean(a-(av/b.terms[v])*b,1e-12*mx(a));bm=mx(best)
+            # Only re-basis when the combination really cancels.
+            (bm<0.1*mx(a) && bm>0) || continue
+            # best = c·lifted[r] + (other rows), c ≠ 0: an elementary row operation.
+            lifted[r[1][1]]=best;push!(done,r[1][1]);n+=1
+        end
+    end
+    ctx.counts[:network_rlt_combined]=n
+    n
 end
 
 """Drop coefficients at or below `tol` (cancellation round-off)."""

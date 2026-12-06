@@ -456,6 +456,56 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
     0.06 pts. Keep the runs with and without OBBT as a portfolio until the
     solver reliably reaches OPTIMAL.
 
+21. **Where SLOW_PROGRESS comes from: near-dependent network RLT rows.**
+    - **Probe.** With nominal scales and drop minors, 5_6 has no always-tight
+      cones. On 13_1 no cone is exactly tight at an absolute tolerance of 1e-9;
+      about 110 have tiny relative slack, mostly on neutral coordinates.
+    - **Neutral scaling is a negative result.** Giving neutral coordinates
+      their own moment scale (`small_scale_ratio`, opt-in) made the certified
+      gap worse on most small feeders and left the status at SLOW_PROGRESS.
+    - **Spread across Mosek settings.** For the same model, the certified gap
+      ranges over 0.03–5.9% on 5_6 and 2.4–9.1% on 13_1 (solve form, presolve,
+      threads). Form 1's loss is in the *dual objective*, not the
+      certification: its primal violates rows by about 3e-6 and gains 5.5% in
+      objective.
+    - **Cause.** The large multipliers (up to about 3.5e4) sit on groups of
+      four network RLT rows: circuit row g₁ times the other row's end
+      coordinates, and g₂ times g₁'s. Their leading voltage–voltage moments
+      cancel exactly, and only the Z·I coefficients (about 1e-3) keep them
+      independent. This occurs on every line, for neutral conductors, and
+      next to fixed ends (source, grounded neutral), regardless of line
+      length.
+    - **Fix: `rlt_basis=:combine` (opt-in).** Each group's cancelled
+      combination replaces one of its rows. This is an elementary row
+      operation, so the row space and the relaxation are unchanged and the
+      row count is the same. The group order is deterministic, so the model
+      is reproducible. The largest multiplier falls to about 660. The
+      spread across settings shrinks to 0.03–0.17% (5_6) and 2.12–2.6%
+      (13_1).
+
+    Panel, best of forms 1 and 2, certified % (`oa_panel_{enwl,large}_rltcomb_2026-12-06.md`):
+
+    | Feeder | nominal + drop | + `rlt_basis=:combine` |
+    |---|---|---|
+    | 5_6 | 0.031 | 0.031 |
+    | 18_6 | 0.036 | 0.037 |
+    | 22_4 | 0.082 | 0.081 |
+    | 13_1 | 2.399 | **2.123** |
+    | 18_9 | 1.165 | 1.180 |
+    | 19_4 | 0.095 | **0.045** |
+    | 3_2 | 0.357 | 0.375 |
+    | 13_4 | 1.094 | 1.183 |
+    | 2_4 | 0.500 | 0.508 |
+    | 8_2 | 0.662 | 0.646 |
+    | t500 / t1000 | 0.059 / 0.172 | unchanged (no groups) |
+
+    Taking the best of forms 1 and 2 already hid form 1's failures, so the
+    portfolio gains only on 13_1 and 19_4, and loses up to 0.09 pts on 13_4.
+    The gain is reliability: one solve, in either form, is now close to the
+    best. Every solve still ends at SLOW_PROGRESS, so near-dependent rows are
+    one cause of the stall but not the only one. Containment is intact
+    everywhere.
+
 ## Cones and solvers
 
 `cones=:auto` uses rotated cones and PSD blocks with a conic solver (Clarabel).

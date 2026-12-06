@@ -1,7 +1,7 @@
 # Roadmap: cheap, reliable, scalable convex relaxations
 
 Working document (not part of the rendered docs). Update it whenever a finding
-changes the plan. Last updated: 2026-12-06 (box-independent drop selection).
+changes the plan. Last updated: 2026-12-06 (re-based network RLT rows).
 
 ## Goal
 
@@ -152,6 +152,12 @@ base sets Ipopt's `nlp_scaling_method` or `obj_scaling_factor`.
 
 ## Log
 
+- 2026-12-06: Option 1 (interior) probe: no always-tight cones on 5_6; thin
+  neutral cones on 13_1. Neutral moment scales (`small_scale_ratio`): negative.
+  Real cause of the form/presolve spread: near-dependent network RLT groups
+  (g₁·D₂ vs g₂·D₁ cancel; duals ~3.5e4). `rlt_basis=:combine` re-bases them
+  (same relaxation): duals ≤660, spread 0.03–5.9% → 0.03–0.17% on 5_6,
+  13_1 2.40 → 2.12%, 19_4 0.095 → 0.045%; still SLOW_PROGRESS everywhere.
 - 2026-12-06: Drop pairs chosen on the pre-OBBT boxes (`OABounds.selection`).
   OBBT now helps on 18_6 (0.025%), 19_4 (0.029%) and 13_4 (1.02%). 5_6 is
   still worse than without OBBT (0.078 vs 0.031) although its model is a

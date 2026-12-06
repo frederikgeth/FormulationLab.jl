@@ -28,6 +28,17 @@ from independent switches:
   box of their variable (a valid relaxation of the row); `:clean_equilibrate`
   also scales every linear row by a power of two so its largest coefficient
   lies in `[0.5, 1)`
+- `small_scale_ratio`: with `moment_scaling=:nominal`, a coordinate whose
+  propagated magnitude (taken before OBBT, so it stays fixed under OBBT) is
+  below `small_scale_ratio` times its nominal magnitude is scaled by that
+  magnitude instead (floor `1e-3`). This gives neutral coordinates their own
+  base, the expected neutral-voltage rise instead of the phase voltage. `0`
+  disables it.
+- `rlt_basis`: `:plain` keeps the network RLT rows as products; `:combine`
+  replaces one row of each nearly dependent short-line group (circuit row ×
+  the other row's drop coordinates) by the group's cancelled combination.
+  The row space, and so the relaxation, is unchanged, but the duals are no
+  longer huge.
 - `minor_basis`: `:plain` writes each 2×2 minor on its coordinates `(a, b)`;
   `:drop` writes it on `(a, (a − b)/δ)` when a circuit row gives `a − b` as
   a short voltage drop with box bound `δ` (an equivalent cone, so the same
@@ -101,6 +112,8 @@ Base.@kwdef struct OAOptions
     cone_smoothing::Float64=1e-6
     power_cone_xlink::Bool=false
     minor_basis::Symbol=:plain
+    small_scale_ratio::Float64=0.0
+    rlt_basis::Symbol=:plain
 end
 
 function _oa_check(o::OAOptions)
@@ -111,6 +124,7 @@ function _oa_check(o::OAOptions)
     o.cones in (:auto,:conic,:quadratic,:smooth) || throw(ArgumentError("unknown cones mode :$(o.cones)"))
     o.moment_scaling in (true,false,:bounds,:nominal,:none) || throw(ArgumentError("unknown moment_scaling $(o.moment_scaling)"))
     o.minor_basis in (:plain,:drop) || throw(ArgumentError("unknown minor_basis :$(o.minor_basis)"))
+    o.rlt_basis in (:plain,:combine) || throw(ArgumentError("unknown rlt_basis :$(o.rlt_basis)"))
     o.row_conditioning in (:none,:clean,:clean_equilibrate) || throw(ArgumentError("unknown row_conditioning :$(o.row_conditioning)"))
     o.ivr.lifting==:off && throw(ArgumentError("IVROA requires power lifting (ivr lifting != :off) to keep limits quadratic"))
     o
@@ -245,6 +259,13 @@ function _oa_assemble(input,optimizer,options::OAOptions,B::OABounds;conic::Bool
         # Per-unit ratings from the declared stage: fixed under OBBT/branching.
         # Small magnitudes are never scaled up (that broke OBBT boxes).
         for (k,m) in B.nominal;scale[k]=clamp(m,1.0,1e2);end
+        if options.small_scale_ratio>0
+            # Coordinates far below their rating (neutrals) get their own base.
+            for (k,(lo,hi)) in something(B.selection,B.variables)
+                m=max(abs(lo),abs(hi));n=get(B.nominal,k,Inf)
+                (isfinite(m) && m<options.small_scale_ratio*n) && (scale[k]=clamp(m,1e-3,1.0))
+            end
+        end
     end
     L=_OALift(model;homog,probe,scale)
     aliasing=options.aliasing ? _oa_aliases!(L;max_terms=options.alias_max_terms,max_fill=options.alias_max_fill) : (fixed=0,aliased=0)
@@ -254,7 +275,7 @@ function _oa_assemble(input,optimizer,options::OAOptions,B::OABounds;conic::Bool
     _oa_tag_rows!(tags,model,:lift)
     ctx=_OAContext(model,exact,L,B,channels,conic,options.margin,Dict{Symbol,Int}(),
         Dict{Symbol,Any}(:kcl_multipliers=>options.kcl_multipliers,:row_multipliers=>options.row_multipliers,
-            :rlt_presolve=>options.rlt_presolve,:power_cone_xlink=>options.power_cone_xlink,:minor_basis=>options.minor_basis),
+            :rlt_presolve=>options.rlt_presolve,:power_cone_xlink=>options.power_cone_xlink,:minor_basis=>options.minor_basis,:rlt_basis=>options.rlt_basis),
         conic ? :conic : options.cones==:auto ? :smooth : options.cones,options.cone_smoothing)
     for f in OA_FAMILIES
         f in options.families && (_OA_FAMILY_FUNCTIONS[f](ctx);_oa_tag_rows!(tags,model,f))

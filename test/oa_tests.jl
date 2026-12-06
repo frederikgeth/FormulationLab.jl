@@ -90,7 +90,9 @@ end
                 ([:network_rlt,:minor,:rlt,:power_cone],(moment_scaling=:nominal,row_conditioning=:clean_equilibrate)),
                 ([:network_rlt,:complex_minor,:rlt,:power_cone,:sector],(row_conditioning=:clean,row_clean_tol=1e-3)),
                 ([:network_rlt,:minor,:rlt,:power_cone],(minor_basis=:drop,)),
-                ([:network_rlt,:minor],(minor_basis=:drop,moment_scaling=:nominal,row_conditioning=:clean_equilibrate)))
+                ([:network_rlt,:minor],(minor_basis=:drop,moment_scaling=:nominal,row_conditioning=:clean_equilibrate)),
+                ([:network_rlt,:minor,:rlt,:power_cone],(minor_basis=:drop,rlt_basis=:combine,moment_scaling=:nominal)),
+                ([:network_rlt,:minor],(moment_scaling=:nominal,small_scale_ratio=0.2)))
             b=build_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(;ivr=_oa_ivr(sb),families,kw...))
             @test isempty(oa_containment_report(b,point;atol=1e-6))
         end
@@ -186,6 +188,10 @@ end
     net,sb=linivr_case(segments=3),1e4
     b=build_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(;ivr=_oa_ivr(sb),families=[:network_rlt,:minor],minor_basis=:drop))
     @test get(b.diagnostics[:families],:minor_drop,0)>0
+    # Re-based network RLT keeps the row count (row operations only).
+    bc=build_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(;ivr=_oa_ivr(sb),families=[:network_rlt,:minor],rlt_basis=:combine))
+    bp=build_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(;ivr=_oa_ivr(sb),families=[:network_rlt,:minor]))
+    @test bc.diagnostics[:families][:network_rlt]==bp.diagnostics[:families][:network_rlt]
     # OBBT never removes drop minors: pairs chosen on the pre-OBBT boxes are kept.
     bo=build_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(;ivr=_oa_ivr(sb),families=[:network_rlt,:minor],
         minor_basis=:drop,bounds=[:declared,:propagate,:obbt],obbt_solver_options=(verbose=false,)))

@@ -17,7 +17,8 @@
 """
     oa_implicit_equalities(build; optimizer, solver_options=(), tol=1e-7,
                            max_rounds=50, cones=false, variable_bounds=true,
-                           cone_slacks=false, linear_slacks=true)
+                           cone_slacks=false, linear_slacks=true, cone_scale=false,
+                           cone_weights=nothing)
 
 Detect the inequality rows (and, with `variable_bounds`, the variable bounds)
 of an assembled IVROA model that are tight at every feasible point. Only
@@ -28,7 +29,12 @@ cones are missed. `cones=true` keeps the conic rows (needs a conic optimizer).
 `cone_slacks=true` also makes every second-order cone a candidate (its radius
 is shifted by the slack): reported cones are tight at every feasible point,
 i.e. they hold the relaxation on a face. `linear_slacks=false` keeps the
-affine rows as plain constraints (cones only).
+affine rows as plain constraints (cones only). With `cone_scale=true` a cone's
+slack is measured relative to its radius: the shift is `t·w` with `w` the
+largest value the radius term(s) can take over the variable bounds, so a cone
+on small coordinates (neutrals, ~1e-3 pu) is not reported merely because its
+absolute slack cannot exceed `tol`. `cone_weights` (a `Dict` from cone
+constraint to weight, e.g. the radius at a relaxation optimum) overrides it.
 
 Returns `(; implicit, by_tag, candidates, rounds, status, seconds, slack)`.
 `implicit` lists `(ref, side, tag)` with `ref` a constraint or a variable,
@@ -39,7 +45,7 @@ implicit side (all below `tol`).
 oa_implicit_equalities(build;kwargs...)=_oa_implicit_equalities(build.model;kwargs...)
 
 function _oa_implicit_equalities(m::JuMP.Model;optimizer,solver_options=(),tol=1e-7,max_rounds=50,
-                                 cones=false,variable_bounds=true,cone_slacks=false,linear_slacks=true)
+                                 cones=false,variable_bounds=true,cone_slacks=false,linear_slacks=true,cone_scale=false,cone_weights=nothing)
     t0=time()
     cone_slacks && (cones=true)
     tags=get(m.ext,:oa_row_tags,Dict{JuMP.ConstraintRef,Symbol}())
@@ -78,7 +84,13 @@ function _oa_implicit_equalities(m::JuMP.Model;optimizer,solver_options=(),tol=1
                 if cone_slacks
                     # Shift the cone's radius (SOC: t; rotated: t and u) by its slack.
                     t=JuMP.@variable(lp,lower_bound=0.0,upper_bound=1.0)
-                    fs[1]=fs[1]-t;S==JuMP.MOI.RotatedSecondOrderCone && (fs[2]=fs[2]-t)
+                    w=1.0
+                    if cone_scale
+                        r=S==JuMP.MOI.RotatedSecondOrderCone ? [_oa_affine_hi(o.func[1]),_oa_affine_hi(o.func[2])] : [_oa_affine_hi(o.func[1])]
+                        w=minimum(r);(isfinite(w) && w>0) || (w=1.0)
+                    end
+                    cone_weights===nothing || (w=get(cone_weights,c,w))
+                    fs[1]=fs[1]-w*t;S==JuMP.MOI.RotatedSecondOrderCone && (fs[2]=fs[2]-w*t)
                     push!(cand,(c,:cone,get(tags,c,:unknown)));push!(slack,t)
                 end
                 JuMP.@constraint(lp,fs in S(length(fs)))
@@ -119,4 +131,21 @@ function _oa_implicit_equalities(m::JuMP.Model;optimizer,solver_options=(),tol=1
     for (_,_,tag) in implicit;by_tag[tag]=get(by_tag,tag,0)+1;end
     (;implicit,by_tag,candidates=length(cand),rounds,status,seconds=time()-t0,
       slack=ok ? val[active] : Float64[])
+end
+
+# Largest value of an affine (or variable) expression over the variable bounds
+# of its model (fixed variables at their values); Inf when unbounded.
+function _oa_affine_hi(f)
+    f isa JuMP.VariableRef && (f=1.0*f)
+    s=f.constant
+    for (v,a) in f.terms
+        iszero(a) && continue
+        if _oa_fixed(v)
+            s+=a*_oa_fixval(v)
+        else
+            b=a>0 ? (JuMP.has_upper_bound(v) ? JuMP.upper_bound(v) : Inf) : (JuMP.has_lower_bound(v) ? JuMP.lower_bound(v) : -Inf)
+            s+=a*b
+        end
+    end
+    s
 end

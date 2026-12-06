@@ -86,6 +86,15 @@ const OA_CONFIGS=Dict{String,NamedTuple}(
         extra=(power_channels=[:load,:generator,:voltage_source,:ibr,:ibr_internal,:line_from,:line_to],power_cone_xlink=true,
                obbt_targets=:voltage,obbt_families=[:network_rlt,:minor],obbt_time_limit=600.0,obbt_threads=Threads.nthreads(),
                moment_scaling=:nominal,row_conditioning=:clean_equilibrate,minor_basis=:drop)),
+    "default+linecone/nominal/drop/small05/mosek" => _cfg([:network_rlt,:minor,:rlt,:power_cone],:mosek;
+        extra=(power_channels=[:load,:generator,:voltage_source,:ibr,:ibr_internal,:line_from,:line_to],power_cone_xlink=true,
+               moment_scaling=:nominal,row_conditioning=:clean_equilibrate,minor_basis=:drop,small_scale_ratio=0.05)),
+    "default+linecone/nominal/drop/small20/mosek" => _cfg([:network_rlt,:minor,:rlt,:power_cone],:mosek;
+        extra=(power_channels=[:load,:generator,:voltage_source,:ibr,:ibr_internal,:line_from,:line_to],power_cone_xlink=true,
+               moment_scaling=:nominal,row_conditioning=:clean_equilibrate,minor_basis=:drop,small_scale_ratio=0.2)),
+    "default+linecone/nominal/drop/rltcomb/mosek" => _cfg([:network_rlt,:minor,:rlt,:power_cone],:mosek;
+        extra=(power_channels=[:load,:generator,:voltage_source,:ibr,:ibr_internal,:line_from,:line_to],power_cone_xlink=true,
+               moment_scaling=:nominal,row_conditioning=:clean_equilibrate,minor_basis=:drop,rlt_basis=:combine)),
     # Presolve / coordinate ablations on core+local.
     "full/declared/mosek"      => _cfg([OA_CORE;OA_LOCAL],:mosek;bounds=[:declared]),
     "full/noframe/mosek"       => _cfg([OA_CORE;OA_LOCAL],:mosek;extra=(frames=:none,)),
