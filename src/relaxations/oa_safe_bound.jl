@@ -120,6 +120,7 @@ function _oa_safe_parts(m::JuMP.Model)
         c0=obj.constant;for (v,a) in obj.terms;r[v]=get(r,v,0.0)+a;end
     end
     sub!(f::JuMP.AffExpr,w)=(for (v,a) in f.terms;r[v]=get(r,v,0.0)-w*a;end;c0-=w*f.constant)
+    sub!(v::JuMP.VariableRef,w)=(r[v]=get(r,v,0.0)-w)
     rows=Tuple{JuMP.AffExpr,Any,Float64}[]
     for (F,S) in JuMP.list_of_constraint_types(m)
         F==JuMP.VariableRef && continue  # handled by the box
@@ -238,3 +239,110 @@ function _oa_safe_min(m::JuMP.Model,L,B)
     r0,c0,rows=_oa_safe_parts(m)
     first(_oa_safe_eval(r0,c0,rows,[y for (_,_,y) in rows],_oa_safe_box(m,L,B)))
 end
+
+# --------------------------------------------------------------------------
+# Certified bound of a generic conic JuMP model (e.g. IVRSDP)
+# --------------------------------------------------------------------------
+
+_oa_aff(f)=f isa JuMP.VariableRef ? 1.0*f : f
+_oa_iv(f::JuMP.AffExpr,box)=begin
+    lo=hi=f.constant
+    for (v,a) in f.terms
+        iszero(a) && continue
+        l,u=get(box,v,(-Inf,Inf))
+        if a>0;lo+=a*l;hi+=a*u else lo+=a*u;hi+=a*l end
+    end
+    (lo,hi)
+end
+_oa_set_iv(s::JuMP.MOI.EqualTo)=(s.value,s.value)
+_oa_set_iv(s::JuMP.MOI.LessThan)=(-Inf,s.upper)
+_oa_set_iv(s::JuMP.MOI.GreaterThan)=(s.lower,Inf)
+_oa_set_iv(s::JuMP.MOI.Interval)=(s.lower,s.upper)
+
+"""
+Valid box of every variable of a conic JuMP model, from its own constraints:
+variable bounds, interval propagation (FBBT) over the affine rows, and PSD
+structure (diagonal ≥ 0, |Xᵢⱼ| ≤ √(XᵢᵢXⱼⱼ)) for PSD rows whose entries are
+single variables or affine forms. Derived sides are widened for rounding.
+Every feasible point lies in the box, so it is valid for the safe bound.
+"""
+function _oa_model_box(m::JuMP.Model;passes::Int=20)
+    box=Dict{JuMP.VariableRef,NTuple{2,Float64}}()
+    for v in JuMP.all_variables(m)
+        box[v]=JuMP.is_fixed(v) ? (JuMP.fix_value(v),JuMP.fix_value(v)) :
+            (JuMP.has_lower_bound(v) ? JuMP.lower_bound(v) : -Inf,JuMP.has_upper_bound(v) ? JuMP.upper_bound(v) : Inf)
+    end
+    rows=Tuple{JuMP.AffExpr,NTuple{2,Float64}}[]
+    for (F,S) in JuMP.list_of_constraint_types(m)
+        F in (JuMP.AffExpr,JuMP.VariableRef) || continue
+        S<:Union{JuMP.MOI.EqualTo,JuMP.MOI.LessThan,JuMP.MOI.GreaterThan,JuMP.MOI.Interval} || continue
+        F==JuMP.VariableRef && continue
+        for c in JuMP.all_constraints(m,F,S);o=JuMP.constraint_object(c);push!(rows,(_oa_aff(o.func),_oa_set_iv(o.set)));end
+    end
+    psd=Vector{Vector{JuMP.AffExpr}}()
+    for (F,S) in JuMP.list_of_constraint_types(m)
+        S==JuMP.MOI.PositiveSemidefiniteConeTriangle || continue
+        for c in JuMP.all_constraints(m,F,S);push!(psd,[_oa_aff(f) for f in JuMP.constraint_object(c).func]);end
+    end
+    widen(x,lo)=lo ? x-1e-9*(1+abs(x)) : x+1e-9*(1+abs(x))
+    tighten!(v,lo,hi)=begin
+        old=box[v];new=(max(old[1],lo),min(old[2],hi))
+        better(n,o,dir)=isfinite(n) && (!isfinite(o) || dir*(n-o)>1e-12*(1+abs(o)))
+        ch=better(new[1],old[1],1) || better(new[2],old[2],-1)
+        ch && (box[v]=new);ch
+    end
+    # rows bounding an affine form f ∈ [lo,hi]: propagate to each variable
+    function prop!(f,lo,hi)
+        ch=false
+        for (v,a) in f.terms
+            iszero(a) && continue
+            rlo=f.constant;rhi=f.constant
+            for (w,b) in f.terms
+                (w==v || iszero(b)) && continue
+                l,u=box[w];t1,t2=b*l,b*u
+                rlo+=min(t1,t2);rhi+=max(t1,t2)
+            end
+            # a·v ∈ [lo − rhi, hi − rlo]
+            vl,vh=(lo-rhi)/a,(hi-rlo)/a;a<0 && ((vl,vh)=(vh,vl))
+            (isnan(vl) || isnan(vh)) && continue
+            ch|=tighten!(v,isfinite(vl) ? widen(vl,true) : -Inf,isfinite(vh) ? widen(vh,false) : Inf)
+        end
+        ch
+    end
+    for _ in 1:passes
+        changed=false
+        for (f,(lo,hi)) in rows;changed|=prop!(f,lo,hi);end
+        for M in psd
+            n=round(Int,(sqrt(8length(M)+1)-1)/2);k=0;dg=zeros(n);idx=Dict{Tuple{Int,Int},Int}()
+            for j in 1:n,i in 1:j;k+=1;idx[(i,j)]=k;end
+            for i in 1:n
+                f=M[idx[(i,i)]];changed|=prop!(f,0.0,Inf);dg[i]=_oa_iv(f,box)[2]
+            end
+            for j in 1:n,i in 1:j-1
+                (isfinite(dg[i]) && isfinite(dg[j])) || continue
+                r=sqrt(max(dg[i],0.0)*max(dg[j],0.0));changed|=prop!(M[idx[(i,j)]],-r,r)
+            end
+        end
+        changed || break
+    end
+    box
+end
+
+"""
+    oa_model_safe_bound(model; scale=1.0) -> (; bound, finite, unboxed, residual)
+
+Certified lower bound of a solved minimisation over affine rows, second-order,
+rotated second-order and PSD cones (any JuMP model of that form, e.g. an
+`IVRSDP` build), valid for any solver status that returned duals: conic
+multipliers are projected onto their dual cones and the Lagrangian is
+minimised over a box derived from the model's own constraints
+(`_oa_model_box`). `scale` converts the objective to reporting units.
+"""
+function oa_model_safe_bound(m::JuMP.Model;scale=1.0)
+    JuMP.objective_sense(m)==JuMP.MOI.MIN_SENSE || throw(ArgumentError("safe bound expects minimization"))
+    JuMP.has_duals(m) || return (bound=-Inf,finite=false,unboxed=-1,residual=NaN)
+    r0,c0,rows=_oa_safe_parts(m)
+    b,unboxed,res=_oa_safe_eval(r0,c0,rows,[y for (_,_,y) in rows],_oa_model_box(m))
+    (bound=b*scale,finite=isfinite(b),unboxed,residual=res)
+end
+

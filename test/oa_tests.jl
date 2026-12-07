@@ -33,6 +33,17 @@ using Random
             @test tot>=-1e-10
         end
     end
+    # Generic conic safe bound: PSD rows over plain variables, box derived from
+    # the model (diag ≤ 1 rows, PSD off-diagonal bound). min X12 s.t.
+    # [X11 X12; X12 X22] ⪰ 0, X11, X22 ≤ 1 has optimum −1.
+    let m=Model(Clarabel.Optimizer);set_silent(m);@variable(m,x[1:3])
+        @constraint(m,[x[1],x[2],x[3]] in MOI.PositiveSemidefiniteConeTriangle(2))
+        @constraint(m,x[1]<=1);@constraint(m,x[3]<=1);@objective(m,Min,x[2]);optimize!(m)
+        bx=_FLOA._oa_model_box(m)
+        @test all(v->isfinite(bx[v][1]) && isfinite(bx[v][2]),x) && bx[x[2]][1]>=-1-1e-6
+        sb=oa_model_safe_bound(m)
+        @test sb.finite && -1-1e-5<=sb.bound<=-1+1e-9
+    end
     # Generator P/Q box + voltage sector -> rotated current box (device law):
     # every sampled (p, q, u) gives a current inside the derived box.
     let m=Model();@variable(m,z[1:4]);e(x)=1.0*x

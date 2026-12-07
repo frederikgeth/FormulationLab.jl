@@ -1135,6 +1135,27 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
       IVROA adopts IVRSDP's chordal coupling or IVRSDP gains IVROA's
       certification, OBBT and node machinery.
 
+38. **Certifying IVRSDP: generic machinery in place; IVRSDP needs a trace (or
+    diagonal) bound in its reduced basis.**
+    - `oa_model_safe_bound(model; scale)` certifies any solved minimisation
+      over affine rows, SOC, RSOC and PSD cones (PSD rows may be plain
+      variables now). Its box (`_oa_model_box`) comes from the model's own
+      constraints: variable bounds, FBBT over the affine rows, and PSD
+      structure (diagonal ≥ 0, |Xᵢⱼ| ≤ √(XᵢᵢXⱼⱼ)). Unit test: a 2×2 PSD toy
+      certifies its optimum −1.
+    - On IVRSDP (13_1) it boxes only 760 of 3941 variables, so the certified
+      bound stays −∞. The reason is structural: IVRSDP eliminates the circuit
+      equations (z = N·y) and imposes H ⪰ 0 on y, so physical magnitude
+      limits are rows on diag(N H Nᴴ), each spanning many entries of H, and
+      interval propagation cannot bound single entries.
+    - **Needed (inside IVRSDP):** a valid trace or diagonal bound on each
+      PSD block, derived from the physical z-bounds. With orthonormal N,
+      trace(H) = Σₖ (N H Nᴴ)ₖₖ ≤ Σₖ zmaxₖ²; with chordal cliques, per-clique
+      bounds. Emitted as a redundant row, it lets `_oa_model_box` bound
+      every entry (|Hᵢⱼ| ≤ T), after which the standard safe bound applies.
+      Alternatively, a Jansson-style eigenvalue bound per block using the
+      same trace bound.
+
 ## Cones and solvers
 
 `cones=:auto` uses rotated cones and PSD blocks with a conic solver (Clarabel).
