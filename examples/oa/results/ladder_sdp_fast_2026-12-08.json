@@ -1,0 +1,204 @@
+{
+    "bench_imax_scale": "1",
+    "kcl_split_size": 6,
+    "nlp_tol": "1e-10",
+    "bench_load_scale": "1",
+    "bench_q_pf": "0.9",
+    "sdp_repair": "mosek",
+    "solver_options": "(verbose = false, static_regularization_constant = 1.0e-7, iterative_refinement_reltol = 1.0e-14, iterative_refinement_max_iter = 50, equilibrate_max_iter = 50)",
+    "cases": [
+        {
+            "name": "network_2_Feeder_5_orig",
+            "nlp": {
+                "status": "LOCALLY_SOLVED",
+                "objective_W": -2849.2409170335886
+            },
+            "sdp": {
+                "solve_seconds": 19.725560292,
+                "build_seconds": 20.374707958,
+                "primal_gap_percent": -1.560267274655456e-7,
+                "magnitude_bounded": 2499,
+                "state_dimension": 2499,
+                "safe_gap_percent": 3.36677785270215e-7,
+                "safe_bound_W": -2849.24092662635,
+                "solver_safe_gap_percent": 3.36677785270215e-7,
+                "status": "OPTIMAL",
+                "repair_seconds": 0,
+                "dual_objective_W": -2849.2409245420863,
+                "safe_unboxed": 0,
+                "safe_repaired": false,
+                "primal_objective_W": -2849.2409125880113,
+                "dual_gap_percent": 2.6352624761886935e-7
+            }
+        },
+        {
+            "name": "network_22_Feeder_6_orig",
+            "nlp": {
+                "status": "LOCALLY_SOLVED",
+                "objective_W": -9572.685162009688
+            },
+            "sdp": {
+                "solve_seconds": 4.568328958,
+                "build_seconds": 4.922297791,
+                "primal_gap_percent": -0.00018739350135866482,
+                "magnitude_bounded": 4861,
+                "state_dimension": 4861,
+                "safe_gap_percent": 0.0019200545247547338,
+                "safe_bound_W": -9572.868962784281,
+                "solver_safe_gap_percent": 0.0019200545247547338,
+                "status": "ALMOST_OPTIMAL",
+                "repair_seconds": 0,
+                "dual_objective_W": -9572.748482086625,
+                "safe_unboxed": 0,
+                "safe_repaired": false,
+                "primal_objective_W": -9572.667223419789,
+                "dual_gap_percent": 0.0006614662016503146
+            }
+        },
+        {
+            "name": "network_18_Feeder_2_orig",
+            "nlp": {
+                "status": "LOCALLY_SOLVED",
+                "objective_W": -717.4026163317557
+            },
+            "sdp": {
+                "solve_seconds": 20.190076041,
+                "build_seconds": 443.059573709,
+                "primal_gap_percent": -2.265412517160476,
+                "magnitude_bounded": 7956,
+                "state_dimension": 7956,
+                "safe_gap_percent": 26.01481375692496,
+                "safe_bound_W": -904.0335708577688,
+                "solver_safe_gap_percent": 1385.2952410110047,
+                "status": "NUMERICAL_ERROR",
+                "repair_seconds": 2.977553625,
+                "dual_objective_W": -7579.005919513313,
+                "safe_unboxed": 0,
+                "safe_repaired": true,
+                "primal_objective_W": -701.1504876629393,
+                "dual_gap_percent": 956.450833461761
+            }
+        },
+        {
+            "name": "network_18_Feeder_3_orig",
+            "nlp": {
+                "status": "LOCALLY_SOLVED",
+                "objective_W": -1064.96153926832
+            },
+            "sdp": {
+                "solve_seconds": 13.148341958,
+                "build_seconds": 15.316888042,
+                "primal_gap_percent": -0.06651358219999277,
+                "magnitude_bounded": 11990,
+                "state_dimension": 11990,
+                "safe_gap_percent": 0.03900948811970174,
+                "safe_bound_W": -1065.3769753134602,
+                "solver_safe_gap_percent": 0.5829456874228417,
+                "status": "ALMOST_OPTIMAL",
+                "repair_seconds": 3.319602875,
+                "dual_objective_W": -1066.8319539059553,
+                "safe_unboxed": 0,
+                "safe_repaired": true,
+                "primal_objective_W": -1064.2531951995004,
+                "dual_gap_percent": 0.17563213023828209
+            }
+        },
+        {
+            "name": "Network_8_Feeder_1_orig",
+            "nlp": {
+                "status": "LOCALLY_SOLVED",
+                "objective_W": -1089.52301873828
+            },
+            "sdp": {
+                "solve_seconds": 18.232933542,
+                "build_seconds": 23.293918958,
+                "primal_gap_percent": -0.10084472850357552,
+                "magnitude_bounded": 16607,
+                "state_dimension": 16607,
+                "safe_gap_percent": 0.1142631525985441,
+                "safe_bound_W": -1090.767942087777,
+                "solver_safe_gap_percent": 0.4096477825848426,
+                "status": "ALMOST_OPTIMAL",
+                "repair_seconds": 5.941117833,
+                "dual_objective_W": -1090.044191055221,
+                "safe_unboxed": 0,
+                "safe_repaired": true,
+                "primal_objective_W": -1088.4242922080493,
+                "dual_gap_percent": 0.047834906466197445
+            }
+        },
+        {
+            "name": "network_5_Feeder_3_orig",
+            "nlp": {
+                "status": "LOCALLY_SOLVED",
+                "objective_W": -16333.469635561529
+            },
+            "sdp": {
+                "solve_seconds": 36.536886834,
+                "build_seconds": 62.354661791,
+                "primal_gap_percent": -0.009567965971275492,
+                "magnitude_bounded": 23417,
+                "state_dimension": 23417,
+                "safe_gap_percent": 0.018423902331305864,
+                "safe_bound_W": -16336.478898054498,
+                "solver_safe_gap_percent": 0.055876278507057724,
+                "status": "ALMOST_OPTIMAL",
+                "repair_seconds": 50.921107333,
+                "dual_objective_W": -16336.209357644655,
+                "safe_unboxed": 0,
+                "safe_repaired": true,
+                "primal_objective_W": -16331.90685474487,
+                "dual_gap_percent": 0.01677366869535962
+            }
+        },
+        {
+            "name": "network_15_Feeder_3_orig",
+            "nlp": {
+                "status": "LOCALLY_SOLVED",
+                "objective_W": -25610.761323860992
+            },
+            "sdp": {
+                "solve_seconds": 66.014502416,
+                "build_seconds": 141.628005417,
+                "primal_gap_percent": -0.027935921064837665,
+                "magnitude_bounded": 32886,
+                "state_dimension": 32886,
+                "safe_gap_percent": 0.02137550168807088,
+                "safe_bound_W": -25616.2357525801,
+                "solver_safe_gap_percent": 0.15227036933720905,
+                "status": "NUMERICAL_ERROR",
+                "repair_seconds": 20.373889375,
+                "dual_objective_W": -25627.760360832817,
+                "safe_unboxed": 0,
+                "safe_repaired": true,
+                "primal_objective_W": -25603.606721793454,
+                "dual_gap_percent": 0.06637458667028234
+            }
+        },
+        {
+            "name": "Network_8_Feeder_2_orig",
+            "nlp": {
+                "status": "LOCALLY_SOLVED",
+                "objective_W": -44124.799932483875
+            },
+            "sdp": {
+                "solve_seconds": 194.59728375,
+                "build_seconds": 719.482212417,
+                "primal_gap_percent": -0.1100757185758952,
+                "magnitude_bounded": 56614,
+                "state_dimension": 56614,
+                "safe_gap_percent": 0.08219927119539291,
+                "safe_bound_W": -44161.0701964448,
+                "solver_safe_gap_percent": 0.7512529736434933,
+                "status": "NUMERICAL_ERROR",
+                "repair_seconds": 4347.540328375,
+                "dual_objective_W": -44234.915538805304,
+                "safe_unboxed": 0,
+                "safe_repaired": true,
+                "primal_objective_W": -44076.22924188802,
+                "dual_gap_percent": 0.24955491354050144
+            }
+        }
+    ],
+    "bench_der_scale": "1"
+}
