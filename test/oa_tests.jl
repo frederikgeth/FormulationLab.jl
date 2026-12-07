@@ -22,6 +22,17 @@ using Random
         _FLOA._oa_close_box!(bx,m)
         @test bx[x][1]<=-1 && bx[x][1]>=-1-1e-6 && bx[x][2]>=4 && bx[x][2]<=4+1e-6
     end
+    # PSD dual projection: weights give ⟨Ŷ, M⟩ with Ŷ ⪰ 0, so the Lagrangian
+    # term is nonnegative on every PSD matrix (random triangle duals).
+    let rng=Random.MersenneTwister(3)
+        for _ in 1:50
+            n=rand(rng,2:5);y=randn(rng,n*(n+1)÷2)
+            w=_FLOA._oa_proj_psd_triangle(y)
+            A=randn(rng,n,n);M=A*A';k=0;tot=0.0
+            for j in 1:n,i in 1:j;k+=1;tot+=w[k]*M[i,j];end
+            @test tot>=-1e-10
+        end
+    end
     # Generator P/Q box + voltage sector -> rotated current box (device law):
     # every sampled (p, q, u) gives a current inside the derived box.
     let m=Model();@variable(m,z[1:4]);e(x)=1.0*x
@@ -122,6 +133,12 @@ end
             b=build_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(;ivr=_oa_ivr(sb),families,kw...))
             @test isempty(oa_containment_report(b,point;atol=1e-6))
         end
+        # PSD blocks get certified multipliers (projected duals): the safe bound
+        # is finite, below the local optimum, and no weaker than without them.
+        bp(f)=solve_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(ivr=_oa_ivr(sb),families=f),
+            solver_options=(verbose=false,)).diagnostics[:safe_bound].bound
+        s0=bp([:network_rlt,:minor,:rlt]);s1=bp([:network_rlt,:minor,:rlt,:local_psd])
+        @test isfinite(s1) && s1<=ub+1e-6*abs(ub)+1e-3 && s1>=s0-1e-4*abs(ub)
         # Certified bound: valid for every solver status, so it is tested unconditionally.
         for families in ([:network_rlt,:complex_minor],[:network_rlt,:complex_minor,:rlt,:power_cone,:cp_secant,:sector])
             r=solve_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(;ivr=_oa_ivr(sb),families),

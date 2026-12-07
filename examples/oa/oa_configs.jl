@@ -113,6 +113,13 @@ const OA_CONFIGS=Dict{String,NamedTuple}(
     "default+linecone/nominal/drop/rltcomb/clarreg" => _cfg([:network_rlt,:minor,:rlt,:power_cone],:clarabel_reg;
         extra=(power_channels=[:load,:generator,:voltage_source,:ibr,:ibr_internal,:line_from,:line_to],power_cone_xlink=true,
                moment_scaling=:nominal,row_conditioning=:clean_equilibrate,minor_basis=:drop,rlt_basis=:combine)),
+    # Local 5x5 PSD blocks [1 x'; x X] per power channel (finding 32).
+    "default+linecone+psd/nominal/drop/rltcomb/mosek" => _cfg([:network_rlt,:minor,:rlt,:power_cone,:local_psd],:mosek;
+        extra=(power_channels=[:load,:generator,:voltage_source,:ibr,:ibr_internal,:line_from,:line_to],power_cone_xlink=true,
+               moment_scaling=:nominal,row_conditioning=:clean_equilibrate,minor_basis=:drop,rlt_basis=:combine)),
+    "default+linecone+psd/nominal/drop/rltcomb/clarreg" => _cfg([:network_rlt,:minor,:rlt,:power_cone,:local_psd],:clarabel_reg;
+        extra=(power_channels=[:load,:generator,:voltage_source,:ibr,:ibr_internal,:line_from,:line_to],power_cone_xlink=true,
+               moment_scaling=:nominal,row_conditioning=:clean_equilibrate,minor_basis=:drop,rlt_basis=:combine)),
     # Dual-ranked local OBBT: one ranking solve, then the top 10% of targets, 3 rounds.
     "default+linecone/obbt-rank10/nominal/drop/rltcomb/mosek" => _cfg([:network_rlt,:minor,:rlt,:power_cone],:mosek;bounds=[OA_PROP;:obbt],
         extra=(power_channels=[:load,:generator,:voltage_source,:ibr,:ibr_internal,:line_from,:line_to],power_cone_xlink=true,

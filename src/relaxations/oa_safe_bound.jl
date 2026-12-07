@@ -22,6 +22,24 @@ function _oa_proj_rsoc(v::AbstractVector{Float64})
     [(s+r[1])/sqrt(2);(s-r[1])/sqrt(2);r[2:end]]
 end
 
+"""
+Multipliers for the rows of a `PositiveSemidefiniteConeTriangle` constraint
+(upper triangle, column by column) from its MOI dual. MOI's set scalar product
+doubles off-diagonal entries, so the dual vector read as a symmetric matrix Ŷ
+must be PSD. Ŷ's negative eigenvalues are clipped, and the returned weights
+(Ŷᵢᵢ on diagonal rows, 2Ŷᵢⱼ on off-diagonal rows) give Σₖ wₖ fₖ = ⟨Ŷ, M⟩ ≥ 0
+for every PSD M: valid whatever the solver returned.
+"""
+function _oa_proj_psd_triangle(y::AbstractVector{Float64})
+    n=round(Int,(sqrt(8length(y)+1)-1)/2);Y=zeros(n,n);k=0
+    for j in 1:n,i in 1:j;k+=1;Y[i,j]=Y[j,i]=y[k];end
+    E=LinearAlgebra.eigen(LinearAlgebra.Symmetric(Y))
+    P=E.vectors*LinearAlgebra.Diagonal(max.(E.values,0.0))*E.vectors'
+    out=similar(y);k=0
+    for j in 1:n,i in 1:j;k+=1;out[k]=i==j ? P[i,i] : P[i,j]+P[j,i];end
+    out
+end
+
 _oa_proj_dual(y::Float64,::JuMP.MOI.GreaterThan)=max(y,0.0)
 _oa_proj_dual(y::Float64,::JuMP.MOI.LessThan)=min(y,0.0)
 _oa_proj_dual(y::Float64,::JuMP.MOI.EqualTo)=y
@@ -115,7 +133,11 @@ function _oa_safe_parts(m::JuMP.Model)
             elseif S==JuMP.MOI.SecondOrderCone
                 d=Float64.(JuMP.dual(c));t,x=_oa_proj_soc(d[1],d[2:end]);y=[t;x]
                 for (k,f) in enumerate(o.func);sub!(f,y[k]);end
-            end  # PSD and other cones: zero multiplier
+            elseif S==JuMP.MOI.PositiveSemidefiniteConeTriangle
+                raw=Float64.(JuMP.MOI.get(JuMP.backend(m),JuMP.MOI.ConstraintDual(),JuMP.index(c)))
+                y=_oa_proj_psd_triangle(raw)
+                for (k,f) in enumerate(o.func);sub!(f,y[k]);end
+            end  # other cones: zero multiplier
         end
     end
     r,c0,rows
@@ -182,7 +204,7 @@ objective units), valid for any solver status that returned duals. Conic
 multipliers are projected onto their dual cones; linear-row multipliers onto
 their sign constraints. Variable bounds are used as the box, not as rows.
 `unboxed` counts variables whose infinite box side was needed (bound -Inf).
-PSD rows, if any, are given zero multipliers (still valid, weaker).
+PSD rows get their duals projected onto the PSD cone (eigenvalue clipping).
 
 With `repair_optimizer` (an LP solver), the linear multipliers are repaired:
 the conic multipliers stay fixed and the best linear multipliers come from an
