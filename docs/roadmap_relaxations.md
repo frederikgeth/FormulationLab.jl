@@ -189,6 +189,14 @@ base sets Ipopt's `nlp_scaling_method` or `obj_scaling_factor`.
 
 ## Log
 
+- 2026-12-07: Stress scenarios (finding 35): ENWL does carry linecode thermal
+  limits (correction), but base 13_1 and 8_2 have no active voltage or current
+  limit. Under DER ×2 a 3.1–3.4% gap opens on 2_4 and 8_2 (1.4–2.0% with
+  i_max ×0.8): squared-current moments sit at the thermal limit while the
+  coordinates are at 64–100% of it. Generator PSD blocks and OBBT barely help
+  (3.08 → 2.57%). Others stay ≤0.04%; infeasible cases are detected by the
+  relaxation in ~3 s. Next: full chordal SDP on 2_4 DER ×2 to decide between
+  stronger coupling and branching; 9_4 load ×1.2 anomaly.
 - 2026-12-07: B&B node probe on the default (finding 34): node-bound noise
   0.002–0.008 pts (was ~0.1 with Mosek); infeasible children reported
   INFEASIBLE and pruned (13_4 2.6 s); child nodes 6 s on 13_4 but 230–250 s on

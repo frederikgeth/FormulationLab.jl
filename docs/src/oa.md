@@ -1038,6 +1038,44 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
     about 6 s on 13_4. Next: Clarabel's multithreaded direct solvers, smaller
     node models, and warm starts.
 
+35. **Stress scenarios: the default holds when voltage limits dominate, but a
+    1.4–3.4% gap opens on the larger feeders once line thermal limits bind
+    under reverse flow.**
+    - **Data check (correction).** ENWL lines carry thermal limits on their
+      linecodes (197–419 A), and the IVR model enforces them (13_4: 1416
+      current-limit rows). In the base case, though, 13_1 and 8_2 have no
+      active voltage or current limit at all (only DER limits bind), so part
+      of the panel was easy.
+    - **Stress knobs** in `prepare_case` (`BENCH_LOAD_SCALE`, `BENCH_DER_SCALE`
+      before the Q rule, `BENCH_IMAX_SCALE`), recorded in the change log and
+      the panel JSON. Load ×1.5 is infeasible on every feeder; 13_1 is
+      already infeasible at load ×1.2 or current limits ×0.8.
+    - **Panels** (`oa_panel_{enwl,large}_{der2,der2imax08,load12}_2026-12-07.md`),
+      certified %, default line PSD with Clarabel (old PSD-free Mosek in
+      brackets):
+
+      | Scenario | 12 smaller feeders | 2_4 | 8_2 | t500 / t1000 |
+      |---|---|---|---|---|
+      | DER ×2 | ≤0.006 | 3.08 (3.53) | 3.40 (3.86) | 0.033 / 0.128 |
+      | DER ×2, i_max ×0.8 | ≤0.009; 13_1 infeasible | 1.37 (2.25) | 2.04 (2.39) | 0.028 / 0.121 |
+      | load ×1.2 | ≤0.04, except 9_4 0.295 (0.003); 13_1 infeasible | 0.035 (1.34) | 0.279 (4.1) | 0.034 / 0.156 |
+
+      No containment violations. On infeasible cases the relaxation itself
+      returns INFEASIBLE in about 3 s.
+    - **The 2_4 / 8_2 gap under DER ×2.** Ipopt reaches the same optimum from
+      perturbed starts (σ up to 10%). Ten line current limits bind in the
+      NLP (Σ dual 0.41). In the relaxation those limits hold only on the
+      squared-current moments, which sit exactly at the limit, while the
+      relaxation's current coordinates are at 64–100% of it. That is the
+      decoupling of finding 32 again, now on thermally limited series
+      currents. PSD blocks on generators or the source change nothing
+      (3.08%). Dual-ranked OBBT helps little: 3.08 → 2.57% with voltage
+      targets at 25%, 2.63% with current targets as well.
+    - **Open:** whether a full (chordal) SDP closes the 2_4 gap, which decides
+      between stronger coupling (e.g. PSD blocks over both terminal
+      voltages and the series current of a line) and branching; the 9_4
+      load ×1.2 anomaly (line PSD 0.295% vs 0.003% without PSD).
+
 ## Cones and solvers
 
 `cones=:auto` uses rotated cones and PSD blocks with a conic solver (Clarabel).
