@@ -1,7 +1,7 @@
 # Roadmap: cheap, reliable, scalable convex relaxations
 
 Working document (not part of the rendered docs). Update it whenever a finding
-changes the plan. Last updated: 2026-12-07 (finding 32: certified line-terminal PSD blocks, ≤0.04% on ENWL).
+changes the plan. Last updated: 2026-12-07 (rewrite after findings 1–40: IVRSDP certified as primary).
 
 ## Goal
 
@@ -12,8 +12,8 @@ in order:
 1. **Valid**: every reported bound is certified (`oa_safe_bound`), whatever
    the solver status.
 2. **Reliable**: the same model gives the same bound, and tighter boxes or more
-   cuts never make it worse. Today interior-point non-convergence violates
-   this (about ±0.03 pt at the root, ±0.1 pt at B&B nodes).
+   cuts never make it worse. Node-bound noise is now 0.002–0.008 pt (line PSD,
+   Clarabel); every formulation needs an end-to-end soundness test.
 3. **Fast and scalable**: seconds at hundreds of buses, near-linear growth;
    warm-startable and re-solvable after box changes (inside B&B / OBBT loops).
 4. **Tight enough**: within ~1% of the local optimum on typical feeders. We do
@@ -22,173 +22,103 @@ in order:
    possible, NLP-style solvers (Ipopt and similar) that branch-and-bound codes
    embed.
 
-## Where we are (IVROA, PR frederikgeth/FormulationLab.jl#17)
+## Where we are (PR frederikgeth/FormulationLab.jl#17)
 
-- **Formulation (settled)**: the exact IVR QCQP is lifted into moments with
-  network RLT (Tellegen in moment space; near-dependent groups re-based,
-  `rlt_basis=:combine`), real minors on a drop basis (`minor_basis=:drop`),
-  rotated McCormick, and line-terminal power cones. Physics-based moment
-  scales (`moment_scaling=:nominal`), row conditioning, exact grounds.
-- **Certified gaps, current best** (finding 32, pf 0.9 DER limits): line-
-  terminal PSD blocks (`:local_psd`, `psd_channels` default) with Clarabel
-  (regularised), no OBBT: 0.002–0.04% on all ENWL feeders up to 538 buses
-  (13_1 0.018%, 13_4 0.0065%, 8_2 0.012%) in 2–250 s; 907-bus test case
-  0.03–0.13% (OBBT still better there).
-- **Earlier certified gaps** (ENWL + 907-bus LV test case, Mosek form 2): no OBBT
-  0.03–2.1%; `obbt-rank10` (one ranking solve, local OBBT on 10% of
-  targets) 0.0002–0.5% except 13_1 (1.34%), in 10–200 s; `obbt-auto` ≤0.83%
-  everywhere, in up to ~10 min. Every bound is certified; there are no
-  containment violations.
-- **Time**: the 538-bus feeder 8_2 costs about 200 s with `obbt-rank10`. The
-  final solve and the ranking solve now dominate, not OBBT.
-- **B&B readiness** (finding 27): node rebuild 1–4 s, node solve 5–15 s
-  (Mosek 4 threads). Children are valid; infeasible children prune on their
-  certified bound. Interior-point solvers can't warm-start.
+- **Two certified relaxations.**
+  - **IVRSDP** (`build_sdp_opf`, chordal cliques, Clarabel with
+    `oa_solver_options(:clarabel)`): certified since finding 39 (coordinate
+    magnitude bounds give a box for every PSD block entry;
+    `numerical_diagnostics[:safe_bound]`). Tightest everywhere, usually
+    fastest: certified 0.0003–0.05% on base ENWL and the 907-bus case;
+    0.18% / 0.39% on 2_4 / 8_2 under DER ×2 (thermal limits binding). It is
+    the **primary root relaxation**.
+  - **IVROA** (`OAOptions()` defaults: line-terminal PSD blocks): certified
+    ≤0.04% on base ENWL, 7 s on 13_4, with OBBT, ranking, node rebuilds,
+    `repair_cutoff`. Better than IVRSDP on 13_4 (all scenarios) and on 8_2
+    base / load ×1.2; weak under thermal stress (3% on 2_4 / 8_2 DER ×2).
+- **Certified near-global optimality**: with a tight Ipopt optimum (tol 1e-10)
+  and the certified bound, ENWL feeders are certified to within ~0.01% of the
+  global optimum, without branch and bound.
+- **Infeasible stressed cases** are detected by both relaxations in seconds
+  (solver status, not yet a certificate).
+- **Generic certificate**: `oa_model_safe_bound` certifies any conic model
+  given a formulation-supplied box (`model.ext[:oa_entry_box]`).
 
-Details: `docs/src/oa.md`, findings 1–27; results in `examples/oa/results/`.
+Details: `docs/src/oa.md`, findings 1–40; results in `examples/oa/results/`.
 
 ## Principles learnt
 
-- Judge everything by certified bounds. Raw, dual and Ipopt objectives are not
-  bounds; solver statuses lie.
-- Coordinates and conditioning matter more than cut families. Redundant,
-  stiff or near-dependent coordinates (pinned variables, stiff grounds,
-  duplicated or near-dependent lifted rows, minors of nearly equal voltages)
-  break Slater and wreck interior-point solvers. Every late gain came from
-  re-basing, not from new families.
-- **Scaling must come from physics (per-unit zone bases), not from current
-  boxes.** Boxes change during OBBT and B&B.
-- Network consistency (RLT on KCL) is the core. Device-local cuts are useless
-  without it.
-- Structural choices must not depend on boxes that later stages change (drop
-  pairs on pre-OBBT boxes), so OBBT and branching only ever add rows.
-- OBBT must be local and dual-ranked to scale; the widest box is not the
-  most useful one, and reduced-cost tightening finds nothing (duals sit on
-  rows, not boxes).
+- Judge everything by certified bounds, and test the certificate end to end:
+  lift a known feasible point and check rows, objective and box (findings 28,
+  32, 38–40 each found a silent certification gap that hid strength or faked
+  results).
+- Benchmark against the best existing formulation early, under the same
+  certified metric (IVRSDP was in the repo all along; finding 37).
+- Strength comes from tying lifted moments to coordinates, with coupling
+  scope matching the binding physics: per-terminal blocks for voltage
+  limits, multi-coordinate (clique) coupling for thermal limits under
+  reverse flow.
+- Coordinates, scaling and conditioning first: physics-based scales, no
+  near-dependent or degenerate rows, structural choices independent of boxes.
+- Stress the benchmark: base ENWL is mostly easy; DER ×2, derated currents
+  and heavy load separate methods. Use tight upper bounds (tol 1e-10) and
+  report absolute gaps for near-zero objectives.
+- Clarabel (regularised) over Mosek for PSD-heavy models.
 
-## Below the surface: the interior-point solver never converges cleanly
+## Open problems
 
-Almost every Mosek solve ends at SLOW_PROGRESS, at the root and at every B&B
-node. Much of what has been built since finding 20 manages the consequences:
-fallback solves and `converged_gap`, LP dual repair (`repair_threshold`,
-`repair_cutoff`), best-of-attempts reporting, ±0.03 pt run-to-run variance,
-±0.1 pt node noise, and "tighter boxes make it worse". Finding 27: a 3e-6
-perturbation of every box costs 0.1 pt of certified bound through residual
-dual infeasibility (~1e-5) spread over ~15k variables, while the dual
-objective is unchanged. A well-posed model would not do that. Suspects we
-build ourselves:
-
-- row cleaning (`row_conditioning`) turns equalities into narrow intervals,
-  i.e. implicit equality pairs;
-- McCormick rows on narrow (but not degenerate) boxes, nearly opposite pairs;
-- the remaining always-tight cones on neutral coordinates (finding 19);
-- near-dependent rows that `rlt_basis=:combine` does not catch.
-
-Fixing the cause would retire most workarounds at once. This is the top
-priority.
-
-## Other risks
-
-- **Narrow benchmark**: ENWL radial LV plus one LV test case, single zone,
-  source-import objective. No MV/LV transformers, meshed networks, taps or
-  switching. Defaults (28k-row threshold, 10% targets, nominal scales) may
-  not transfer.
-- **Mosek dependence**: all tuning used Mosek form 2. Clarabel (regularised)
-  certifies on the whole panel (finding 29), slower on the largest feeders.
-- **Benchmark data**: until finding 29 every ENWL DER had unbounded reactive
-  power; results before then are for that optimistic problem.
-- **Option sprawl**: `OAOptions()` defaults are now the best setup, but
-  several options are dead ends and presets are missing.
-- **Scaling with size** is unmeasured: about 350 rows per bus; the final
-  solve dominates on 8_2.
-
-## Scaling: what the NLP has and the relaxations lack (inventory 2026-12-06)
-
-| Technique | IVRNLP | IVROA | IVRSOC | IVRSDP | BranchFlowSDP |
-|---|---|---|---|---|---|
-| Global per-unit (`s_base`) | yes | yes | yes | yes | yes |
-| Per-zone bases across transformers (`transformer_scaling=:nominal`) | yes | inherited | **no** (forced `:global`) | basis preconditioning only | **no** |
-| Ground scaling | opt-in | default `:voltage` | no | partly (clique normalisation) | no |
-| Circuit/KCL row normalisation (`row_scaling`, `kcl_row_max_base`) | yes | exact rows, network-RLT rows | n/a (eliminated) | n/a | opt-in, scales down only |
-| Limit rows normalised by their bound | yes | cones normalised | **no** | **no** | **no** |
-| Separate power bases (lifted, generator, load, current) | yes | inherited | no | no | no |
-| Lifted-row normalisation | n/a | `row_conditioning=:clean_equilibrate` | — | — | — |
-| Moment scaling | n/a | `moment_scaling=:nominal` (physics) | n/a | congruence `D W D` | n/a |
-
-BMOPFTools also has user-specified per-bus bases (`ConsistentPerUnitScaling`,
-`ZonePerUnitScaling`) and n-winding base propagation by default. Neither code
-base sets Ipopt's `nlp_scaling_method` or `obj_scaling_factor`.
+- IVRSDP on 13_4: ~210 s in every scenario (IVROA 7 s) and weaker certified
+  bound; on 8_2 large certification loss (load ×1.2: dual 0.12%, certified
+  0.79%).
+- Scale: largest case 907 buses; 8_2 (538) already ~100 s; growth unmeasured.
+- Network variety: no MV/LV multi-zone or meshed cases; one objective.
+- Discrete decisions (taps, switching) untested; IVRSDP has no node/OBBT
+  machinery.
+- Relaxation infeasibility is a solver status, not a certificate.
+- Two relaxations with duplicated machinery; IVROA option sprawl.
 
 ## Plan (ordered by expected value)
 
-### A. Well-posedness (now)
+### A. Soundness and measurement (standing)
 
-1. **Root-cause SLOW_PROGRESS.** *Partly done (finding 28)*: not interval
-   rows, dependent equalities or complementarity; it arises only when network
-   RLT couples with minors or RLT. Loss = dual residual (~1e-7) on ~6700 free
-   off-diagonal moments × factor-box widths. Latent unboxed DER q variables
-   fixed; Clarabel now certifies with 10–100× less loss. Next: tighter
-   current boxes; a Clarabel panel; why Mosek's dual residual floors.
-   Original plan: On the best configuration: census of
-   narrow-interval rows from cleaning, McCormick rows on narrow boxes,
-   always-tight cones (`oa_implicit_equalities`), near-dependent rows;
-   remove each suspect in turn (valid: only weakens) and check whether Mosek
-   reaches OPTIMAL and whether certification loss and box-perturbation
-   sensitivity vanish. Clarabel as an independent second opinion.
-2. **Measure reliability directly** as a standing metric: certified-bound
-   spread under box perturbations (finding 27's rebuild test) and solver
-   settings; a change counts as a gain if the spread shrinks.
-3. Then, depending on 1: per-coordinate (neutral) bases, facial reduction of
-   the tight cones, or dropping the offending rows.
+1. Lifted-point soundness test for every certified formulation (IVRSDP done,
+   IVROA via `oa_containment_report`; add BranchFlowSDP, SOC).
+2. Certified infeasibility (Farkas certificate check from the dual ray).
+3. Tight upper bounds everywhere (done in panels); report absolute gaps.
 
-### B. Consolidation
+### B. IVRSDP performance (now)
 
-4. **Defaults and presets**: *defaults done (2026-12-07)*: `OAOptions()` is
-   the line-PSD best setup and `oa_solver_options(:clarabel|:mosek)` gives
-   the recommended solver settings. Still open: presets and removing dead
-   options. Original plan: make `OAOptions` defaults the best setting; named
-   presets `:root_cheap` (rank10), `:root_strong` (auto OBBT), `:node`
-   (no OBBT, 4 threads, `repair_cutoff`); remove dead options (duplicate-row
-   merging, homogenisation, complex minors, box-derived moment scales if
-   nothing depends on them).
-5. **Broaden the benchmark** before further tuning: multi-zone MV/LV (IEEE
-   13/123, IEEE 9500 snapshot), meshed cases, a second objective (losses,
-   curtailment). Bring zone bases and bound-normalised limits to IVRSOC and
-   IVRSDP for fair baselines.
-6. **Scaling study**: build and solve time versus buses on a size ladder.
+4. 13_4 slowness and weaker bound: clique structure, conditioning,
+   magnitude-bound quality.
+5. 8_2 certification loss: tighter magnitude bounds (FBBT/OBBT on z), dual
+   repair for IVRSDP.
+6. Scaling ladder to 2000+ buses; Clarabel's multithreaded linear-solver
+   backends.
 
-### C. Strength and speed
+### C. Benchmarks
 
-7. Final-solve cost: smaller models (fewer RLT rows where duals are zero,
-   reuse of the ranking solve as the final bound), threads.
-8. ~~Strength (13_1, 18_9)~~ **largely solved by certified line-terminal PSD
-   blocks (finding 32)**. Open: why load blocks hurt; line PSD + OBBT on the
-   907-bus cases; a cheaper SOC outer approximation of the 5×5 blocks for
-   Ipopt-style solvers.
-9. OBBT: adaptive fraction (stop when the ranking weight mass is covered),
-   rank refresh only when boxes moved.
+7. Multi-zone MV/LV (IEEE 13/123, IEEE 9500 snapshot), meshed cases, stress
+   scenarios as standard, a second objective (curtailment cost).
 
-### D. Solver portability and integration
+### D. Integration
 
-10. **Clarabel parity**, then first-order conic solvers (SCS, COSMO,
-    cuPDLP-style) with the certified bound; warm starts for B&B nodes.
-11. NLP-solver compatible form (polynomial/QC form, OA cuts with
-    cut-and-resolve, certified bounds from Ipopt multipliers).
-12. A small B&B / MINLP driver on a tap or switching problem, using node
-    rebuilds, `repair_cutoff` and bound inheritance.
+8. Certified portfolio (max of IVRSDP and IVROA bounds).
+9. Node rebuild, `repair_cutoff` and bound tightening for IVRSDP.
+10. A small MINLP with taps or switching.
 
-## Open questions
+### E. Consolidation
 
-- What makes Mosek stop at SLOW_PROGRESS on every model (A1)?
-- Where does the relaxation evade DER reactive limits (13_4 captures only
-  half of their cost, finding 31)?
-- How much of the remaining 13_1 gap is relaxation strength versus a
-  non-global NLP local optimum?
-- Do the ENWL-tuned defaults transfer to multi-zone and meshed networks?
-- How much of the line-cone gain survives in an Ipopt-friendly form?
+11. Decide IVROA's role (fast node relaxation / OBBT engine / fallback);
+    remove dead options; presets.
+12. Move panel scripts into a benchmark harness; write up the certified
+    near-global optimality result.
 
 ## Log
 
+- 2026-12-07: Roadmap rewritten after findings 1–40: IVRSDP (certified) is the
+  primary root relaxation, IVROA the fallback and B&B machinery; plan
+  reorganised into soundness, IVRSDP performance, benchmarks, integration,
+  consolidation.
 - 2026-12-07: Negative certified gaps explained (finding 40): Ipopt's default
   tolerance left upper bounds optimistic by ~1e-5 relative (9_4 load ×1.2:
   −38.10560 vs −38.10525 W). The lifted tight NLP optimum satisfies every IVRSDP
