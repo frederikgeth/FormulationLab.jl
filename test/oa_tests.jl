@@ -119,7 +119,7 @@ end
         for (families,kw) in (
                 ([:network_rlt,:complex_minor],(;)),
                 ([:network_rlt,:complex_minor,:rlt,:power_cone,:cp_secant,:sector],(;)),
-                ([:network_rlt,:complex_minor,:minor,:rlt,:power_cone,:cp_secant,:sector,:mccormick,:local_psd],(;)),
+                ([:network_rlt,:complex_minor,:minor,:rlt,:power_cone,:cp_secant,:sector,:mccormick,:local_psd],(psd_channels=[:load,:generator,:voltage_source,:line_from,:line_to],)),
                 ([:network_rlt,:complex_minor,:rlt,:power_cone,:cp_secant,:sector],(homogenize=true,)),
                 ([:network_rlt,:complex_minor,:rlt,:power_cone,:cp_secant,:sector],(alias_max_terms=8,alias_max_fill=24)),
                 ([:network_rlt,:complex_minor,:rlt,:power_cone,:cp_secant,:sector],(aliasing=false,fix_zero_variables=false)),
@@ -135,7 +135,7 @@ end
         end
         # PSD blocks get certified multipliers (projected duals): the safe bound
         # is finite, below the local optimum, and no weaker than without them.
-        bp(f)=solve_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(ivr=_oa_ivr(sb),families=f),
+        bp(f)=solve_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(ivr=_oa_ivr(sb),families=f,psd_channels=[:load,:generator,:voltage_source,:line_from,:line_to]),
             solver_options=(verbose=false,)).diagnostics[:safe_bound].bound
         s0=bp([:network_rlt,:minor,:rlt]);s1=bp([:network_rlt,:minor,:rlt,:local_psd])
         @test isfinite(s1) && s1<=ub+1e-6*abs(ub)+1e-3 && s1>=s0-1e-4*abs(ub)

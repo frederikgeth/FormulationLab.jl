@@ -90,6 +90,9 @@ from independent switches:
   no dual are skipped as well
 - `obbt_rank_solver_options`: solver options of the ranking solve (`nothing`:
   `obbt_solver_options`)
+- `psd_channels`: channel families that get a `:local_psd` block (default
+  line terminals: they carry the strength; load blocks made the solve
+  ill-posed on lightly loaded cases, finding 32)
 - `obbt_rerank`: re-solve and re-rank before every round (`false`: rank once,
   before the first round)
 - `cones`: `:auto` (conic if the optimizer supports cones, else `:smooth`),
@@ -122,6 +125,7 @@ Base.@kwdef struct OAOptions
     obbt_fraction::Float64=1.0
     obbt_rank_solver_options::Any=nothing
     obbt_rerank::Bool=true
+    psd_channels::Vector{Symbol}=[:line_from,:line_to]
     cones::Symbol=:auto
     kcl_multipliers::Symbol=:bus
     row_multipliers::Symbol=:support
@@ -307,7 +311,7 @@ function _oa_assemble(input,optimizer,options::OAOptions,B::OABounds;conic::Bool
     _oa_tag_rows!(tags,model,:lift)
     ctx=_OAContext(model,exact,L,B,channels,conic,options.margin,Dict{Symbol,Int}(),
         Dict{Symbol,Any}(:kcl_multipliers=>options.kcl_multipliers,:row_multipliers=>options.row_multipliers,
-            :rlt_presolve=>options.rlt_presolve,:power_cone_xlink=>options.power_cone_xlink,:minor_basis=>options.minor_basis,:rlt_basis=>options.rlt_basis),
+            :rlt_presolve=>options.rlt_presolve,:power_cone_xlink=>options.power_cone_xlink,:minor_basis=>options.minor_basis,:rlt_basis=>options.rlt_basis,:psd_channels=>options.psd_channels),
         conic ? :conic : options.cones==:auto ? :smooth : options.cones,options.cone_smoothing)
     for f in OA_FAMILIES
         f in options.families && (_OA_FAMILY_FUNCTIONS[f](ctx);_oa_tag_rows!(tags,model,f))

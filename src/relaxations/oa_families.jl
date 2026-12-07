@@ -288,13 +288,28 @@ end
 function _oa_family_local_psd!(ctx)
     ctx.conic || throw(ArgumentError("family :local_psd requires a conic (SDP) optimizer"))
     L=ctx.lift
+    fams=get(ctx.settings,:psd_channels,nothing)
     for c in ctx.channels
         _oa_is_power(c) || continue
+        (fams===nothing || c.family in fams) || continue
+        # A collapsed current box (e.g. a zero-power load) pins a row of the
+        # block: the PSD cone then has no interior and IPMs stall. The block
+        # adds nothing there, so it is skipped (valid: only weaker).
+        cb=_oa_cb(ctx.bounds,c)
+        if max(cb.i[2]-cb.i[1],cb.i[4]-cb.i[3])<=1e-9 || cb.imag[2]<=1e-9
+            _oa_count!(ctx,:local_psd_skipped);continue
+        end
         f=[c.ur,c.ui,c.ir,c.ii]
+        # Congruence D M D with D = diag(1, 1/su, 1/su, 1/si, 1/si) (same cone):
+        # su, si are the channel's voltage and current magnitude caps, so every
+        # entry is O(1) even where currents are tiny (lightly loaded feeders).
+        su=isfinite(cb.umag[2]) && cb.umag[2]>0 ? cb.umag[2] : 1.0
+        si=isfinite(cb.imag[2]) && cb.imag[2]>0 ? cb.imag[2] : 1.0
+        d=[1/su,1/su,1/si,1/si]
         M=Matrix{JuMP.AffExpr}(undef,5,5)
         M[1,1]=JuMP.AffExpr(1.0)
-        for j in 1:4;M[1,j+1]=M[j+1,1]=_oa_free(f[j]);end
-        for j in 1:4,k in j:4;M[j+1,k+1]=M[k+1,j+1]=_oa_moment!(L,f[j],f[k]);end
+        for j in 1:4;M[1,j+1]=M[j+1,1]=d[j]*_oa_free(f[j]);end
+        for j in 1:4,k in j:4;M[j+1,k+1]=M[k+1,j+1]=(d[j]*d[k])*_oa_moment!(L,f[j],f[k]);end
         JuMP.@constraint(ctx.model,LinearAlgebra.Symmetric(M) in JuMP.PSDCone())
         _oa_count!(ctx,:local_psd)
     end
