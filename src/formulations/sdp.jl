@@ -40,7 +40,7 @@ Base.@kwdef struct SDPOptions
     clique_size::Int = clique_merge==:cost ? 12 : 32
     clique_overlap_weight::Float64 = 1.0
     chordal_ordering::Symbol = :minimum_degree
-    kcl_split_size::Int = 12
+    kcl_split_size::Int = 6
     state_scaling::Symbol = profile==:clarabel ? :voltage_region : :global
     consistency::Symbol = :auto
     recovery::Symbol = profile==:clarabel ? :anchor : :dominant
@@ -515,13 +515,19 @@ solve_diagnostics(r::SDPResult)=(model_kind=:relaxation, rank_ratio=r.rank_ratio
 not a rigorous, residual-corrected certificate. A feasible AC upper bound is
 required before reporting an OPF optimality gap.
 """
-function solve_sdp_opf(input, optimizer=default_sdp_optimizer(); options=SDPOptions(),solver_options=())
+function solve_sdp_opf(input, optimizer=default_sdp_optimizer(); options=SDPOptions(),solver_options=(),
+        repair_optimizer=nothing,repair_solver_options=(),repair_threshold=0.0)
     build=build_sdp_opf(input,optimizer;options)
-    solve_sdp_opf(build;solver_options)
+    solve_sdp_opf(build;solver_options,repair_optimizer,repair_solver_options,repair_threshold)
 end
 
-"""Solve an already-built SDP without rebuilding its constraints or cuts."""
-function solve_sdp_opf(build::SDPBuild;solver_options=())
+"""
+Solve an already-built SDP without rebuilding its constraints or cuts.
+`numerical_diagnostics[:safe_bound]` holds the certified lower bound (W) for
+any solver status with duals; `repair_optimizer` (an LP solver) repairs its
+linear multipliers (see `oa_model_safe_bound`).
+"""
+function solve_sdp_opf(build::SDPBuild;solver_options=(),repair_optimizer=nothing,repair_solver_options=(),repair_threshold=0.0)
     haskey(build.model.ext,:soc_policy) && throw(ArgumentError("use solve_soc_opf for an SOC build; PSD completion is not valid for indefinite moments"))
     options=build.options
     _set_solver_options!(build.model,solver_options)
@@ -531,7 +537,7 @@ function solve_sdp_opf(build::SDPBuild;solver_options=())
     # Certified lower bound (W) for any solver status with duals: projected conic
     # multipliers over a box valid for every AC-feasible lift (oa_model_safe_bound).
     build.numerical_diagnostics[:safe_bound]=try
-        JuMP.objective_sense(build.model)==JuMP.MOI.MIN_SENSE ? oa_model_safe_bound(build.model;scale=build.objective_scale) : nothing
+        JuMP.objective_sense(build.model)==JuMP.MOI.MIN_SENSE ? oa_model_safe_bound(build.model;scale=build.objective_scale,repair_optimizer,repair_solver_options,repair_threshold) : nothing
     catch;nothing end
     outcome=_solve_outcome(build.model);status=SolveStatus(outcome)
     if !outcome.optimal

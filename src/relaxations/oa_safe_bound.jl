@@ -344,12 +344,28 @@ rotated second-order and PSD cones (any JuMP model of that form, e.g. an
 multipliers are projected onto their dual cones and the Lagrangian is
 minimised over a box derived from the model's own constraints
 (`_oa_model_box`). `scale` converts the objective to reporting units.
+With `repair_optimizer` (an LP solver) the linear multipliers are repaired as
+in `oa_safe_bound` (conic multipliers fixed; never worse); with
+`repair_threshold > 0` only when the certified bound trails the dual objective
+by more than that fraction of it.
 """
-function oa_model_safe_bound(m::JuMP.Model;scale=1.0)
+function oa_model_safe_bound(m::JuMP.Model;scale=1.0,repair_optimizer=nothing,repair_solver_options=(),repair_threshold=0.0)
     JuMP.objective_sense(m)==JuMP.MOI.MIN_SENSE || throw(ArgumentError("safe bound expects minimization"))
-    JuMP.has_duals(m) || return (bound=-Inf,finite=false,unboxed=-1,residual=NaN)
-    r0,c0,rows=_oa_safe_parts(m)
-    b,unboxed,res=_oa_safe_eval(r0,c0,rows,[y for (_,_,y) in rows],_oa_model_box(m))
-    (bound=b*scale,finite=isfinite(b),unboxed,residual=res)
+    JuMP.has_duals(m) || return (bound=-Inf,finite=false,unboxed=-1,residual=NaN,solver_bound=-Inf,repaired=false,repair_seconds=0.0)
+    r0,c0,rows=_oa_safe_parts(m);box=_oa_model_box(m)
+    b,unboxed,res=_oa_safe_eval(r0,c0,rows,[y for (_,_,y) in rows],box)
+    solver_bound=b*scale;repaired=false;tr=0.0
+    if repair_optimizer!==nothing
+        dual=try JuMP.dual_objective_value(m) catch;NaN end
+        want=repair_threshold<=0 || (isfinite(dual) && (dual-b)>repair_threshold*max(abs(dual),eps()))
+        if want
+            tr=@elapsed ys=try _oa_repair_duals(r0,c0,rows,box,repair_optimizer,repair_solver_options) catch;nothing end
+            if ys!==nothing
+                b2,u2,res2=_oa_safe_eval(r0,c0,rows,ys,box)
+                b2>b && ((b,unboxed,res)=(b2,u2,res2);repaired=true)
+            end
+        end
+    end
+    (bound=b*scale,finite=isfinite(b),unboxed,residual=res,solver_bound,repaired,repair_seconds=tr)
 end
 
