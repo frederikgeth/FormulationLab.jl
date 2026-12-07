@@ -940,6 +940,59 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
       bounded only as a lifted moment expression; the generator coordinates
       can differ from what the moments say).
 
+32. **The Q-limit "leak" was moment–coordinate decoupling at the power
+    channels. Certified local PSD blocks on line terminals close it: about
+    0.01–0.04% certified on every ENWL feeder, without OBBT.**
+    - **Diagnosis (13_4, pf 0.9).** The relaxation respects every DER Q limit
+      (3 DERs at the limit against 18 in the NLP). What binds in the NLP are
+      the phase-to-neutral overvoltage limits (|v_p − v_n| ≤ 1.1 pu) at DER
+      buses, and the relaxation satisfies those exactly. The leak is in the
+      lifted products: the relaxation's 44 DERs inject P = 3.00 pu by their
+      power moments but only 1.90 pu as Re(u(x)·conj(i(x))) of its own
+      coordinates. Product moments X_{u,i} decouple from the coordinates, so
+      the relaxation gets full DER output without the voltage and reactive
+      cost the NLP pays. The Q limits only make that cost larger.
+    - **The fix existed but could not certify.** `:local_psd` adds a 5×5 block
+      [1 xᵀ; x X] over (u, i) per power channel. `oa_safe_bound` gave PSD cones
+      zero multipliers, so the family never certified (finding 2 era). Duals
+      are now projected onto the PSD cone: MOI's triangle convention, with
+      off-diagonals doubled in the set scalar product, plus eigenvalue
+      clipping. This is valid for any solver output (randomized test).
+    - **Which blocks.** On 13_4, blocks on all power channels give 0.085%
+      (Mosek); on generators only, 2.13%. With Clarabel, line terminals only
+      give 0.0065% and loads only 1.69%; on 13_1, lines 0.0175% and loads
+      5.06%. On the 907-bus cases, load blocks make the solve ill-posed
+      (dual objective 0.04 → 0.8%). Default `psd_channels=[:line_from,
+      :line_to]`. Blocks are congruence-scaled by the channel's |u| and |i|
+      caps, which fixed the line blocks on t500, and skipped where the
+      current box has collapsed.
+    - **Panel** (`oa_panel_{enwl,large}_psdline_2026-12-07.md`, pf 0.9 data),
+      certified % (build+solve s):
+
+      | Feeder | base (Mosek) | `obbt-rank10` | line PSD, Mosek | line PSD, Clarabel reg |
+      |---|---|---|---|---|
+      | 5_6 | 0.068 (3) | 0.019 (12) | 0.034 (6) | **0.0021** (4) |
+      | 18_6 | 0.032 (2) | 0.016 (11) | 0.024 (8) | **0.0017** (2) |
+      | 22_4 | 0.075 (7) | 0.010 (17) | 0.051 (9) | **0.0055** (8) |
+      | 13_1 | 2.34 (19) | 1.32 (41) | 0.048 (19) | **0.0175** (5) |
+      | 18_9 | 1.39 (11) | 0.38 (33) | 0.110 (21) | **0.040** (14) |
+      | 19_4 | 0.033 (16) | 0.029 (43) | 0.060 (19) | **0.016** (8) |
+      | 3_2 | 0.335 (6) | 0.148 (41) | 0.444 (23) | **0.029** (16) |
+      | 13_4 | 1.95 (6) | 0.827 (24) | 0.118 (30) | **0.0065** (7) |
+      | 2_4 | 0.577 (80) | 0.336 (52) | 0.042 (88) | **0.014** (50) |
+      | 8_2 | 0.572 (122) | 0.441 (159) | 0.378 (217) | **0.012** (247) |
+      | t500 | 0.041 (17) | **0.0002** (32) | 0.395 (33) | 0.033 (14) |
+      | t1000 | 0.172 (15) | **0.008** (38) | 0.571 (35) | 0.128 (18) |
+
+      No containment violations. Clarabel (regularised) is the solver of
+      choice here: Mosek's certification loss is large with PSD cones. On
+      the 907-bus cases OBBT is still stronger. Line PSD plus OBBT is
+      untried.
+    - Earlier conclusions that need revisiting: "13_1's ~2% is genuine
+      strength" (finding 22) and "per-bus PSD blocks" as optional strength
+      (roadmap) were both judged with PSD duals uncertified, or without PSD.
+      The relaxation was much weaker than it needed to be.
+
 ## Cones and solvers
 
 `cones=:auto` uses rotated cones and PSD blocks with a conic solver (Clarabel).

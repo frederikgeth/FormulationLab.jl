@@ -1,7 +1,7 @@
 # Roadmap: cheap, reliable, scalable convex relaxations
 
 Working document (not part of the rendered docs). Update it whenever a finding
-changes the plan. Last updated: 2026-12-07 (findings 29–31: Clarabel panel, DER reactive limits, generator current sectors).
+changes the plan. Last updated: 2026-12-07 (finding 32: certified line-terminal PSD blocks, ≤0.04% on ENWL).
 
 ## Goal
 
@@ -29,7 +29,12 @@ in order:
   `rlt_basis=:combine`), real minors on a drop basis (`minor_basis=:drop`),
   rotated McCormick, and line-terminal power cones. Physics-based moment
   scales (`moment_scaling=:nominal`), row conditioning, exact grounds.
-- **Certified gaps** (ENWL + 907-bus LV test case, Mosek form 2): no OBBT
+- **Certified gaps, current best** (finding 32, pf 0.9 DER limits): line-
+  terminal PSD blocks (`:local_psd`, `psd_channels` default) with Clarabel
+  (regularised), no OBBT: 0.002–0.04% on all ENWL feeders up to 538 buses
+  (13_1 0.018%, 13_4 0.0065%, 8_2 0.012%) in 2–250 s; 907-bus test case
+  0.03–0.13% (OBBT still better there).
+- **Earlier certified gaps** (ENWL + 907-bus LV test case, Mosek form 2): no OBBT
   0.03–2.1%; `obbt-rank10` (one ranking solve, local OBBT on 10% of
   targets) 0.0002–0.5% except 13_1 (1.34%), in 10–200 s; `obbt-auto` ≤0.83%
   everywhere, in up to ~10 min. Every bound is certified; there are no
@@ -154,9 +159,10 @@ base sets Ipopt's `nlp_scaling_method` or `obj_scaling_factor`.
 
 7. Final-solve cost: smaller models (fewer RLT rows where duals are zero,
    reuse of the ranking solve as the final bound), threads.
-8. Strength where it is genuinely missing (13_1, 18_9): per-bus PSD blocks
-   (chordal), certified; check how much of 13_1's gap is NLP local
-   optimality rather than relaxation strength.
+8. ~~Strength (13_1, 18_9)~~ **largely solved by certified line-terminal PSD
+   blocks (finding 32)**. Open: why load blocks hurt; line PSD + OBBT on the
+   907-bus cases; a cheaper SOC outer approximation of the 5×5 blocks for
+   Ipopt-style solvers.
 9. OBBT: adaptive fraction (stop when the ranking weight mass is covered),
    rank refresh only when boxes moved.
 
@@ -181,6 +187,16 @@ base sets Ipopt's `nlp_scaling_method` or `obj_scaling_factor`.
 
 ## Log
 
+- 2026-12-07: Q-limit leak found (finding 32): moment–coordinate decoupling at
+  power channels (DER P 3.00 pu by moments vs 1.90 by coordinates). Fix:
+  `:local_psd` 5×5 blocks, which never certified because PSD duals got zero
+  multipliers in the safe bound; now projected (MOI triangle convention).
+  Line-terminal blocks carry the strength, load blocks hurt (ill-posed on
+  lightly loaded cases); default `psd_channels=[:line_from,:line_to]`, blocks
+  scaled by channel caps. Clarabel: ≤0.04% certified on every ENWL feeder
+  (13_1 2.34 → 0.018%, 8_2 0.57 → 0.012%), similar time; Mosek is worse with
+  PSD. Next: make this the default, line PSD + OBBT on the 907-bus cases,
+  why load blocks hurt, re-check findings that assumed weak strength.
 - 2026-12-07: Generator current sectors (finding 31): P/Q box + voltage
   sector -> rotated current box by interval arithmetic (sound, tested).
   Small gains (13_4 rank10 0.83 → 0.79%, 18_9 rank10 0.38 → 0.25%). The 13_4
