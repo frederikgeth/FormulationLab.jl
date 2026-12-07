@@ -1273,6 +1273,41 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
       relaxation idea, whose multipliers may restore PSD-ness when the
       convex hull is tight.
 
+43. **The NLP-multiplier certificate made rounding-safe: every base ENWL
+    feeder is certified globally optimal to within 1e-8 – 8e-5 % of the
+    objective.** (`examples/oa/nlp_safe_certificate.jl`)
+    - **Bound.** For sign-projected multipliers y of the quadratic rows,
+      f(x) ≥ L(x, y) for every feasible x. Feasible points satisfy Ax = b
+      exactly, so x = x₀ + Zw (x₀ = x* corrected onto Ax = b; Z an orthonormal
+      null-space basis). With g₀ = ∇L(x₀) = Σ νₖaₖ + Aᵀμ + r (νₖ the
+      sign-projected multipliers of the linear inequalities and bounds kept
+      as constraints):
+      L(x) ≥ L(x₀) − Σ νₖ(aₖᵀx₀ − rhsₖ) − ‖Zᵀr‖R − ½(max(0, −λ_min(ZᵀHZ)) + ε)R² − δ − ρ.
+      R bounds ‖x − x₀‖ over IVROA's declared and propagated box, which is
+      valid for every feasible point and aligned by variable index and name
+      (checked). ε covers eigenvalue rounding, δ the inexact null space, ρ
+      summation rounding. Valid whatever Ipopt returned.
+    - **Results** (pf 0.9 data, Ipopt tol 1e-10; all variables boxed):
+
+      | Feeder | certified gap % | λ_min(ZᵀHZ) | s |
+      |---|---|---|---|
+      | 23_3 / 9_4 / 5_6 | 3.5e-8 / 4.9e-7 / 1.2e-6 | ≈ −1e-18 | <4 |
+      | 18_6 / 22_4 / 13_1 | 1.7e-6 / 1.8e-6 / 1.2e-5 | ≈ −3e-18 | 1–4 |
+      | 18_9 / 19_4 / 3_2 | 2.5e-5 / 8.8e-6 / 1.0e-5 | ≈ −5e-18 | 8–23 |
+      | 13_4 / 2_4 / 8_2 | 7.4e-6 / 2.2e-5 / **8.1e-5** | ≈ −1e-16 | 54 / 133 / 1552 |
+      | 13_4 DER ×2 | 1.2e-5 | −1.3e-16 | 57 |
+      | 2_4 DER ×2 | 39.9 (not useful) | **−0.0011** | 121 |
+
+      This is far tighter than any relaxation (8_2: IVRSDP 0.028%, IVROA
+      0.012%), and needs no conic solve: the local optima are provably
+      globally optimal to within solver accuracy. Where the reduced
+      Lagrangian Hessian has genuine negative curvature (2_4 DER ×2), the
+      −½λ_min R² term makes the bound useless, as expected. That is where
+      relaxations or bespoke cuts are needed.
+    - **Cost.** Almost all of the time is the dense SVD of the equality
+      Jacobian (8_2: 26 min). Next: sparse null-space or KKT-inertia
+      computations, and smaller R (OBBT boxes) to shrink the margin terms.
+
 ## Cones and solvers
 
 `cones=:auto` uses rotated cones and PSD blocks with a conic solver (Clarabel).

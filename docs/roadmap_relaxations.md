@@ -97,8 +97,9 @@ Details: `docs/src/oa.md`, findings 1–40; results in `examples/oa/results/`.
 
 ### B2. Certificates from NLP multipliers (finding 42)
 
-- Rounding-safe Lagrangian bound; sparse KKT-inertia test for 1000+ buses;
-  bespoke cuts from negative eigen-directions where the test fails.
+- ~~Rounding-safe Lagrangian bound~~ done (finding 43). Next: sparse
+  null-space / KKT-inertia computation for 1000+ buses; bespoke cuts from
+  negative eigen-directions where the test fails.
 
 ### C. Benchmarks
 
@@ -120,6 +121,11 @@ Details: `docs/src/oa.md`, findings 1–40; results in `examples/oa/results/`.
 
 ## Log
 
+- 2026-12-08: Rounding-safe NLP-multiplier certificate (finding 43): every base
+  ENWL feeder certified globally optimal to within 1e-8–8e-5 % (8_2: 8.1e-5 %)
+  without a conic solve; useless where the reduced Hessian has negative
+  curvature (2_4 DER ×2). Cost is the dense equality-Jacobian SVD (8_2 26 min).
+  Next: sparse null space / KKT inertia.
 - 2026-12-08: NLP-multiplier global optimality test (finding 42): the reduced
   Lagrangian Hessian ZᵀHZ from Ipopt's multipliers is PSD on every base ENWL
   feeder (and 13_4 DER ×2): global optimality certified in seconds without any
