@@ -1188,6 +1188,29 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
       in the magnitude bounds or the box). To be resolved before claiming
       certified global optimality.
 
+40. **The negative certified gaps were Ipopt's tolerance, not the
+    certificate.**
+    - **9_4, load ×1.2.** With default settings, Ipopt's objective is
+      −38.10560 W (max violation 7.5e-9). With `tol=constr_viol_tol=1e-10`
+      it is −38.10525 W (violation 9e-11), a 0.0009% rise. The objective is
+      a near-zero net import, so absolute errors of 3e-4 W show up as large
+      relative gaps. Against the tight optimum the certified gap is
+      +0.00008%.
+    - **Soundness check.** The tight NLP optimum (voltages and currents) was
+      lifted into an audited IVRSDP build (`containment_report`). Every row
+      holds (max violation 9e-11). Its IVRSDP objective equals the NLP
+      objective (1e-11% difference), so the two models describe the same
+      problem. It lies inside the certification box (0 of 1596 variables
+      outside), and the certified bound is below it. A regression test on
+      the analytical two-bus case now checks exactly this.
+    - **Panels.** `run_oa_panel.jl` and `run_sdp_panel.jl` compute the upper
+      bound with `tol=constr_viol_tol=1e-10` (`OA_NLP_TOL`, recorded as
+      `nlp_tol`). The small-feeder IVRSDP panels (base and load ×1.2) re-run
+      this way have every certified gap ≥ 0 (`sdp_panel_enwl_{qpf09,load12}_tight_2026-12-07.json`).
+      Earlier panels used Ipopt defaults, so their gaps carry about 1e-5
+      relative noise on the upper bound. Gaps on near-zero objectives (9_4
+      load ×1.2: 38 W) should be read in watts.
+
 ## Cones and solvers
 
 `cones=:auto` uses rotated cones and PSD blocks with a conic solver (Clarabel).

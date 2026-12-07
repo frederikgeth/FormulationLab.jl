@@ -13,6 +13,12 @@ using MosekTools
 const FL=FormulationLab
 
 const OA_TIME_LIMIT=120.0
+# Upper bounds from Ipopt with tight tolerances (finding 40): default tolerances
+# left objectives optimistic by up to ~1e-5 relative, so certified bounds could
+# appear above them. OA_NLP_TOL=default restores Ipopt's defaults.
+const OA_NLP_TOL=get(ENV,"OA_NLP_TOL","1e-10")
+_oa_nlp_options()=OA_NLP_TOL=="default" ? ivr_ipopt_options(max_cpu_time=OA_TIME_LIMIT) :
+    merge(ivr_ipopt_options(max_cpu_time=OA_TIME_LIMIT),(tol=parse(Float64,OA_NLP_TOL),constr_viol_tol=parse(Float64,OA_NLP_TOL)))
 _oa_optimizer(s)=s in (:clarabel,:clarabel_reg) ? Clarabel.Optimizer : s==:mosek ? Mosek.Optimizer : Ipopt.Optimizer
 # Mosek solve form tried first (the other is the fallback). Form 1 (primal)
 # was the default until 2026-12-06: before `rlt_basis=:combine`, the dual
@@ -57,7 +63,7 @@ function oa_case(net,sb,configs;soc=false,containment_limit=20_000)
     ivr=IVRNLPOptions(lifting=:powers,transformer_scaling=:nominal,ground_scaling=:voltage,s_base=sb,objective=:source_import)
     scale=FL._ivrn_objective_scale(ivr)
     t=@elapsed ex=build_ivr_nlp_opf(net,Ipopt.Optimizer;options=ivr)
-    r=FL.solve_ivr_nlp_opf(ex;solver_options=ivr_ipopt_options(max_cpu_time=OA_TIME_LIMIT))
+    r=FL.solve_ivr_nlp_opf(ex;solver_options=_oa_nlp_options())
     row["nlp"]=Dict("status"=>r.solve.termination_status,"objective_W"=>finite(r.objective),"build_seconds"=>t,
         "variables"=>num_variables(ex.model))
     ub=r.solve.optimal ? r.objective : NaN
@@ -141,7 +147,7 @@ function run_oa_panel(manifest,output;configs=OA_DEFAULT_PANEL,max_buses=600,soc
     cases=JSON3.read(read(manifest,String),Vector{Dict{String,Any}})
     data=Dict("julia"=>string(VERSION),"ipopt"=>string(pkgversion(Ipopt)),"clarabel"=>string(pkgversion(Clarabel)),
         "formulationlab_revision"=>readchomp(`git rev-parse HEAD`),"time_limit_seconds"=>OA_TIME_LIMIT,
-        "exact_grounds"=>OA_EXACT_GROUNDS,"bench_q_pf"=>get(ENV,"BENCH_Q_PF","0.9"),"bench_load_scale"=>get(ENV,"BENCH_LOAD_SCALE","1"),"bench_der_scale"=>get(ENV,"BENCH_DER_SCALE","1"),"bench_imax_scale"=>get(ENV,"BENCH_IMAX_SCALE","1"),"dual_repair"=>OA_REPAIR,"mosek_form"=>OA_MOSEK_FORM,
+        "exact_grounds"=>OA_EXACT_GROUNDS,"nlp_tol"=>OA_NLP_TOL,"bench_q_pf"=>get(ENV,"BENCH_Q_PF","0.9"),"bench_load_scale"=>get(ENV,"BENCH_LOAD_SCALE","1"),"bench_der_scale"=>get(ENV,"BENCH_DER_SCALE","1"),"bench_imax_scale"=>get(ENV,"BENCH_IMAX_SCALE","1"),"dual_repair"=>OA_REPAIR,"mosek_form"=>OA_MOSEK_FORM,
         "configs"=>Dict(n=>Dict("families"=>OA_CONFIGS[n].families,"bounds"=>OA_CONFIGS[n].bounds,
             "solver"=>OA_CONFIGS[n].solver,"extra"=>Dict(string(k)=>string(v) for (k,v) in pairs(OA_CONFIGS[n].extra))) for n in configs),
         "cases"=>Any[])

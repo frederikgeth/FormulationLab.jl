@@ -10,13 +10,13 @@ function run_sdp_panel(manifest,out;max_buses=1000)
     cases=JSON3.read(read(manifest,String),Vector{Dict{String,Any}})
     data=Dict{String,Any}("cases"=>Any[],"bench_q_pf"=>get(ENV,"BENCH_Q_PF","0.9"),
         "bench_load_scale"=>get(ENV,"BENCH_LOAD_SCALE","1"),"bench_der_scale"=>get(ENV,"BENCH_DER_SCALE","1"),
-        "bench_imax_scale"=>get(ENV,"BENCH_IMAX_SCALE","1"),"solver_options"=>string(oa_solver_options(:clarabel)))
+        "bench_imax_scale"=>get(ENV,"BENCH_IMAX_SCALE","1"),"nlp_tol"=>OA_NLP_TOL,"solver_options"=>string(oa_solver_options(:clarabel)))
     for c in cases
         row=Dict{String,Any}("name"=>c["name"])
         try
             net,sb,_,_=_oa_prepare(c["path"])
             ivr=IVRNLPOptions(lifting=:powers,transformer_scaling=:nominal,ground_scaling=:voltage,s_base=sb,objective=:source_import)
-            r=FL.solve_ivr_nlp_opf(build_ivr_nlp_opf(net,Ipopt.Optimizer;options=ivr);solver_options=ivr_ipopt_options(max_cpu_time=OA_TIME_LIMIT))
+            r=FL.solve_ivr_nlp_opf(build_ivr_nlp_opf(net,Ipopt.Optimizer;options=ivr);solver_options=_oa_nlp_options())
             row["nlp"]=Dict("status"=>string(r.solve.termination_status),"objective_W"=>finite(r.objective))
             ub=r.solve.optimal ? r.objective : NaN
             bt=@elapsed b=build_sdp_opf(net,Clarabel.Optimizer;options=SDPOptions(s_base=sb,objective=:source_import))

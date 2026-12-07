@@ -189,6 +189,11 @@ base sets Ipopt's `nlp_scaling_method` or `obj_scaling_factor`.
 
 ## Log
 
+- 2026-12-07: Negative certified gaps explained (finding 40): Ipopt's default
+  tolerance left upper bounds optimistic by ~1e-5 relative (9_4 load ×1.2:
+  −38.10560 vs −38.10525 W). The lifted tight NLP optimum satisfies every IVRSDP
+  row, matches its objective and lies in the certification box: the certificate
+  is sound. Panels now use tol=constr_viol_tol=1e-10; regression test added.
 - 2026-12-07: IVRSDP certified (findings 38–39): per-coordinate magnitude bounds
   give a box for every PSD block entry; `solve_sdp_opf` reports a certified bound.
   Certified IVRSDP beats certified IVROA in 45/54 cases (2_4 DER ×2 0.179 vs
