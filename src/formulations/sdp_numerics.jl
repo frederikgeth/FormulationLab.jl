@@ -243,25 +243,35 @@ Derived bounds are widened for rounding. Used only to certify bounds.
 function _sdp_magnitude_bounds(n::Int,rows,fixed;passes::Int=50)
     m=fill(Inf,n)
     for (k,v) in fixed;k<=n && (m[k]=abs(v)*(1+1e-9)+1e-12);end
-    for _ in 1:passes
-        changed=false
-        for (row,M) in rows
-            isfinite(M) || continue
-            for (k,ck) in row
-                a=abs(ck);a>0 || continue
-                rest=M
-                for (j,cj) in row
-                    j==k && continue
-                    rest+=abs(cj)*m[j];isfinite(rest) || break
-                end
-                isfinite(rest) || continue
-                cand=(rest/a)*(1+1e-9)+1e-12
-                if cand<m[k]*(1-1e-9)
-                    m[k]=cand;changed=true
-                end
+    # Worklist propagation: a row is revisited only when one of its coordinates
+    # tightened (long unreduced chains need many hops; full sweeps were slow).
+    # `passes` caps the work at passes × (number of rows) row visits.
+    users=[Int[] for _ in 1:n]
+    for (r,(row,M)) in enumerate(rows)
+        isfinite(M) || continue
+        for (k,c) in row;(k<=n && !iszero(c)) && push!(users[k],r);end
+    end
+    queue=collect(eachindex(rows));queued=trues(length(rows));head=1;visits=0
+    while head<=length(queue) && visits<passes*length(rows)
+        r=queue[head];head+=1;queued[r]=false;visits+=1
+        row,M=rows[r];isfinite(M) || continue
+        tot=0.0;ninf=0;kinf=0
+        for (j,cj) in row
+            iszero(cj) && continue
+            isfinite(m[j]) ? (tot+=abs(cj)*m[j]) : (ninf+=1;kinf=j)
+        end
+        ninf>1 && continue
+        for (k,ck) in row
+            a=abs(ck);a>0 || continue
+            ninf==1 && k!=kinf && continue
+            rest=M+tot-(isfinite(m[k]) ? a*m[k] : 0.0)
+            cand=(rest/a)*(1+1e-9)+1e-12
+            if cand<m[k]*(1-1e-9)
+                m[k]=cand
+                for r2 in users[k];queued[r2] || (push!(queue,r2);queued[r2]=true);end
             end
         end
-        changed || break
+        head>4length(rows) && (queue=queue[head:end];head=1)   # bound memory
     end
     m
 end

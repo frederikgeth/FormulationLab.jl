@@ -22,7 +22,7 @@ function run_sdp_panel(manifest,out;max_buses=1000)
             row["nlp"]=Dict("status"=>string(r.solve.termination_status),"objective_W"=>finite(r.objective))
             ub=r.solve.optimal ? r.objective : NaN
             bt=@elapsed b=build_sdp_opf(net,Clarabel.Optimizer;options=SDPOptions(s_base=sb,objective=:source_import))
-            FL._set_solver_options!(b.model,oa_solver_options(:clarabel;time_limit=600.0))
+            FL._set_solver_options!(b.model,oa_solver_options(:clarabel;time_limit=max(600.0,OA_TIME_LIMIT)))
             st=@elapsed JuMP.optimize!(b.model)
             d=try JuMP.dual_objective_value(b.model)*b.objective_scale catch;NaN end
             p=try JuMP.objective_value(b.model)*b.objective_scale catch;NaN end

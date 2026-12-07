@@ -12,7 +12,7 @@ include(joinpath(@__DIR__,"oa_configs.jl"))
 using MosekTools
 const FL=FormulationLab
 
-const OA_TIME_LIMIT=120.0
+const OA_TIME_LIMIT=parse(Float64,get(ENV,"OA_TIME_LIMIT","120"))
 # Upper bounds from Ipopt with tight tolerances (finding 40): default tolerances
 # left objectives optimistic by up to ~1e-5 relative, so certified bounds could
 # appear above them. OA_NLP_TOL=default restores Ipopt's defaults.

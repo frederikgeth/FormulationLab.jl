@@ -296,6 +296,59 @@ function _sdp_chordal_psd(model,n,supports,cone;
     SDPSparseMoment(n,cliques,grams,parents,entries)
 end
 
+# Size of the union of two sorted, duplicate-free vectors.
+function _sdp_union_size(a::Vector{Int},b::Vector{Int})
+    i=j=1;n=0
+    while i<=length(a) && j<=length(b)
+        if a[i]==b[j];i+=1;j+=1 elseif a[i]<b[j];i+=1 else j+=1 end
+        n+=1
+    end
+    n+(length(a)-i+1)+(length(b)-j+1)
+end
+
+# Minimal binary min-heap on tuples (no external dependency).
+function _sdp_heap_push!(h,x)
+    push!(h,x);k=length(h)
+    while k>1
+        p=k÷2;h[p]<=h[k] && break
+        h[p],h[k]=h[k],h[p];k=p
+    end
+end
+function _sdp_heap_pop!(h)
+    top=h[1];last=pop!(h)
+    if !isempty(h)
+        h[1]=last;k=1;n=length(h)
+        while true
+            l=2k;r=l+1;m=k
+            l<=n && h[l]<h[m] && (m=l);r<=n && h[r]<h[m] && (m=r)
+            m==k && break
+            h[m],h[k]=h[k],h[m];k=m
+        end
+    end
+    top
+end
+
+function _sdp_merge_by_size!(bags,neighbors,active,limit)
+    for i in eachindex(bags);bags[i]=sort!(unique(bags[i]));end
+    ver=zeros(Int,length(bags));heap=NTuple{5,Int}[]
+    add!(i,j)=begin
+        a,b=minmax(i,j);sz=_sdp_union_size(bags[a],bags[b])
+        sz<=limit && _sdp_heap_push!(heap,(sz,a,b,ver[a],ver[b]))
+    end
+    for i in eachindex(bags),j in neighbors[i];i<j && add!(i,j);end
+    while !isempty(heap)
+        _,i,j,vi,vj=_sdp_heap_pop!(heap)
+        (active[i] && active[j] && ver[i]==vi && ver[j]==vj && j in neighbors[i]) || continue
+        bags[i]=sort!(union(bags[i],bags[j]));ver[i]+=1
+        for k in neighbors[j]
+            delete!(neighbors[k],j)
+            if k!=i;push!(neighbors[k],i);push!(neighbors[i],k);end
+        end
+        delete!(neighbors[i],j);empty!(neighbors[j]);active[j]=false
+        for k in neighbors[i];add!(i,k);end
+    end
+end
+
 # Amalgamate adjacent tree bags. This adds fill products, preserves running
 # intersection and PSD-completion equivalence, and avoids hundreds of tiny cones.
 function _sdp_merge_cliques(cliques,parents,limit;N=nothing,weight=1.0)
@@ -313,14 +366,19 @@ function _sdp_merge_cliques(cliques,parents,limit;N=nothing,weight=1.0)
         p==0 && continue
         push!(neighbors[i],p);push!(neighbors[p],i)
     end
-    while true
-        best=(N===nothing ? Float64(limit+1) : 0.0,0,0)
+    if N===nothing
+        # Size policy: always merge the adjacent pair with the smallest union
+        # (≤ limit). A priority queue with lazily invalidated entries makes this
+        # O(E log E) instead of rescanning every edge per merge (quadratic; 67%
+        # of the build time on 1500+ bus feeders). Ties break by (size, i, j).
+        _sdp_merge_by_size!(bags,neighbors,active,limit)
+    end
+    while N!==nothing
+        best=(0.0,0,0)
         for i in findall(active),j in neighbors[i]
             i<j || continue
             merged=union(bags[i],bags[j])
-            if N===nothing
-                score=Float64(length(merged))
-            else
+            begin
                 r=reduced(merged);r<=limit || continue
                 score=cone_cost(r)-cone_cost(reduced(bags[i]))-cone_cost(reduced(bags[j]))-
                     overlap_cost(intersect(bags[i],bags[j]))
