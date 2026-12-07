@@ -102,6 +102,14 @@ Details: `docs/src/oa.md`, findings 1–40; results in `examples/oa/results/`.
   verified ‖R₁₁⁻¹‖ bound (make the sparse margin rigorous); bespoke cuts from
   negative eigen-directions where λ_min < 0 (2_4, 8_2 under DER ×2).
 
+### B3. Certifiable reductions (finding 45)
+
+- Done: `:exact_circuit` series merges with relaxed intermediate bounds.
+- Next: exact merges across linecode changes (inline Z sum), exact two-port
+  equivalents for π-shunt chains, zero-injection Kron reduction (degree ≥ 3),
+  neutral elimination at ideal grounds, dropping inactive rows for the
+  certificate, structure-aware sparse null space.
+
 ### C. Benchmarks
 
 7. Multi-zone MV/LV (IEEE 13/123, IEEE 9500 snapshot), meshed cases, stress
@@ -122,6 +130,12 @@ Details: `docs/src/oa.md`, findings 1–40; results in `examples/oa/results/`.
 
 ## Log
 
+- 2026-12-08: Certifiable reduction (finding 45): new `:exact_circuit` series-merge
+  policy (exact circuit, intermediate bounds dropped = relaxation;
+  `reduction_report.relaxation_only`). Certifying on the reduced model is valid
+  for the original: 7023-bus original certified 0.00023% in 3 s (direct: 0.016%,
+  242 s); all 8 unreduced feeders ≤ 2.3e-4 %. ENWL reduced files are likely
+  relaxations too (correction). Many exact reductions remain unimplemented.
 - 2026-12-08: Sparse NLP-multiplier certificate (finding 44): SPQR null space
   (explicit basis, nonbasic radius), standard rounding margin. All reduced ENWL
   feeders certified ≤2.3e-4 % in ≤3 s; unreduced up to 7023 buses ≤0.016 % in

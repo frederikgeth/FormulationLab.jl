@@ -35,7 +35,7 @@ function prepare_network(input; reduction=ReductionOptions(), warn::Bool=true)
     options = reduction isa Symbol ? ReductionOptions(profile=reduction) : reduction
     options isa ReductionOptions || throw(ArgumentError("reduction must be a Symbol or ReductionOptions"))
     options.profile in (:off,:bmopf) || throw(ArgumentError("reduction profile must be :off or :bmopf"))
-    options.series_merge_policy in (:off,:exact,:allow_approximate) || throw(ArgumentError("invalid series merge policy"))
+    options.series_merge_policy in (:off,:exact,:exact_circuit,:allow_approximate) || throw(ArgumentError("invalid series merge policy"))
     original = _l3f_input(input); net = deepcopy(original)
     # Provenance is kept outside the compile target; existing upstream logs are
     # retained only in the original snapshot, never mistaken for this pass.
@@ -84,6 +84,10 @@ function reduction_report(p::PreparedNetwork)
     Dict{String,Any}("buses_before"=>length(p.plan.original["bus"]),"buses_after"=>length(p.network["bus"]),
         "lines_before"=>length(get(p.plan.original,"line",Dict())),"lines_after"=>length(get(p.network,"line",Dict())),
         "approximate"=>!isempty(approximate),"approximation_events"=>length(approximate),
+        # Only constraints dropped, circuit unchanged: the reduced feasible set
+        # contains the projection of the original one, so certified lower bounds
+        # on the reduced model are valid for the original network.
+        "relaxation_only"=>!any(e->e["code"] in ("SERIES_MERGE_APPROXIMATE","SHUNT_DROPPED","SWITCH_LIMIT_DROPPED"),p.plan.events),
         "removed_buses_with_bounds"=>sort(bounded),"events"=>p.plan.events)
 end
 

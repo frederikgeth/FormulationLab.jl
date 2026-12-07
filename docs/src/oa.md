@@ -1341,6 +1341,54 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
       under DER ×2 also has genuine negative curvature, consistent with its
       0.41% SDP gap.
 
+45. **Certifiable network reduction: the 7023-bus original is certified
+    globally optimal to 0.00023% in 3 s.** (`examples/oa/reduced_certificate.jl`)
+    - **Soundness rule.** Certify on any model whose feasible set contains the
+      projection of the original's, with the same objective:
+      LB(reduced) ≤ OPT(reduced) ≤ OPT(original) ≤ f*(original). Mapping the
+      original's KKT point exactly is unnecessary; the certificate's residual
+      terms absorb any mismatch, and a dropped constraint that was active
+      only weakens the bound.
+    - **New reduction policy** `series_merge_policy=:exact_circuit` (with
+      `allow_drop_bus_constraints=true`). It merges circuit-exact series
+      chains (same linecode or inline impedance, no π shunts) and drops
+      intermediate bus bounds, logged as `BUS_CONSTRAINT_RELAXED`.
+      `reduction_report` now reports `relaxation_only`: true when only
+      constraints were dropped, false for approximate merges or shunt and
+      switch-limit drops. The existing `:exact` policy refuses every chain
+      whose intermediate bus has bounds: almost all of them on ENWL
+      (1491 → 1228 buses, versus 1491 → 109 with `:exact_circuit`).
+    - **Results** (unreduced ENWL originals, pf 0.9; Ipopt tol 1e-10 on both
+      models; certificate time only):
+
+      | Original buses | reduced buses | OPT(reduced) − OPT(orig) | certified gap vs original % | certificate s | (direct, finding 44) |
+      |---|---|---|---|---|---|
+      | 309 | 51 | 2e-11 % | 1.8e-6 | 4.7 | 1.7e-5 % |
+      | 602 | 77 | 4e-13 % | 1.7e-6 | 0.3 | 2.1e-5 % |
+      | 991 | 52 | 5e-11 % | 7.7e-6 | 0.1 | 2.6e-4 % (IVRSDP fails here) |
+      | 1491 | 109 | 2e-10 % | 2.9e-5 | 5.0 | 1.4e-3 % |
+      | 2068 | 105 | −5e-10 % | 2.7e-5 | 0.2 | 1.1e-3 % |
+      | 2903 | 315 | −8e-11 % | 7.3e-5 | 0.9 | 3.9e-3 % |
+      | 4080 | 302 | 3e-9 % | 2.1e-5 | 0.9 | 1.1e-3 % |
+      | 7023 | 538 | 1e-11 % | **2.3e-4** | **3.1** | 0.016 % in 242 s |
+
+      The reduced optima equal the originals to solver tolerance, so the
+      dropped intermediate bounds were inactive. The 7023 → 538 reduction
+      reproduces the ENWL "reduced" network's size, and the ENWL
+      simplification logs show only circuit-exact merges (no approximate
+      events). The ENWL reduced files are therefore most likely relaxations
+      of the originals too; an earlier remark that they were approximate was
+      premature.
+    - **Reductions not yet implemented** (all candidates for certification):
+      exact merges across linecode changes (sum the impedance matrices into
+      an inline Z; 4–25 refusals per feeder); exact two-port (Kron/ABCD)
+      equivalents for chains with π shunts; Kron reduction of zero-injection
+      buses of degree ≥ 3 (exact, but densifies meshed networks); neutral
+      elimination at ideal grounds; and, specific to the certificate,
+      dropping inactive inequality rows (zero multipliers, a relaxation) and
+      a structure-aware sparse null-space basis instead of the dense
+      R₁₁⁻¹R₁₂.
+
 ## Cones and solvers
 
 `cones=:auto` uses rotated cones and PSD blocks with a conic solver (Clarabel).
