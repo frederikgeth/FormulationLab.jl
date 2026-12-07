@@ -189,6 +189,12 @@ base sets Ipopt's `nlp_scaling_method` or `obj_scaling_factor`.
 
 ## Log
 
+- 2026-12-07: IVRSDP certified (findings 38–39): per-coordinate magnitude bounds
+  give a box for every PSD block entry; `solve_sdp_opf` reports a certified bound.
+  Certified IVRSDP beats certified IVROA in 45/54 cases (2_4 DER ×2 0.179 vs
+  3.08%); IVROA wins on 13_4 (all scenarios) and 8_2 base/load ×1.2 (large
+  IVRSDP certification loss). Open: slightly negative certified gaps on small
+  cases (up to −0.00083%): NLP tolerance, model mismatch, or certificate defect.
 - 2026-12-07: Certifying IVRSDP (finding 38): `oa_model_safe_bound` (generic
   conic safe bound with a model-derived box) works on toy SDPs but boxes only
   760/3941 IVRSDP variables (reduced basis z = N·y). Next: emit a valid trace

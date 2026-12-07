@@ -1,0 +1,198 @@
+{
+    "bench_imax_scale": "1",
+    "bench_load_scale": "1.2",
+    "bench_q_pf": "0.9",
+    "solver_options": "(verbose = false, static_regularization_constant = 1.0e-7, iterative_refinement_reltol = 1.0e-14, iterative_refinement_max_iter = 50, equilibrate_max_iter = 50)",
+    "cases": [
+        {
+            "name": "network_23_Feeder_3.json",
+            "nlp": {
+                "status": "LOCALLY_SOLVED",
+                "objective_W": -1249.1377821002498
+            },
+            "sdp": {
+                "solve_seconds": 2.129311625,
+                "build_seconds": 4.1486405,
+                "primal_gap_percent": -2.9253691204626657e-6,
+                "magnitude_bounded": 41,
+                "state_dimension": 41,
+                "safe_gap_percent": -2.680413022184808e-6,
+                "safe_bound_W": -1249.137748618198,
+                "status": "OPTIMAL",
+                "dual_objective_W": -1249.1377460549847,
+                "safe_unboxed": 0,
+                "primal_objective_W": -1249.1377455583588,
+                "dual_gap_percent": -2.885611621246743e-6
+            }
+        },
+        {
+            "name": "network_9_Feeder_4.json",
+            "nlp": {
+                "status": "LOCALLY_SOLVED",
+                "objective_W": -38.10559818757575
+            },
+            "sdp": {
+                "solve_seconds": 5.308214083,
+                "build_seconds": 0.07930025,
+                "primal_gap_percent": -0.0009315549179500135,
+                "magnitude_bounded": 225,
+                "state_dimension": 225,
+                "safe_gap_percent": -0.0008320648733224143,
+                "safe_bound_W": -38.10528112427846,
+                "status": "OPTIMAL",
+                "dual_objective_W": -38.1052581599694,
+                "safe_unboxed": 0,
+                "primal_objective_W": -38.10524321300182,
+                "dual_gap_percent": -0.0008923297954147712
+            }
+        },
+        {
+            "name": "network_5_Feeder_6.json",
+            "nlp": {
+                "status": "LOCALLY_SOLVED",
+                "objective_W": 731.497587815303
+            },
+            "sdp": {
+                "solve_seconds": 3.944336208,
+                "build_seconds": 0.131562083,
+                "primal_gap_percent": -3.0954042520698526e-5,
+                "magnitude_bounded": 308,
+                "state_dimension": 308,
+                "safe_gap_percent": -2.0695283723137877e-5,
+                "safe_bound_W": 731.4977392008042,
+                "status": "OPTIMAL",
+                "dual_objective_W": 731.4977982398177,
+                "safe_unboxed": 0,
+                "primal_objective_W": 731.4978142433773,
+                "dual_gap_percent": -2.8766262290831174e-5
+            }
+        },
+        {
+            "name": "network_18_Feeder_6.json",
+            "nlp": {
+                "status": "LOCALLY_SOLVED",
+                "objective_W": 1254.87263095119
+            },
+            "sdp": {
+                "solve_seconds": 10.444586583,
+                "build_seconds": 0.170047333,
+                "primal_gap_percent": -2.9541712284386245e-5,
+                "magnitude_bounded": 386,
+                "state_dimension": 386,
+                "safe_gap_percent": -1.7524081273171997e-5,
+                "safe_bound_W": 1254.8728508560898,
+                "status": "OPTIMAL",
+                "dual_objective_W": 1254.8729635264888,
+                "safe_unboxed": 0,
+                "primal_objective_W": 1254.8730016620523,
+                "dual_gap_percent": -2.6502713539863708e-5
+            }
+        },
+        {
+            "name": "network_22_Feeder_4.json",
+            "nlp": {
+                "status": "LOCALLY_SOLVED",
+                "objective_W": 586.8856670061185
+            },
+            "sdp": {
+                "solve_seconds": 0.6724225,
+                "build_seconds": 0.521736,
+                "primal_gap_percent": -0.0002952272882391215,
+                "magnitude_bounded": 463,
+                "state_dimension": 463,
+                "safe_gap_percent": 0.0007038376376222625,
+                "safe_bound_W": 586.8815362839043,
+                "status": "ALMOST_OPTIMAL",
+                "dual_objective_W": 586.884625283298,
+                "safe_unboxed": 0,
+                "primal_objective_W": 586.8873996527583,
+                "dual_gap_percent": 0.00017750012977380109
+            }
+        },
+        {
+            "name": "network_13_Feeder_1.json",
+            "nlp": {
+                "status": "LOCALLY_INFEASIBLE",
+                "objective_W": null
+            },
+            "sdp": {
+                "solve_seconds": 0.769415166,
+                "build_seconds": 0.473107417,
+                "primal_gap_percent": null,
+                "magnitude_bounded": 672,
+                "state_dimension": 672,
+                "safe_gap_percent": null,
+                "safe_bound_W": -341094.4596003927,
+                "status": "INFEASIBLE",
+                "dual_objective_W": 8.669548849108902e13,
+                "safe_unboxed": 0,
+                "primal_objective_W": -136024.4505313202,
+                "dual_gap_percent": null
+            }
+        },
+        {
+            "name": "network_18_Feeder_9.json",
+            "nlp": {
+                "status": "LOCALLY_SOLVED",
+                "objective_W": 8864.798523688847
+            },
+            "sdp": {
+                "solve_seconds": 1.451133083,
+                "build_seconds": 0.679655083,
+                "primal_gap_percent": -0.0004682209758965815,
+                "magnitude_bounded": 829,
+                "state_dimension": 829,
+                "safe_gap_percent": 0.004438126123394141,
+                "safe_bound_W": 8864.405092749781,
+                "status": "ALMOST_OPTIMAL",
+                "dual_objective_W": 8864.71153122729,
+                "safe_unboxed": 0,
+                "primal_objective_W": 8864.840030535006,
+                "dual_gap_percent": 0.0009813247455520589
+            }
+        },
+        {
+            "name": "network_19_Feeder_4.json",
+            "nlp": {
+                "status": "LOCALLY_SOLVED",
+                "objective_W": 6559.767985543467
+            },
+            "sdp": {
+                "solve_seconds": 1.060183125,
+                "build_seconds": 0.704152125,
+                "primal_gap_percent": -0.001160952770572263,
+                "magnitude_bounded": 946,
+                "state_dimension": 946,
+                "safe_gap_percent": 0.008929759567990721,
+                "safe_bound_W": 6559.18221403414,
+                "status": "ALMOST_OPTIMAL",
+                "dual_objective_W": 6559.5210383488065,
+                "safe_unboxed": 0,
+                "primal_objective_W": 6559.844141351638,
+                "dual_gap_percent": 0.003764572088598757
+            }
+        },
+        {
+            "name": "network_3_Feeder_2.json",
+            "nlp": {
+                "status": "LOCALLY_SOLVED",
+                "objective_W": 4743.418460997289
+            },
+            "sdp": {
+                "solve_seconds": 1.651957,
+                "build_seconds": 1.073630834,
+                "primal_gap_percent": -0.000749890497073229,
+                "magnitude_bounded": 1203,
+                "state_dimension": 1203,
+                "safe_gap_percent": 0.006756470044160725,
+                "safe_bound_W": 4743.0979733499025,
+                "status": "ALMOST_OPTIMAL",
+                "dual_objective_W": 4743.347462386528,
+                "safe_unboxed": 0,
+                "primal_objective_W": 4743.454031441564,
+                "dual_gap_percent": 0.0014967815162228045
+            }
+        }
+    ],
+    "bench_der_scale": "1"
+}

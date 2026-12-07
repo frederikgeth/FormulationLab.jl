@@ -1156,6 +1156,38 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
       Alternatively, a Jansson-style eigenvalue bound per block using the
       same trace bound.
 
+39. **Certified IVRSDP vs certified IVROA: IVRSDP wins 45 of 54
+    comparisons. Some certified gaps are slightly negative, which needs
+    explaining.** Files: `sdp_panel_{enwl,large}_{qpf09,der2,der2imax08,load12}_cert_2026-12-07.json`
+    (no unboxed variables in any case). Certified %, IVRSDP vs IVROA line
+    PSD (total s):
+
+    | Case | base | DER ×2 | DER ×2, i_max ×0.8 | load ×1.2 |
+    |---|---|---|---|---|
+    | 13_1 | 0.013 / 0.018 | 0.0006 / 0.0022 | infeasible | infeasible |
+    | 18_9 | 0.031 / 0.040 | 0.0020 / **0.0017** | 0.0005 / 0.0011 | 0.0044 / 0.0075 |
+    | 3_2 | 0.0062 / 0.029 | 0.0036 / 0.0055 | 0.0017 / 0.0035 | 0.0068 / 0.040 |
+    | 13_4 | 0.0099 (211) / **0.0065** (7) | 0.015 / **0.0034** | 0.017 / **0.0085** | 0.125 / **0.024** |
+    | 2_4 | 0.0027 / 0.014 | **0.179** / 3.08 | **0.0087** / 1.37 | 0.0064 / 0.035 |
+    | 8_2 | 0.052 (91) / **0.012** (247) | **0.394** / 3.40 | **0.341** / 2.04 | 0.79 / **0.28** |
+    | t500 / t1000 | 0.0002 / 1e-5 vs 0.033 / 0.128 | same as base (no DERs) | 0.0002 / 2e-5 | 0.0003 / 3e-5 |
+
+    - IVRSDP closes the thermal-stress gaps with certificates (2_4 DER ×2:
+      0.179 vs 3.08%; with derated currents 0.0087 vs 1.37%). IVROA wins
+      on 13_4 in every scenario (IVRSDP is also slow there, about 210 s) and
+      on 8_2 in the base and load ×1.2 cases. There, IVRSDP's certification
+      loss is large (8_2 load ×1.2: dual 0.12%, certified 0.79%). A
+      certified portfolio (max of both bounds) is valid.
+    - **Open: negative certified gaps.** Small cases certify slightly above
+      the local NLP objective: −1e-6 to −2e-5%, and −0.00083% on 9_4 load
+      ×1.2. A valid lower bound cannot exceed the objective of a truly
+      feasible point. Candidate explanations: Ipopt's solution is slightly
+      infeasible (constraint tolerance), so its objective is optimistic;
+      the NLP and IVRSDP models differ (load laws, limits), so IVRSDP
+      relaxes a different problem; or a certificate defect (rounding margins
+      in the magnitude bounds or the box). To be resolved before claiming
+      certified global optimality.
+
 ## Cones and solvers
 
 `cones=:auto` uses rotated cones and PSD blocks with a conic solver (Clarabel).
