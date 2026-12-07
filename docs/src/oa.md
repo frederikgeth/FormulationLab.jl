@@ -1244,6 +1244,35 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
       19_4 under load ×1.2. A certified portfolio (max of both bounds) takes
       the better of each.
 
+42. **The local NLP optimum's own multipliers certify global optimality on
+    every base ENWL feeder, in seconds, without solving a relaxation.**
+    (`examples/oa/nlp_lagrangian_certificate.jl`)
+    - **Test.** IVRNLP is a QCQP. With Ipopt's multipliers y (tol 1e-10), the
+      Lagrangian L = f − Σ yᵢ gᵢ over the quadratic rows has a constant Hessian
+      H. If ZᵀHZ ⪰ 0 on the null space Z of the linear equality rows, then x*
+      minimises the convex L over the polyhedron of linear rows (that is
+      KKT), and f(x) ≥ L(x, y) ≥ L(x*, y) = f(x*) for every feasible x. This is
+      a Shor-dual certificate; cf. Molzahn & Lesieutre's sufficient condition
+      for OPF global optimality.
+    - **Results (pf 0.9 data).** ZᵀHZ is PSD to roundoff (λ_min ≈ −1e-17 vs
+      λ_max 0.001–0.27) on 23_3, 9_4, 5_6, 18_6, 13_1, 18_9, 19_4, 3_2, 13_4
+      and 2_4 (78–4192 variables, null spaces 8–522), and on 13_4 under DER
+      ×2: certified globally optimal in 0.01–18 s, almost all of it dense
+      null-space computation. 13_1's certified SDP gap (0.013%) was therefore
+      solver and certification loss, not a relaxation gap.
+    - **Where it fails.** 2_4 under DER ×2 has 38 negative eigenvalues
+      (λ_min = −0.0011 vs λ_max 0.47), consistent with the chordal SDP's
+      genuine 0.18% gap there. The most negative direction lives in the
+      voltage/current state coordinates (81% imaginary parts).
+    - **Caveats / next.** The certificate is numerical: it relies on tiny KKT
+      residuals and PSD-ness to roundoff. A rounding-safe version bounds
+      L(x) ≥ L(x*) + ∇L(x*)ᵀ(x − x*) − ½·max(0, −λ_min)·‖x − x*‖² over the box.
+      Scaling: replace the dense null space by the inertia of the sparse KKT
+      matrix [H Aᵀ; A 0] (what Ipopt already factorises). Where it fails, the
+      negative directions are where to add valid cuts: the bespoke-
+      relaxation idea, whose multipliers may restore PSD-ness when the
+      convex hull is tight.
+
 ## Cones and solvers
 
 `cones=:auto` uses rotated cones and PSD blocks with a conic solver (Clarabel).

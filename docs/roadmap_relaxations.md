@@ -95,6 +95,11 @@ Details: `docs/src/oa.md`, findings 1–40; results in `examples/oa/results/`.
 6. Scaling ladder to 2000+ buses; Clarabel's multithreaded linear-solver
    backends.
 
+### B2. Certificates from NLP multipliers (finding 42)
+
+- Rounding-safe Lagrangian bound; sparse KKT-inertia test for 1000+ buses;
+  bespoke cuts from negative eigen-directions where the test fails.
+
 ### C. Benchmarks
 
 7. Multi-zone MV/LV (IEEE 13/123, IEEE 9500 snapshot), meshed cases, stress
@@ -115,6 +120,12 @@ Details: `docs/src/oa.md`, findings 1–40; results in `examples/oa/results/`.
 
 ## Log
 
+- 2026-12-08: NLP-multiplier global optimality test (finding 42): the reduced
+  Lagrangian Hessian ZᵀHZ from Ipopt's multipliers is PSD on every base ENWL
+  feeder (and 13_4 DER ×2): global optimality certified in seconds without any
+  relaxation. Fails on 2_4 DER ×2 (38 negative eigenvalues; SDP gap 0.18%).
+  Next: rounding-safe version, sparse KKT inertia for scale, cut selection from
+  negative directions where it fails.
 - 2026-12-07: IVRSDP weak spots (finding 41): a 145-coordinate KCL row made
   13_4 slow; `kcl_split_size=6` (default) gives 206 → 34 s. LP dual repair for
   IVRSDP (`repair_optimizer`) cuts 8_2 load ×1.2 certification loss 0.79 →
