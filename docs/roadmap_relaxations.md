@@ -189,6 +189,11 @@ base sets Ipopt's `nlp_scaling_method` or `obj_scaling_factor`.
 
 ## Log
 
+- 2026-12-07: Chordal IVRSDP on 2_4 (finding 36): DER ×2 gap 0.178% (uncertified
+  dual objective, converged) against IVROA's certified 3.08%, in 15 s; base
+  0.0008%. The 2_4 gap is closable; IVROA lacks multi-coordinate (clique)
+  coupling. Next: IVRSDP across stress panels incl. 8_2; certify its bound or
+  port clique-style blocks into IVROA.
 - 2026-12-07: Stress scenarios (finding 35): ENWL does carry linecode thermal
   limits (correction), but base 13_1 and 8_2 have no active voltage or current
   limit. Under DER ×2 a 3.1–3.4% gap opens on 2_4 and 8_2 (1.4–2.0% with

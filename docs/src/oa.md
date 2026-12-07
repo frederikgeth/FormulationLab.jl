@@ -1076,6 +1076,27 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
       voltages and the series current of a line) and branching; the 9_4
       load ×1.2 anomaly (line PSD 0.295% vs 0.003% without PSD).
 
+36. **A chordal IVR SDP closes most of the DER ×2 gap on 2_4, and quickly.**
+    The repo's `IVRSDP` (`build_sdp_opf`, default chordal decomposition with
+    cliques up to 32, Clarabel with `oa_solver_options(:clarabel)`) on 2_4,
+    pf 0.9 data. Bounds are the solver's dual objective (not certified;
+    status ALMOST_OPTIMAL, but primal and dual objectives agree to 2e-6
+    relative):
+
+    | 2_4 | NLP W | IVRSDP gap (build + solve s) | IVROA line PSD, certified (s) |
+    |---|---|---|---|
+    | base | −13116 | 0.0008% (22 + 12) | 0.014% (50) |
+    | DER ×2 | −85594 | **0.178%** (4 + 11) | 3.08% (47) |
+
+    So the 3% gap is not inherent to convex relaxation, and Ipopt's optimum
+    is within about 0.18% of the global optimum. The coupling IVROA lacks is
+    multi-coordinate: chordal cliques span the voltages and currents of
+    neighbouring buses and lines, while IVROA's PSD blocks cover only one
+    terminal's (u, i). Next: run IVRSDP across the stress panels (strength
+    and time, including 8_2), and either certify its bound with the same
+    safe-bound machinery or carry clique-style blocks (both line terminals
+    plus series current) into IVROA.
+
 ## Cones and solvers
 
 `cones=:auto` uses rotated cones and PSD blocks with a conic solver (Clarabel).
