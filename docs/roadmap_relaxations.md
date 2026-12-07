@@ -92,8 +92,8 @@ Details: `docs/src/oa.md`, findings 1–40; results in `examples/oa/results/`.
 5. ~~8_2 certification loss~~ largely done (finding 41: LP dual repair,
    0.79 → 0.16%). Open: tighter magnitude bounds (FBBT/OBBT on z) to shrink
    the box further.
-6. Scaling ladder to 2000+ buses; Clarabel's multithreaded linear-solver
-   backends.
+6. Scaling on harder *reduced* cases and stress scenarios (not the unreduced
+   originals); Clarabel's multithreaded linear-solver backends.
 
 ### B2. Certificates from NLP multipliers (finding 42)
 
@@ -130,6 +130,10 @@ Details: `docs/src/oa.md`, findings 1–40; results in `examples/oa/results/`.
 
 ## Log
 
+- 2026-12-08: Benchmark policy: profile only on the reduced ENWL feeders (plus the
+  907-bus test case). The unreduced originals carry easily fixed data artefacts
+  (series chains, dangling lines) and are dropped from further studies; the
+  scaling ladder on them (findings 41–45) is not pursued further.
 - 2026-12-08: Sparse certificate made rigorous (finding 46): comparison-matrix
   bound on ‖R₁₁⁻¹‖ (two triangular solves), true null-space residual, Weyl-based
   eigenvalue margin. Bounds modest (‖R₁₁⁻¹‖ ≤ 1180 on 8_2); gaps unchanged or
