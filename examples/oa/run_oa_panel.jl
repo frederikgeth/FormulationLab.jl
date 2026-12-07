@@ -141,7 +141,7 @@ function run_oa_panel(manifest,output;configs=OA_DEFAULT_PANEL,max_buses=600,soc
     cases=JSON3.read(read(manifest,String),Vector{Dict{String,Any}})
     data=Dict("julia"=>string(VERSION),"ipopt"=>string(pkgversion(Ipopt)),"clarabel"=>string(pkgversion(Clarabel)),
         "formulationlab_revision"=>readchomp(`git rev-parse HEAD`),"time_limit_seconds"=>OA_TIME_LIMIT,
-        "exact_grounds"=>OA_EXACT_GROUNDS,"bench_q_pf"=>get(ENV,"BENCH_Q_PF","0.9"),"dual_repair"=>OA_REPAIR,"mosek_form"=>OA_MOSEK_FORM,
+        "exact_grounds"=>OA_EXACT_GROUNDS,"bench_q_pf"=>get(ENV,"BENCH_Q_PF","0.9"),"bench_load_scale"=>get(ENV,"BENCH_LOAD_SCALE","1"),"bench_der_scale"=>get(ENV,"BENCH_DER_SCALE","1"),"bench_imax_scale"=>get(ENV,"BENCH_IMAX_SCALE","1"),"dual_repair"=>OA_REPAIR,"mosek_form"=>OA_MOSEK_FORM,
         "configs"=>Dict(n=>Dict("families"=>OA_CONFIGS[n].families,"bounds"=>OA_CONFIGS[n].bounds,
             "solver"=>OA_CONFIGS[n].solver,"extra"=>Dict(string(k)=>string(v) for (k,v) in pairs(OA_CONFIGS[n].extra))) for n in configs),
         "cases"=>Any[])
