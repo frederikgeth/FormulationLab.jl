@@ -1,0 +1,89 @@
+{
+    "bench_imax_scale": "1",
+    "bench_load_scale": "1.2",
+    "bench_q_pf": "0.9",
+    "solver_options": "(verbose = false, static_regularization_constant = 1.0e-7, iterative_refinement_reltol = 1.0e-14, iterative_refinement_max_iter = 50, equilibrate_max_iter = 50)",
+    "cases": [
+        {
+            "name": "network_13_Feeder_4.json",
+            "nlp": {
+                "status": "LOCALLY_SOLVED",
+                "objective_W": 2423.961402315182
+            },
+            "sdp": {
+                "solve_seconds": 197.378216334,
+                "build_seconds": 7.799558208,
+                "status": "ALMOST_OPTIMAL",
+                "dual_objective_W": 2424.0214583885586,
+                "primal_objective_W": 2424.573865323339,
+                "primal_gap_percent": -0.025267028079397624,
+                "dual_gap_percent": -0.0024776002340264735
+            }
+        },
+        {
+            "name": "network_2_Feeder_4.json",
+            "nlp": {
+                "status": "LOCALLY_SOLVED",
+                "objective_W": 7142.1473768682445
+            },
+            "sdp": {
+                "solve_seconds": 4.008367875,
+                "build_seconds": 2.031665958,
+                "status": "ALMOST_OPTIMAL",
+                "dual_objective_W": 7142.017670573162,
+                "primal_objective_W": 7142.241652085409,
+                "primal_gap_percent": -0.0013199842034947744,
+                "dual_gap_percent": 0.0018160685888760936
+            }
+        },
+        {
+            "name": "Network_8_Feeder_2.json",
+            "nlp": {
+                "status": "LOCALLY_SOLVED",
+                "objective_W": 7544.499518675876
+            },
+            "sdp": {
+                "solve_seconds": 70.56593325,
+                "build_seconds": 9.535064417,
+                "status": "ALMOST_OPTIMAL",
+                "dual_objective_W": 7535.187940441166,
+                "primal_objective_W": 7556.354423427845,
+                "primal_gap_percent": -0.15713308381322227,
+                "dual_gap_percent": 0.12342208004202587
+            }
+        },
+        {
+            "name": "lvtestcase/snapshots/lvtestcase_pmd_t500.dss",
+            "nlp": {
+                "status": "LOCALLY_SOLVED",
+                "objective_W": 26944.334473504245
+            },
+            "sdp": {
+                "solve_seconds": 2.075033333,
+                "build_seconds": 7.150478333,
+                "status": "ALMOST_OPTIMAL",
+                "dual_objective_W": 26944.284716033028,
+                "primal_objective_W": 26944.354609378723,
+                "primal_gap_percent": -7.473138554526763e-5,
+                "dual_gap_percent": 0.00018466765718816238
+            }
+        },
+        {
+            "name": "lvtestcase/snapshots/lvtestcase_pmd_t1000.dss",
+            "nlp": {
+                "status": "LOCALLY_SOLVED",
+                "objective_W": 58848.61155192365
+            },
+            "sdp": {
+                "solve_seconds": 1.870849375,
+                "build_seconds": 7.174627417,
+                "status": "ALMOST_OPTIMAL",
+                "dual_objective_W": 58848.59572473675,
+                "primal_objective_W": 58848.61712976404,
+                "primal_gap_percent": -9.478287157677067e-6,
+                "dual_gap_percent": 2.6894749906646658e-5
+            }
+        }
+    ],
+    "bench_der_scale": "1"
+}

@@ -1097,6 +1097,44 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
     safe-bound machinery or carry clique-style blocks (both line terminals
     plus series current) into IVROA.
 
+37. **The chordal IVRSDP is tighter than IVROA on every case and usually
+    faster, but its bounds are not certified, and some exceed the local
+    optimum.** `examples/oa/run_sdp_panel.jl` (IVRSDP defaults, Clarabel with
+    `oa_solver_options(:clarabel)`), same case preparation as the IVROA
+    panels; files `sdp_panel_{enwl,large}_{qpf09,der2,der2imax08,load12}_2026-12-07.json`.
+    Gap % from the solver's dual objective (IVRSDP), against IVROA line PSD
+    certified (total seconds):
+
+    | Scenario / feeder | IVRSDP | IVROA |
+    |---|---|---|
+    | base: 13_1 / 18_9 / 3_2 | 0.0062 (2) / 0.0072 (3) / 0.0014 (4) | 0.018 (5) / 0.040 (14) / 0.029 (16) |
+    | base: 13_4 / 2_4 / 8_2 | 0.0005 (218) / 0.0008 (6) / 0.0104 (91) | 0.0065 (7) / 0.014 (50) / 0.012 (247) |
+    | base: t500 / t1000 | 2e-5 (9) / 1e-5 (9) | 0.033 (14) / 0.128 (18) |
+    | DER ×2: 2_4 / 8_2 | **0.178** (8) / **0.385** (124) | 3.08 (47) / 3.40 (267) |
+    | DER ×2, i_max ×0.8: 2_4 / 8_2 | 0.0078 (8) / 0.329 (117) | 1.37 (47) / 2.04 (243) |
+    | load ×1.2: 9_4 / 8_2 | −0.0009 (6) / 0.123 (80) | 0.295 (0) / 0.279 (224) |
+
+    All other cases: IVRSDP ≤0.004%. Both detect the infeasible 13_1
+    scenarios.
+
+    - **Strength:** IVRSDP is tighter everywhere, by 10–1000×, and closes
+      the thermal-stress gaps that IVROA cannot (2_4 DER ×2: 0.18 vs
+      3.08%).
+    - **Speed:** IVRSDP is faster on 12 of 14 feeders (1–16 s). The
+      exceptions are 13_4 (about 215 s in every scenario, against 7 s for
+      IVROA) and 8_2 (80–124 s, against 224–267 s for IVROA).
+    - **Validity is not established.** Several IVRSDP dual objectives lie
+      above the local NLP optimum: gaps of −2e-6 to −0.0025% (dual) and down
+      to −0.025% (primal objective, 13_4 load ×1.2). That is impossible for
+      a valid bound, so these are solver-tolerance bounds, not certificates.
+      Most solves end at ALMOST_OPTIMAL.
+    - **Consequence:** the strongest and often fastest relaxation in the repo
+      is IVRSDP, and IVROA's remaining advantages are certification, OBBT and
+      B&B machinery. Certifying IVRSDP (safe bound with projected PSD duals,
+      boxes) is the obvious next step, followed by a decision on whether
+      IVROA adopts IVRSDP's chordal coupling or IVRSDP gains IVROA's
+      certification, OBBT and node machinery.
+
 ## Cones and solvers
 
 `cones=:auto` uses rotated cones and PSD blocks with a conic solver (Clarabel).

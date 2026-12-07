@@ -189,6 +189,12 @@ base sets Ipopt's `nlp_scaling_method` or `obj_scaling_factor`.
 
 ## Log
 
+- 2026-12-07: IVRSDP vs IVROA on base + 3 stress scenarios (finding 37):
+  chordal IVRSDP is 10–1000× tighter everywhere (2_4 DER ×2 0.18 vs 3.08%),
+  faster on 12/14 feeders (slow on 13_4 ~215 s), but uncertified: several dual
+  objectives exceed the local optimum (down to −0.0025%, primal −0.025%).
+  Strategic decision needed: certify IVRSDP and give it IVROA's OBBT/B&B
+  machinery, or carry chordal coupling into IVROA.
 - 2026-12-07: Chordal IVRSDP on 2_4 (finding 36): DER ×2 gap 0.178% (uncertified
   dual objective, converged) against IVROA's certified 3.08%, in 15 s; base
   0.0008%. The 2_4 gap is closable; IVROA lacks multi-coordinate (clique)
