@@ -1426,6 +1426,26 @@ f2 = IVROA(s_base=sb, objective=:source_import, bounds=[:declared, :propagate, :
 build2 = build_opf(net, f2; optimizer=Clarabel.Optimizer)
 ```
 
+### Global optimality certificates from a local NLP solution
+
+```julia
+using FormulationLab, Ipopt
+opts = IVRNLPOptions(lifting=:powers, s_base=sb, objective=:source_import)
+tight = ivr_ipopt_options(tol=1e-10, constr_viol_tol=1e-10)
+# Solve the original, certify through a relaxation-only reduction:
+pc = certify_global_optimality(net, Ipopt.Optimizer; options=opts, solver_options=tight)
+pc.lower_bound, pc.objective, pc.gap_percent   # certified LB ≤ global optimum ≤ objective (W)
+# Or certify an already solved IVRNLP build directly:
+c = nlp_global_certificate(build; method=:sparse)   # :dense is fully rigorous (small models)
+```
+
+The certificate uses the local solution's multipliers. It is tight when the
+reduced Lagrangian Hessian is PSD (`c.min_eigenvalue ≥ 0` up to rounding),
+which holds on every base ENWL feeder (findings 42–45). Where it is clearly
+negative, use a relaxation (`certified_portfolio`). The sparse method's
+null-space margin uses an estimated ‖R₁₁⁻¹‖ (`rigorous=false`); a verified
+bound is still open.
+
 `oa_containment_report(build, oa_point(exact_model))` checks that an exact point
 (with ``X=xx^T``) satisfies every relaxation row and stored bound, and that
 every presolve fix matches it. The tests use it for every family combination.

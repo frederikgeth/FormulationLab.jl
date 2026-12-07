@@ -130,6 +130,12 @@ Details: `docs/src/oa.md`, findings 1–40; results in `examples/oa/results/`.
 
 ## Log
 
+- 2026-12-08: Certificate packaged: `nlp_global_certificate(build; method)` and
+  `certify_global_optimality(input, optimizer; options, reduction=:exact_circuit)`
+  in `src/certificates/nlp_certificate.jl`, with tests (IVROA test file:
+  validity vs IVRSDP's certified bound; reduction tests: pipeline through a
+  relaxation-only reduction). 7023-bus original: 1.45e-5 % in 5 s (certificate)
+  / 50 s total. The estimated ‖R₁₁⁻¹‖ changes run to run: verified bound next.
 - 2026-12-08: Certifiable reduction (finding 45): new `:exact_circuit` series-merge
   policy (exact circuit, intermediate bounds dropped = relaxation;
   `reduction_report.relaxation_only`). Certifying on the reduced model is valid

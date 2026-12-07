@@ -314,3 +314,25 @@ end
     @test bo.bounds.selection!==nothing
     @test get(bo.diagnostics[:families],:minor_drop,0)>=get(b.diagnostics[:families],:minor_drop,0)
 end
+
+@testset "IVRNLP global optimality certificate" begin
+    tight=ivr_ipopt_options(tol=1e-10,constr_viol_tol=1e-10)
+    for (net,sb) in ((linivr_case(segments=3),1e4),(linivr_case(segments=2,delta=true,loading=1.5),1e4))
+        ex=build_ivr_nlp_opf(net,Ipopt.Optimizer;options=_oa_ivr(sb))
+        @test_throws ArgumentError nlp_global_certificate(ex)          # not solved yet
+        r=_FLOA.solve_ivr_nlp_opf(ex;solver_options=tight);@test r.solve.optimal
+        for method in (:dense,:sparse)
+            c=nlp_global_certificate(ex;method)
+            @test c.unboxed==0 && c.rigorous==(method==:dense)
+            @test c.lower_bound<=c.objective+1e-9*abs(c.objective)      # a valid lower bound
+            @test c.gap_percent<1e-3                                     # tight on these convex-on-affine cases
+        end
+        # Valid against an independent certified relaxation bound as well.
+        sdp=solve_sdp_opf(build_sdp_opf(net,Clarabel.Optimizer;options=SDPOptions(s_base=sb,objective=:source_import));
+            solver_options=(verbose=false,)).numerical_diagnostics[:safe_bound]
+        @test nlp_global_certificate(ex).lower_bound<=r.objective+1e-6 && sdp.bound<=r.objective+1e-6
+        pc=certify_global_optimality(net,Ipopt.Optimizer;options=_oa_ivr(sb),solver_options=tight,reduction=:none)
+        @test pc.lower_bound<=pc.objective+1e-9*abs(pc.objective) && pc.reduction===nothing
+    end
+    @test_throws ArgumentError nlp_global_certificate(build_ivr_nlp_opf(linivr_case(),Ipopt.Optimizer;options=_oa_ivr(1e4));method=:bad)
+end

@@ -1,4 +1,4 @@
-using Test, FormulationLab, Clarabel, JuMP, JSON3
+using Test, FormulationLab, Clarabel, JuMP, JSON3, Ipopt
 include("lindist3flow_fixtures.jl")
 function reduction_case(;pi=false)
     n=_l3f_case()
@@ -67,6 +67,13 @@ end
     ppi=prepare_network(npi;reduction=ReductionOptions(series_merge_policy=:exact_circuit,allow_drop_bus_constraints=true),warn=false)
     @test haskey(ppi.network["bus"],"middle")
     @test !reduction_report(prepare_network(npi;warn=false))["relaxation_only"]
+    # Certificate through the relaxation-only reduction: valid for the original.
+    o=IVRNLPOptions(lifting=:powers,s_base=1e4,objective=:source_import)
+    nf=reduction_case();nf["bus"]["middle"]["v_min"]=[150.]   # feasible intermediate bound, dropped by the reduction
+    pc=certify_global_optimality(nf,Ipopt.Optimizer;options=o,solver_options=ivr_ipopt_options(tol=1e-10,constr_viol_tol=1e-10))
+    @test pc.reduction.buses_after<pc.reduction.buses_before
+    @test pc.lower_bound<=pc.objective+1e-9*abs(pc.objective)
+    @test pc.reduction.reduced_objective<=pc.objective+1e-7*abs(pc.objective)   # relaxation
 end
 
 @testset "Pruned π branches, switch identity, and orientation" begin
