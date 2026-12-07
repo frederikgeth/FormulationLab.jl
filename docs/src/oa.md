@@ -763,6 +763,44 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
     dominated by the final solve (about 85 s) and the ranking solve, not by
     OBBT.
 
+27. **B&B node readiness: rebuilds are cheap, node solves cost 5–15 s, and
+    node bounds carry about 0.1 pt of certification noise that a
+    cutoff-triggered repair handles** (`examples/oa/bnb_node_probe.jl`).
+    - **Rebuild vs solve.** Rebuilding a node from an `OABounds` (exact
+      model, lifting, families, conditioning) takes 1.1 s on 13_4 and 3.6 s
+      on 8_2. The node solve takes 5–7 s and 9–15 s with Mosek on 4 threads.
+      Updating the model in place would save little, and interior-point
+      solvers can't warm-start, so the solve is the cost.
+    - **Mosek threads.** On the 13_4 root, 4 threads take 5 s for 72
+      iterations and certify 1.025%. 1 thread takes 9–10 s for 96
+      iterations and certifies 1.183%. 12 threads behave like 4. The B&B
+      setting is 4 threads without the fallback solve.
+    - **Children** (branch at the midpoint of the rotated real part of the
+      voltage boxes with the largest McCormick duals). No containment
+      violations in the child that holds the local optimum. Children
+      without it certify bounds far above the incumbent (13_4: +29.7%;
+      8_2: dual rays, about 1e22%), so they are pruned. Children that hold
+      it move the bound by −0.10 to +0.25 pts.
+    - **Certification noise.** Rebuilding the root from its own bounds, with
+      declared and propagation stages re-run, moves every box by about 3e-6
+      and changes the certified gap from 1.025 to 1.124–1.151% (13_4). The
+      dual objective stays at 1.017–1.020%. The loss is dual infeasibility
+      of about 1e-5 spread over about 15k variables (top 100: 37% of the
+      loss), not a few bad boxes. Rebuilding without re-running the stages
+      reproduces the root exactly. LP repair recovers the loss (gains of
+      0.03–0.10 pts per node) but costs 3–9 s.
+    - **`repair_cutoff`** (`solve_ivr_oa_opf`, SI units, e.g. the
+      incumbent). Repair runs only when it can decide pruning: the dual
+      objective is at least the cutoff and the certified bound is below
+      it. In the probe it skipped every node (none was undecided), so a
+      node costs about 5–7 s on 13_4 and 9–15 s on 8_2. In a B&B tree,
+      children should inherit `max(parent, child)` as their bound (still
+      certified), which absorbs the noise.
+    - **Deterministic budgets.** Without a time limit, OBBT with a fixed
+      `obbt_fraction` gives the same boxes across thread schedules, up to
+      solver tolerance (≤ 6e-7 relative in the test). Only time-limited
+      OBBT depends on the schedule (finding 24).
+
 ## Cones and solvers
 
 `cones=:auto` uses rotated cones and PSD blocks with a conic solver (Clarabel).

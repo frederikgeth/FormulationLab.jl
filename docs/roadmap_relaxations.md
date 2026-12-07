@@ -1,7 +1,7 @@
 # Roadmap: cheap, reliable, scalable convex relaxations
 
 Working document (not part of the rendered docs). Update it whenever a finding
-changes the plan. Last updated: 2026-12-07 (dual-ranked OBBT).
+changes the plan. Last updated: 2026-12-07 (B&B node readiness).
 
 ## Goal
 
@@ -155,6 +155,16 @@ base sets Ipopt's `nlp_scaling_method` or `obj_scaling_factor`.
 
 ## Log
 
+- 2026-12-07: B&B node readiness (finding 27): node rebuild 1–4 s, node
+  solve 5–15 s (Mosek 4 threads, no fallback; 4 threads are 2× faster and
+  tighter than 1). Children valid, and infeasible children are pruned by
+  their certified bounds. Node bounds carry about 0.1 pt of certification
+  noise (dual infeasibility about 1e-5 spread over 15k variables) that
+  comes from 3e-6 box perturbations. New `repair_cutoff` repairs only when
+  that decides pruning; children inherit max(parent, child). Fixed-fraction
+  OBBT is reproducible. Next: a real B&B or MINLP driver on a small
+  switching problem; reduce the per-node solve (smaller node models, a
+  first-order warm start).
 - 2026-12-07: Dual-ranked OBBT (finding 26): McCormick rows record their box
   owners; one ranking solve weights targets by |dual|·coefficient·width;
   local OBBT on the top 10% (`obbt-rank10`) is 3–8× faster than auto

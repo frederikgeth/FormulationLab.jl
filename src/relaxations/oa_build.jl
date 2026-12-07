@@ -544,7 +544,7 @@ function build_ivr_oa_opf(input,optimizer;options::OAOptions=OAOptions(),bounds:
     IVROABuild(exact.model,exact,L,channels,B,options,diagnostics)
 end
 
-function _oa_attempt(build::IVROABuild,solver_options;repair=(;),repair_threshold=0.0)
+function _oa_attempt(build::IVROABuild,solver_options;repair=(;),repair_threshold=0.0,repair_cutoff=nothing)
     _set_solver_options!(build.model,solver_options)
     t=@elapsed JuMP.optimize!(build.model)
     outcome=_solve_outcome(build.model)
@@ -559,7 +559,10 @@ function _oa_attempt(build::IVROABuild,solver_options;repair=(;),repair_threshol
         safe=try oa_safe_bound(build) catch;failed end
         want=get(repair,:repair_optimizer,nothing)!==nothing &&
             (repair_threshold<=0 || (dual!==nothing && isfinite(dual) &&
-             (dual-safe.bound)>repair_threshold*max(abs(dual),eps())))
+             (dual-safe.bound)>repair_threshold*max(abs(dual),eps()))) &&
+            # With a cutoff (a B&B incumbent), repair only when it can decide
+            # pruning: the dual objective reaches the cutoff, the bound does not.
+            (repair_cutoff===nothing || (dual!==nothing && dual>=repair_cutoff && safe.bound<repair_cutoff))
         want && (safe=try oa_safe_bound(build;repair...) catch;safe end)
     end
     (;outcome,seconds=t,
@@ -574,7 +577,7 @@ end
 """
     solve_ivr_oa_opf(build; solver_options=(), fallback_solver_options=nothing,
                      repair_optimizer=nothing, repair_solver_options=(),
-                     repair_threshold=0.0, converged_gap=1e-5)
+                     repair_threshold=0.0, repair_cutoff=nothing, converged_gap=1e-5)
 
 Solve a built outer approximation. Objectives are in the exact model's SI
 units. Diagnostics include `:safe_bound` (see `oa_safe_bound`), the only bound
@@ -588,7 +591,9 @@ of several certified bounds is itself certified. `:attempts` records both.
 certified bound is computed (see `oa_safe_bound`). With `repair_threshold > 0`
 it runs only when the certified bound trails the conic dual objective by more
 than that fraction of it (e.g. `5e-4`), so cheap, already-tight bounds skip
-the LP.
+the LP. With `repair_cutoff` (SI objective units, e.g. a branch-and-bound
+incumbent) it runs only when it can decide pruning: the conic dual objective
+is at least the cutoff and the certified bound is below it.
 
 A solve counts as converged when it is OPTIMAL, or when its primal and dual
 objectives agree to `converged_gap` (relative). Interior-point solvers often
@@ -598,11 +603,11 @@ reach 1e-8; a second form then rarely helps. `converged_gap=0` restores
 again: the reported bound is always the certified one.
 """
 function solve_ivr_oa_opf(build::IVROABuild;solver_options=(),fallback_solver_options=nothing,
-        repair_optimizer=nothing,repair_solver_options=(),repair_threshold=0.0,converged_gap=1e-5)
+        repair_optimizer=nothing,repair_solver_options=(),repair_threshold=0.0,repair_cutoff=nothing,converged_gap=1e-5)
     repair=(;repair_optimizer,repair_solver_options)
-    attempts=[_oa_attempt(build,solver_options;repair,repair_threshold)]
+    attempts=[_oa_attempt(build,solver_options;repair,repair_threshold,repair_cutoff)]
     if fallback_solver_options!==nothing && !_oa_converged(attempts[1],converged_gap)
-        push!(attempts,_oa_attempt(build,fallback_solver_options;repair,repair_threshold))
+        push!(attempts,_oa_attempt(build,fallback_solver_options;repair,repair_threshold,repair_cutoff))
     end
     score(a)=a.safe===nothing ? (a.outcome.optimal ? 0.0 : -Inf) : a.safe.bound
     best=attempts[argmax(score.(attempts))]
@@ -615,9 +620,9 @@ function solve_ivr_oa_opf(build::IVROABuild;solver_options=(),fallback_solver_op
     IVROAResult(best.objective,SolveStatus(best.outcome),d)
 end
 solve_ivr_oa_opf(input,optimizer;options=OAOptions(),solver_options=(),fallback_solver_options=nothing,bounds=nothing,
-        repair_optimizer=nothing,repair_solver_options=(),repair_threshold=0.0,converged_gap=1e-5)=
+        repair_optimizer=nothing,repair_solver_options=(),repair_threshold=0.0,repair_cutoff=nothing,converged_gap=1e-5)=
     solve_ivr_oa_opf(build_ivr_oa_opf(input,optimizer;options,bounds);solver_options,fallback_solver_options,
-        repair_optimizer,repair_solver_options,repair_threshold,converged_gap)
+        repair_optimizer,repair_solver_options,repair_threshold,repair_cutoff,converged_gap)
 
 # Relative primal-dual objective gap of an attempt (NaN without both values).
 _oa_relgap(a)=(a.raw===nothing || a.dual===nothing || !isfinite(a.raw) || !isfinite(a.dual)) ? NaN :

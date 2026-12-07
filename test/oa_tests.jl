@@ -172,7 +172,14 @@ end
     rk=filter(x->x.stage==:rank,b.bounds.log);ob=filter(x->x.stage==:obbt,b.bounds.log)
     @test length(rk)==2 && all(x->isfinite(x.bound) && x.owners>0,rk)
     @test all(x->0<x.solves<=2*x.targets+4,ob) && ob[1].improved>0
-    @test length(filter(x->x.stage==:rank,br(false).bounds.log))==1
+    b2=br(false)
+    @test length(filter(x->x.stage==:rank,b2.bounds.log))==1
+    # A fixed budget (no time limit) is reproducible across thread schedules.
+    b3=br(false)
+    rd(x,y)=isfinite(x) || isfinite(y) ? abs(x-y)/(1+abs(x)) : 0.0
+    du=maximum(k->maximum(rd.(b2.bounds.channels[k].u,b3.bounds.channels[k].u)),keys(b2.bounds.channels))
+    dv=maximum(k->maximum(rd.(b2.bounds.variables[k],b3.bounds.variables[k])),keys(b2.bounds.variables))
+    @test du<=1e-5 && dv<=1e-5  # solver-tolerance level (row order), not schedule-dependent
     @test_throws ArgumentError OAOptions(obbt_rank=:random) |> _FLOA._oa_check
     @test_throws ArgumentError OAOptions(obbt_fraction=0.0) |> _FLOA._oa_check
     # Threaded OBBT: same subproblems, same boxes (workers own their models).
@@ -206,6 +213,18 @@ end
         repair_solver_options=(verbose=false,),repair_threshold=1e6)
     s=r.diagnostics[:safe_bound]
     @test !s.repaired && s.bound==s.solver_bound
+    # repair_cutoff: no repair when the dual objective is below the cutoff (the
+    # node branches anyway); repair when it lies between bound and dual objective.
+    rc(cut)=solve_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(ivr=_oa_ivr(sb)),
+        solver_options=(verbose=false,max_iter=12),repair_optimizer=Clarabel.Optimizer,
+        repair_solver_options=(verbose=false,),repair_cutoff=cut)
+    r=rc(1e12);s=r.diagnostics[:safe_bound]
+    @test !s.repaired && s.repair_seconds==0
+    r0=rc(nothing);s0=r0.diagnostics[:safe_bound];d=r0.diagnostics[:dual_objective]
+    if s0.solver_bound<d
+        s=rc((s0.solver_bound+d)/2).diagnostics[:safe_bound]
+        @test s.repair_seconds>0 && s.bound==s0.bound
+    end
 end
 
 @testset "IVROA implicit equalities" begin
