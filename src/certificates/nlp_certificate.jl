@@ -43,10 +43,11 @@ relaxation solve. Fields: `lower_bound` and `objective` (SI objective units, W),
 `terms` (margin contributions, model units), `rigorous`, `seconds`.
 
 `method=:sparse` (default) builds Z from a sparse QR with column pivoting
-(Z = P[−R₁₁⁻¹R₁₂; I]); its null-space margin uses an estimated ‖R₁₁⁻¹‖, so it is
-rounding-aware but not strictly rigorous (`rigorous=false`). `method=:dense`
-uses an SVD (orthonormal Z, exact singular values; `rigorous=true`), which is
-practical only for small models. The bound is valid for any multipliers; it is
+(Z = P[−R₁₁⁻¹R₁₂; I]); its null-space margin uses a verified bound on ‖R₁₁⁻¹‖₂
+from the comparison matrix of R₁₁ (two triangular solves on non-negative data).
+`method=:dense` uses an SVD (orthonormal Z), practical only for small models.
+`rigorous` is true when the bound is finite; all margin terms are verified
+bounds up to the documented rounding factors. The bound is valid for any multipliers; it is
 useful when ZᵀHZ ⪰ 0, i.e. where the problem is "convex on the affine set".
 """
 function nlp_global_certificate(build::IVRNLPBuild;method::Symbol=:sparse)
@@ -101,9 +102,16 @@ function nlp_global_certificate(build::IVRNLPBuild;method::Symbol=:sparse)
         e=b-A*xs;qe=(Fq.Q'*(e[Fq.prow]))[1:rk]
         x0=copy(xs);x0[pc[1:rk]].+=R11\qe
         nonbasic=pc[rk+1:end];orth=false
-        v=ones(rk)./sqrt(rk);est=0.0       # ‖R11⁻¹‖₂ by power iteration (×10 safety)
-        for _ in 1:20;u=R11\v;w=R11'\u;nw=norm(w);nw>0 || break;est=sqrt(nw);v=w./nw;end
-        invnorm=10*est
+        # Verified ‖R11⁻¹‖₂: for triangular R, |R⁻¹| ≤ M(R)⁻¹ entrywise with the
+        # comparison matrix M (|diag|, −|offdiag|) (Higham, Accuracy and
+        # Stability, Thm 8.12), so ‖R⁻¹‖₂ ≤ √(‖R⁻¹‖₁‖R⁻¹‖∞) ≤ √(‖M⁻ᵀe‖∞‖M⁻¹e‖∞).
+        # Both solves have non-negative data (no cancellation); (1+4r·eps) covers rounding.
+        Rs=SparseArrays.sparse(parent(R11))
+        Mc=-abs.(Rs);for i in 1:rk;Mc[i,i]=abs(Rs[i,i]);end
+        MU=UpperTriangular(Mc);onev=ones(rk)
+        invnorm=sqrt(maximum(MU\onev;init=0.0)*maximum(MU'\onev;init=0.0))*(1+4rk*eps())
+        # null-space residual of the computed T (in the R coordinates)
+        resT=norm(parent(R11)*T-Matrix(R12))*(1+4rk*eps())
     end
     eqres=norm(A*x0-b,Inf)
     L0=0.5*dot(x0,H*x0)+dot(ql,x0)+cl
@@ -111,7 +119,10 @@ function nlp_global_certificate(build::IVRNLPBuild;method::Symbol=:sparse)
     comp=sum(y*(dot(a,x0)-rhs) for (a,rhs,y) in lin;init=0.0)
     zr=norm(Z'*(g0-lingrad))
     λ=eigvals(Symmetric(Z'*(H*Z)));λmin=isempty(λ) ? 0.0 : λ[1];normM=maximum(abs,λ;init=0.0)
-    εeig=10*length(λ)*eps()*max(normM,1.0)
+    # Weyl: λmin(exact ZᵀHZ) ≥ λmin(computed) − (rounding in forming M) − (eigensolver
+    # backward error): γ·‖|Z|ᵀ|H||Z|‖_F with γ=(n+2)eps, plus 10·k·eps·‖M‖.
+    aZ=abs.(Z);formerr=isempty(λ) ? 0.0 : (n+2)*eps()*norm(aZ'*(abs.(H)*aZ))
+    εeig=formerr+10*length(λ)*eps()*max(normM,1.0)
     # box valid for every feasible point: IVROA declared + propagated bounds
     ivr=build.options;net=build.network
     exb=build_ivr_nlp_opf(net,nothing;options=ivr);ch=_oa_channels(exb,OAOptions(ivr=ivr));B=OABounds()
@@ -122,15 +133,21 @@ function nlp_global_certificate(build::IVRNLPBuild;method::Symbol=:sparse)
     unboxed=count(i->!(isfinite(lo[i]) && isfinite(hi[i])),1:n)
     dist(i)=max((lo[i]-x0[i])^2,(hi[i]-x0[i])^2)
     R=sqrt(sum(dist,1:n;init=0.0));Rw=orth ? R : sqrt(sum(dist,nonbasic;init=0.0))
-    nz=norm(A*Z);normH=opnorm(H,1)
-    err=invnorm*(nz*Rw+eqres)
+    normH=opnorm(H,1)
+    if orth
+        err=invnorm*(norm(A*Z)*Rw+eqres)
+    else
+        # feasible d: R11 d_B = (Qᵀe₀)₁ − R12 w, so ‖d_B + T w‖ ≤ ‖R11⁻¹‖(‖R11T − R12‖‖w‖ + ‖(Qᵀe₀)₁‖)
+        e0=b-A*x0;qe0=norm((Fq.Q'*(e0[Fq.prow]))[1:rk])
+        err=invnorm*(resT*Rw+qe0)
+    end
     δ=normH*(2*R*err+err^2)+norm(g0)*err
     ax=abs.(x0)
     ρ=n*eps()*(dot(ax,abs.(H)*ax)+dot(abs.(ql),ax)+abs(cl)+sum(abs(y)*(dot(abs.(a),ax)+abs(rhs)) for (a,rhs,y) in lin;init=0.0))
     lb=L0-comp-zr*Rw-0.5*(max(0.0,-λmin)+εeig)*Rw^2-δ-ρ
     scale=_ivrn_objective_scale(ivr);fstar=JuMP.objective_value(m)
     (lower_bound=lb*scale,objective=fstar*scale,gap_percent=100*(fstar-lb)/max(abs(fstar),eps()),
-     min_eigenvalue=λmin,nullity=length(λ),unboxed,rigorous=method==:dense,
+     min_eigenvalue=λmin,nullity=length(λ),unboxed,rigorous=isfinite(lb),inverse_norm_bound=invnorm,
      terms=(L0_gap=fstar-L0,complementarity=comp,stationarity=zr*Rw,curvature=0.5*(max(0.0,-λmin)+εeig)*Rw^2,
             nullspace=δ,rounding=ρ,radius=Rw,equality_residual=eqres),
      seconds=time()-t0)

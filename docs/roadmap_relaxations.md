@@ -99,8 +99,8 @@ Details: `docs/src/oa.md`, findings 1–40; results in `examples/oa/results/`.
 
 - ~~Rounding-safe Lagrangian bound~~ done (finding 43); ~~sparse~~ done
   (finding 44: seconds on reduced feeders, ≤4 min at 7023 buses). Next:
-  verified ‖R₁₁⁻¹‖ bound (make the sparse margin rigorous); bespoke cuts from
-  negative eigen-directions where λ_min < 0 (2_4, 8_2 under DER ×2).
+  ~~verified ‖R₁₁⁻¹‖ bound~~ done (finding 46); bespoke cuts from negative
+  eigen-directions where λ_min < 0 (2_4, 8_2 under DER ×2).
 
 ### B3. Certifiable reductions (finding 45)
 
@@ -130,6 +130,10 @@ Details: `docs/src/oa.md`, findings 1–40; results in `examples/oa/results/`.
 
 ## Log
 
+- 2026-12-08: Sparse certificate made rigorous (finding 46): comparison-matrix
+  bound on ‖R₁₁⁻¹‖ (two triangular solves), true null-space residual, Weyl-based
+  eigenvalue margin. Bounds modest (‖R₁₁⁻¹‖ ≤ 1180 on 8_2); gaps unchanged or
+  tighter (8_2 1.5e-5 %; 7023-bus original 1.46e-5 %).
 - 2026-12-08: Certificate packaged: `nlp_global_certificate(build; method)` and
   `certify_global_optimality(input, optimizer; options, reduction=:exact_circuit)`
   in `src/certificates/nlp_certificate.jl`, with tests (IVROA test file:

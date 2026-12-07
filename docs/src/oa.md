@@ -1389,6 +1389,26 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
       a structure-aware sparse null-space basis instead of the dense
       R₁₁⁻¹R₁₂.
 
+
+46. **The sparse certificate is now rigorous: verified ‖R₁₁⁻¹‖ and eigenvalue
+    margins.**
+    - **‖R₁₁⁻¹‖₂.** For triangular R, |R⁻¹| ≤ M(R)⁻¹ entrywise, with the
+      comparison matrix M(R) (Higham, Accuracy and Stability, Thm 8.12), so
+      ‖R⁻¹‖₂ ≤ √(‖M⁻ᵀe‖∞‖M⁻¹e‖∞). That is two sparse triangular solves on
+      non-negative data (no cancellation; a (1 + 4r·eps) factor). It replaces
+      the power-iteration estimate, which varied from run to run (2.3e-4 vs
+      1.45e-5 % on the same case). The null-space error now uses the true
+      residual ‖R₁₁T − R₁₂‖ in R coordinates (feasible d satisfies
+      R₁₁d_B = (Qᵀe₀)₁ − R₁₂w).
+    - **Eigenvalue margin.** By Weyl, λ_min(exact ZᵀHZ) ≥ λ_min(computed) −
+      (n+2)eps‖|Z|ᵀ|H||Z|‖_F − 10·k·eps·‖M‖.
+    - **The bound is not pessimistic on these factors:** ‖R₁₁⁻¹‖ ≤ 7 (23_3),
+      116 (13_1), 209 (3_2), 702 (13_4), 362 (2_4), 1180 (8_2). Certified
+      gaps: 13_1 9.8e-6 %, 3_2 5.1e-6 %, 13_4 5.8e-6 %, 2_4 8.5e-6 %, 8_2
+      1.5e-5 % (`rigorous=true` everywhere). Through the reduction pipeline:
+      7023-bus original 1.46e-5 % (certificate 5.7 s, total 50 s), 991-bus
+      original 6.8e-6 % (0.1 s / 1.2 s).
+
 ## Cones and solvers
 
 `cones=:auto` uses rotated cones and PSD blocks with a conic solver (Clarabel).
@@ -1442,9 +1462,9 @@ c = nlp_global_certificate(build; method=:sparse)   # :dense is fully rigorous (
 The certificate uses the local solution's multipliers. It is tight when the
 reduced Lagrangian Hessian is PSD (`c.min_eigenvalue ≥ 0` up to rounding),
 which holds on every base ENWL feeder (findings 42–45). Where it is clearly
-negative, use a relaxation (`certified_portfolio`). The sparse method's
-null-space margin uses an estimated ‖R₁₁⁻¹‖ (`rigorous=false`); a verified
-bound is still open.
+negative, use a relaxation (`certified_portfolio`). All margins are verified
+bounds: ‖R₁₁⁻¹‖₂ from the comparison matrix of R₁₁, and the eigenvalue margin
+from the rounding of ZᵀHZ plus the eigensolver's backward error (Weyl).
 
 `oa_containment_report(build, oa_point(exact_model))` checks that an exact point
 (with ``X=xx^T``) satisfies every relaxation row and stored bound, and that

@@ -14,6 +14,6 @@ for case in ARGS
     c=nlp_global_certificate(ex;method=Symbol(get(ENV,"METHOD","sparse")))
     println(rpad(basename(case),24)," objective=",round(c.objective;sigdigits=10)," W  certified LB=",round(c.lower_bound;sigdigits=10),
         " W  gap%=",round(c.gap_percent;sigdigits=3)," λmin=",round(c.min_eigenvalue;sigdigits=3)," nullity=",c.nullity,
-        " rigorous=",c.rigorous," t=",round(c.seconds;digits=1),"s | terms ",c.terms)
+        " rigorous=",c.rigorous," ‖R11⁻¹‖≤",round(c.inverse_norm_bound;sigdigits=3)," t=",round(c.seconds;digits=1),"s | terms ",c.terms)
     flush(stdout)
 end
