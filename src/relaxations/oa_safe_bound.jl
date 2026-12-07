@@ -51,6 +51,41 @@ function _oa_safe_box(m::JuMP.Model,L,B)
         a==b && (lo=max(lo,0.0);(la<=0<=ha) && (lo=0.0))
         y=box[Y];box[Y]=(max(y[1],lo/σ),min(y[2],hi/σ))
     end
+    _oa_close_box!(box,m)
+    box
+end
+
+# Variables without a declared box (e.g. a DER's reactive power, defined only
+# by q = Im(u ī) in lifted moments) get one from equality rows whose other
+# terms are boxed: x_j = (b − Σ_{k≠j} a_k x_k)/a_j by interval arithmetic,
+# widened for rounding. Every feasible point satisfies the row, so the box
+# stays valid for the safe bound; without it, a residual of 1e-10 on such a
+# variable makes the bound -Inf.
+function _oa_close_box!(box,m::JuMP.Model;passes::Int=3)
+    for _ in 1:passes
+        changed=false
+        for cr in JuMP.all_constraints(m,JuMP.AffExpr,JuMP.MOI.EqualTo{Float64})
+            o=JuMP.constraint_object(cr);f=o.func
+            open=0;j=nothing
+            for (v,a) in f.terms
+                iszero(a) && continue
+                lo,hi=get(box,v,(-Inf,Inf))
+                (isfinite(lo) && isfinite(hi)) && continue
+                open+=1;j=v;open>1 && break
+            end
+            open==1 || continue
+            aj=f.terms[j];rlo=rhi=o.set.value-f.constant;mag=abs(rlo)
+            for (v,a) in f.terms
+                (v==j || iszero(a)) && continue
+                lo,hi=box[v];t1,t2=a*lo,a*hi
+                rlo-=max(t1,t2);rhi-=min(t1,t2);mag+=max(abs(t1),abs(t2))
+            end
+            lo,hi=minmax(rlo/aj,rhi/aj);w=(1e-9*mag+1e-12)/abs(aj)
+            old=get(box,j,(-Inf,Inf));new=(max(old[1],lo-w),min(old[2],hi+w))
+            new!=old && (box[j]=new;changed=true)
+        end
+        changed || break
+    end
     box
 end
 

@@ -13,6 +13,14 @@ function _oa_reference(net,sb)
 end
 
 @testset "IVROA lifting primitives" begin
+    # Safe box closure: a free variable defined by an equality row of boxed
+    # variables gets the interval of that row (here x = 1 + 2y − z).
+    let m=Model();@variable(m,x);@variable(m,0<=y<=1);@variable(m,-1<=z<=2)
+        @constraint(m,x-2y+z==1)
+        bx=Dict(v=>(has_lower_bound(v) ? lower_bound(v) : -Inf,has_upper_bound(v) ? upper_bound(v) : Inf) for v in all_variables(m))
+        _FLOA._oa_close_box!(bx,m)
+        @test bx[x][1]<=-1 && bx[x][1]>=-1-1e-6 && bx[x][2]>=4 && bx[x][2]<=4+1e-6
+    end
     m=Model();@variable(m,x[1:3]);fix(x[3],2.0)
     L=_FLOA._OALift(m)
     q=x[1]*x[2]+x[1]*x[3]+3x[3]^2

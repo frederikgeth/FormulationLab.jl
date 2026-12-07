@@ -801,6 +801,59 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
       solver tolerance (≤ 6e-7 relative in the test). Only time-limited
       OBBT depends on the schedule (finding 24).
 
+28. **SLOW_PROGRESS: what it is not, where the certification loss lives, and
+    a latent unboxed-variable bug that kept Clarabel from certifying.**
+    Diagnosis on 18_9 (and 13_4), configuration
+    `default+linecone/nominal/drop/rltcomb`, Mosek with 4 threads.
+    - **Not the suspects we built ourselves.** There are no interval rows (row
+      cleaning made none on 18_9). The 1250 exactly dependent equalities (956
+      network RLT, 294 exact; near-dependence is gone after
+      `rlt_basis=:combine`) are handled by Mosek, and removing them makes the
+      solve worse (dual violation 1e-4). Strict complementarity holds: no
+      cone is both on the boundary and dual-zero at 1e-6. Dropping minor
+      cones with zero duals breaks certification, because the minors bound
+      the moments.
+    - **The status label is not the problem.** Looser tolerances (feasibility
+      1e-6) give OPTIMAL with the same residual and the same certification
+      loss. Each family alone (network RLT, minors, RLT) solves to OPTIMAL in
+      11–30 iterations. Only network RLT coupled with minors or RLT stalls,
+      with the dual violation on variables at about 3e-7 to 7e-7 while
+      primal violations are about 1e-9.
+    - **Where the loss lives.** About 70% of the certification loss is
+      reduced-cost residuals of about 1e-7 on about 6700 free off-diagonal
+      moments. The safe bound charges each against its implied box (about
+      ±2 from the factor boxes) while the values are about 0.03. Giving
+      Mosek those boxes as explicit variable bounds changes nothing: it
+      cannot push the dual residual lower. So the loss scales with the
+      widths of the factor boxes (currents), which is why OBBT also cuts
+      certification loss.
+    - **Latent bug.** 13 DER reactive-power variables (`generator_der_*_q`,
+      defined only by q = Im(u ī), with no rating) had no box. Any residual
+      on them made the certified bound −∞. Mosek's residuals there happened
+      to be below 1e-14, but Clarabel's (about 1e-10) were not, so Clarabel
+      never certified. `_oa_safe_box` now closes such boxes from equality
+      rows whose other terms are boxed (interval arithmetic, widened for
+      rounding; still valid).
+    - **Clarabel certifies now**, with 10–100× less certification loss than
+      Mosek. Certified % (solve s), full configuration:
+
+      | Feeder | Clarabel default | Clarabel, reg. + refinement¹ | Mosek, 4 threads |
+      |---|---|---|---|
+      | 18_9 | 1.448 (13.2, NUMERICAL_ERROR) | 1.180 (13.6) | 1.159 (1.4) |
+      | 13_4 | 1.031 (6.2) | 1.053 (6.2) | 1.025 (5.0) |
+
+      On net+minor+rlt, 13_4: Clarabel 1.080% (certification loss 0.003)
+      against Mosek 1.132% (0.059). On net+minor, 18_9: Clarabel 3.961%
+      (0.003) against Mosek 4.003% (0.065). Clarabel's dual objective is
+      sometimes weaker (18_9: 1.173 vs 1.111%), but its duals are far more
+      consistent. ¹ `static_regularization_constant=1e-7`,
+      `iterative_refinement_reltol=1e-14`, `iterative_refinement_max_iter=50`,
+      `equilibrate_max_iter=50`.
+    - **Open.** Why the coupled model stalls Mosek's dual residual at about
+      3e-7 remains unexplained. The practical levers are now tighter factor
+      boxes (currents), which shrink the charged widths, and Clarabel as a
+      portable, better-certified alternative, which needs a panel run.
+
 ## Cones and solvers
 
 `cones=:auto` uses rotated cones and PSD blocks with a conic solver (Clarabel).

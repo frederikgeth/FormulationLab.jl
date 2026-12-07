@@ -1,7 +1,7 @@
 # Roadmap: cheap, reliable, scalable convex relaxations
 
 Working document (not part of the rendered docs). Update it whenever a finding
-changes the plan. Last updated: 2026-12-07 (roadmap rewrite after findings 1–27).
+changes the plan. Last updated: 2026-12-07 (finding 28: SLOW_PROGRESS diagnosis, Clarabel certifies).
 
 ## Goal
 
@@ -88,8 +88,8 @@ priority.
   source-import objective. No MV/LV transformers, meshed networks, taps or
   switching. Defaults (28k-row threshold, 10% targets, nominal scales) may
   not transfer.
-- **Mosek dependence**: all tuning used Mosek form 2. Clarabel has not been
-  re-tested since the re-based rows.
+- **Mosek dependence**: all tuning used Mosek form 2. Clarabel certifies
+  again since finding 28 (unboxed-variable fix); not yet run on the panel.
 - **Option sprawl**: the best configuration exists only in
   `examples/oa/oa_configs.jl` (~12 keywords). `OAOptions` defaults are not the
   best setting, and several options are dead ends.
@@ -117,7 +117,13 @@ base sets Ipopt's `nlp_scaling_method` or `obj_scaling_factor`.
 
 ### A. Well-posedness (now)
 
-1. **Root-cause SLOW_PROGRESS.** On the best configuration: census of
+1. **Root-cause SLOW_PROGRESS.** *Partly done (finding 28)*: not interval
+   rows, dependent equalities or complementarity; it arises only when network
+   RLT couples with minors or RLT. Loss = dual residual (~1e-7) on ~6700 free
+   off-diagonal moments × factor-box widths. Latent unboxed DER q variables
+   fixed; Clarabel now certifies with 10–100× less loss. Next: tighter
+   current boxes; a Clarabel panel; why Mosek's dual residual floors.
+   Original plan: On the best configuration: census of
    narrow-interval rows from cleaning, McCormick rows on narrow boxes,
    always-tight cones (`oa_implicit_equalities`), near-dependent rows;
    remove each suspect in turn (valid: only weakens) and check whether Mosek
@@ -171,6 +177,16 @@ base sets Ipopt's `nlp_scaling_method` or `obj_scaling_factor`.
 
 ## Log
 
+- 2026-12-07: SLOW_PROGRESS diagnosis (finding 28). Ruled out: interval rows
+  (none), exact dependencies (Mosek handles them; removing hurts), strict
+  complementarity, explicit moment boxes, tolerances (only relabel). The
+  stall needs network RLT coupled with minors or RLT. Certification loss is
+  about 1e-7 residuals on ~6700 free off-diagonal moments charged against
+  ±2 factor boxes. Bug: 13 DER q variables had no box (any residual gave
+  −∞); `_oa_close_box!` derives boxes from equality rows. Clarabel (with
+  regularisation and refinement) now certifies: 13_4 1.03 vs Mosek 1.025%,
+  similar time, loss 0.003 vs 0.06 pts. Next: Clarabel panel (portability),
+  tighter current boxes.
 - 2026-12-07: Roadmap rewritten after findings 1–27. Formulation settled;
   the top priority is now well-posedness (every solve ends at SLOW_PROGRESS,
   and the workarounds manage its consequences), then consolidation
