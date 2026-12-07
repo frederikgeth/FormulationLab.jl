@@ -97,9 +97,10 @@ Details: `docs/src/oa.md`, findings 1–40; results in `examples/oa/results/`.
 
 ### B2. Certificates from NLP multipliers (finding 42)
 
-- ~~Rounding-safe Lagrangian bound~~ done (finding 43). Next: sparse
-  null-space / KKT-inertia computation for 1000+ buses; bespoke cuts from
-  negative eigen-directions where the test fails.
+- ~~Rounding-safe Lagrangian bound~~ done (finding 43); ~~sparse~~ done
+  (finding 44: seconds on reduced feeders, ≤4 min at 7023 buses). Next:
+  verified ‖R₁₁⁻¹‖ bound (make the sparse margin rigorous); bespoke cuts from
+  negative eigen-directions where λ_min < 0 (2_4, 8_2 under DER ×2).
 
 ### C. Benchmarks
 
@@ -121,6 +122,11 @@ Details: `docs/src/oa.md`, findings 1–40; results in `examples/oa/results/`.
 
 ## Log
 
+- 2026-12-08: Sparse NLP-multiplier certificate (finding 44): SPQR null space
+  (explicit basis, nonbasic radius), standard rounding margin. All reduced ENWL
+  feeders certified ≤2.3e-4 % in ≤3 s; unreduced up to 7023 buses ≤0.016 % in
+  ≤4 min. Null-space margin uses an estimated ‖R₁₁⁻¹‖ (rounding-aware, not
+  strictly rigorous). Next: verified norm bound; bespoke cuts where λ_min < 0.
 - 2026-12-08: Rounding-safe NLP-multiplier certificate (finding 43): every base
   ENWL feeder certified globally optimal to within 1e-8–8e-5 % (8_2: 8.1e-5 %)
   without a conic solve; useless where the reduced Hessian has negative

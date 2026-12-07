@@ -1308,6 +1308,39 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
       Jacobian (8_2: 26 min). Next: sparse null-space or KKT-inertia
       computations, and smaller R (OBBT boxes) to shrink the margin terms.
 
+44. **Sparse NLP-multiplier certificate: seconds on every reduced feeder,
+    minutes up to 7023 buses.** `examples/oa/nlp_safe_certificate.jl`
+    (`METHOD=sparse`, the default; `dense` kept for cross-checks).
+    - **Null space.** A SuiteSparse QR with column pivoting gives
+      AP = Q[R₁₁ R₁₂; 0 0], with dependent rows handled, and an explicit basis
+      Z = P[−R₁₁⁻¹R₁₂; I]. It is not orthonormal, but w is then exactly the
+      displacement of the nonbasic variables, so ‖w‖ ≤ R_w over those
+      coordinates only: a smaller radius. M = ZᵀHZ is dense, of size
+      nullity (8–912). The same factorisation corrects x* onto Ax = b.
+      The null-space error margin uses ‖R₁₁⁻¹‖₂ estimated by power
+      iteration (×10). That is **rounding-aware, not strictly rigorous**; a
+      verified norm bound would close this.
+    - **Rounding margin** ρ now uses the standard bound for L(x₀):
+      γₙ(|x₀|ᵀ|H||x₀| + |q|ᵀ|x₀| + |c| + Σ|ν|(|a|ᵀ|x₀| + |rhs|)). The first
+      version's ‖H‖R² term dominated on large cases.
+    - **Results** (pf 0.9; certificate time only):
+
+      | Feeders | certified gap % | time |
+      |---|---|---|
+      | 12 reduced ENWL feeders (5–538 buses) | 3.5e-8 – 2.3e-4 (8_2) | ≤ 3 s (8_2: 26 min dense) |
+      | unreduced 309 / 602 / 991 buses | 1.7e-5 / 2.1e-5 / 2.6e-4 | 1–6 s |
+      | unreduced 1491 / 2068 / 2903 / 4080 | 1.4e-3 / 1.1e-3 / 3.9e-3 / 1.1e-3 | 13–85 s |
+      | unreduced 7023 (Network_8_Feeder_2) | 0.016 | 242 s |
+      | 13_4 DER ×2 | 1.0e-5 | 5 s |
+      | 2_4 / 8_2 DER ×2 | 24.9 / 61.7 (useless; λ_min < 0) | 1–3 s |
+
+      On the large cases the null-space margin δ dominates (7023 buses: 6.9e-5
+      of the 7.2e-5 gap in model units), so a tighter ‖R₁₁⁻¹‖ bound would help
+      further. The certificate is far tighter than IVRSDP on every case
+      except the negative-curvature ones, and needs no conic solve. 8_2
+      under DER ×2 also has genuine negative curvature, consistent with its
+      0.41% SDP gap.
+
 ## Cones and solvers
 
 `cones=:auto` uses rotated cones and PSD blocks with a conic solver (Clarabel).
