@@ -182,8 +182,10 @@ base sets Ipopt's `nlp_scaling_method` or `obj_scaling_factor`.
 - 2026-12-07: Panels on pf 0.9 DER reactive limits (finding 30): local optima
   rise up to 1.8% (13_4); gaps hold on most feeders but grow on 13_4 (no
   OBBT 1.04 → 1.95%, rank10 0.51 → 0.83%) and 18_9 (1.18 → 1.39%); 8_2
-  improves. The Q limit is only a linear bound on lifted moments; a
-  per-generator |s| or Q-cone (line-cone style) is the obvious strength step.
+  improves. The Q limit is only a linear bound on lifted moments (generator
+  channels already have power cones); next step: carry the new P/Q box into
+  the generator current boxes (|i| ≤ |s|max/|u|min), which the McCormick rows
+  and cones use.
 - 2026-12-07: Clarabel panel (finding 29): with regularisation 1e-7 and
   iterative refinement Clarabel certifies on all 14 feeders, within ±0.03 pt
   of Mosek on most, tighter on 8_2/2_4/19_4 and the 907-bus cases, looser on
