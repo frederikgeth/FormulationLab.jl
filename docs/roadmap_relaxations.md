@@ -88,8 +88,10 @@ priority.
   source-import objective. No MV/LV transformers, meshed networks, taps or
   switching. Defaults (28k-row threshold, 10% targets, nominal scales) may
   not transfer.
-- **Mosek dependence**: all tuning used Mosek form 2. Clarabel certifies
-  again since finding 28 (unboxed-variable fix); not yet run on the panel.
+- **Mosek dependence**: all tuning used Mosek form 2. Clarabel (regularised)
+  certifies on the whole panel (finding 29), slower on the largest feeders.
+- **Benchmark data**: until finding 29 every ENWL DER had unbounded reactive
+  power; results before then are for that optimistic problem.
 - **Option sprawl**: the best configuration exists only in
   `examples/oa/oa_configs.jl` (~12 keywords). `OAOptions` defaults are not the
   best setting, and several options are dead ends.
@@ -177,6 +179,14 @@ base sets Ipopt's `nlp_scaling_method` or `obj_scaling_factor`.
 
 ## Log
 
+- 2026-12-07: Clarabel panel (finding 29): with regularisation 1e-7 and
+  iterative refinement Clarabel certifies on all 14 feeders, within ±0.03 pt
+  of Mosek on most, tighter on 8_2/2_4/19_4 and the 907-bus cases, looser on
+  18_6; 2–7× slower on the largest. Default Clarabel fails on 6/14. So Mosek
+  is a speed preference, not a requirement. All ENWL DERs lacked reactive
+  limits (frederikgeth/BMOPFTools.jl#560); panels now apply the EN 50549-1
+  rule |q| ≤ p_max·tan(acos 0.9) in `prepare_case` (`BENCH_Q_PF=0` restores
+  the old data). Earlier results are for unlimited DER reactive power.
 - 2026-12-07: SLOW_PROGRESS diagnosis (finding 28). Ruled out: interval rows
   (none), exact dependencies (Mosek handles them; removing hurts), strict
   complementarity, explicit moment boxes, tolerances (only relabel). The

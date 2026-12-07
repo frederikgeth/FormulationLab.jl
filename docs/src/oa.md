@@ -854,6 +854,39 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
       boxes (currents), which shrink the charged widths, and Clarabel as a
       portable, better-certified alternative, which needs a panel run.
 
+29. **Clarabel certifies the whole panel once its regularisation is
+    tightened.** The no-OBBT best configuration was run on all 14 feeders
+    with three solvers (`oa_panel_{enwl,large}_clarabel_2026-12-07.md`):
+    Mosek (1 thread, form 2, auto repair), Clarabel with default settings,
+    and `clarabel_reg` (static regularisation 1e-7, iterative refinement to
+    1e-14, up to 50 equilibration iterations; no Mosek repair, so the run is
+    Mosek-free). Certified % (solve s):
+
+    | Feeder | Mosek | Clarabel default | Clarabel reg |
+    |---|---|---|---|
+    | 9_4 | 0.0004 (0.2) | 0.0041 | 0.0021 (0.3) |
+    | 5_6 | 0.032 (1.2) | 1.19 | 0.042 (4.0) |
+    | 18_6 | 0.037 (1.0) | 0.45 (NUM. ERROR) | 0.134 (2.7) |
+    | 22_4 | 0.081 (0.8) | 1.01 (NUM. ERROR) | 0.083 (9.2) |
+    | 13_1 | 2.112 (6.8) | 2.111 | 2.139 (6.5) |
+    | 18_9 | 1.180 (12.3) | 1.448 (NUM. ERROR) | 1.180 (13.5) |
+    | 19_4 | 0.044 (14.4) | 0.039 | **0.033** (7.4) |
+    | 3_2 | 0.364 (3.5) | 1.07 (NUM. ERROR) | 0.367 (23.7) |
+    | 13_4 | 1.036 (20.5) | 1.031 | 1.053 (6.3) |
+    | 2_4 | 0.508 (6.5) | 2055 (NUM. ERROR) | **0.498** (43.4) |
+    | 8_2 | 0.646 (107.5) | 3e7 (NUM. ERROR) | **0.557** (211.8) |
+    | t500 | 0.041 (14.0) | 0.040 | 0.039 (9.3) |
+    | t1000 | 0.172 (11.9) | 0.168 | 0.160 (9.9) |
+
+    With the regularised settings Clarabel certifies on every feeder,
+    within ±0.03 pts of Mosek on most. It is tighter on 8_2, 2_4, 19_4 and
+    the 907-bus cases, and looser on 18_6 (0.13 vs 0.04). It is 2–7× slower
+    on 3_2, 2_4 and 8_2, and faster on 13_4 and 19_4. Default Clarabel is
+    not usable (NUMERICAL_ERROR on 6 of 14). The Mosek dependence is
+    therefore a speed preference, not a requirement. All earlier panels
+    (findings 1–28) ran on ENWL data whose DERs have no reactive limits; see
+    finding 30.
+
 ## Cones and solvers
 
 `cones=:auto` uses rotated cones and PSD blocks with a conic solver (Clarabel).

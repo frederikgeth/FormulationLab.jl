@@ -13,16 +13,19 @@ using MosekTools
 const FL=FormulationLab
 
 const OA_TIME_LIMIT=120.0
-_oa_optimizer(s)=s==:clarabel ? Clarabel.Optimizer : s==:mosek ? Mosek.Optimizer : Ipopt.Optimizer
+_oa_optimizer(s)=s in (:clarabel,:clarabel_reg) ? Clarabel.Optimizer : s==:mosek ? Mosek.Optimizer : Ipopt.Optimizer
 # Mosek solve form tried first (the other is the fallback). Form 1 (primal)
 # was the default until 2026-12-06: before `rlt_basis=:combine`, the dual
 # form stalled on near-dependent network RLT rows. With re-based rows form 2
 # is better on every panel feeder and 2-6x faster (docs/src/oa.md, finding 22).
 const OA_MOSEK_FORM=parse(Int,get(ENV,"OA_MOSEK_FORM","2"))
 _oa_solver_options(s)=s==:clarabel ? (verbose=false,time_limit=OA_TIME_LIMIT) :
+    # Tighter regularisation and iterative refinement: far more consistent duals (finding 28).
+    s==:clarabel_reg ? (verbose=false,time_limit=OA_TIME_LIMIT,static_regularization_constant=1e-7,
+        iterative_refinement_reltol=1e-14,iterative_refinement_max_iter=50,equilibrate_max_iter=50) :
     s==:mosek ? (QUIET=true,MSK_DPAR_OPTIMIZER_MAX_TIME=OA_TIME_LIMIT,MSK_IPAR_NUM_THREADS=1,MSK_IPAR_INTPNT_SOLVE_FORM=OA_MOSEK_FORM) :
     ivr_ipopt_options(max_cpu_time=OA_TIME_LIMIT,max_iter=3000)
-_oa_obbt_options(s)=s==:clarabel ? (verbose=false,time_limit=30.0) :
+_oa_obbt_options(s)=s in (:clarabel,:clarabel_reg) ? (verbose=false,time_limit=30.0) :
     s==:mosek ? (QUIET=true,MSK_IPAR_NUM_THREADS=1,MSK_IPAR_INTPNT_SOLVE_FORM=parse(Int,get(ENV,"OA_OBBT_FORM",string(OA_MOSEK_FORM)))) : ivr_ipopt_options(max_cpu_time=30.0)
 # A bound is reported from the conic dual objective when the solver stopped
 # near-optimal; only OPTIMAL (conic) / LOCALLY_SOLVED (NLP estimate) are "clean".
@@ -36,7 +39,8 @@ const OA_EXACT_GROUNDS=get(ENV,"OA_EXACT_GROUNDS","1")=="1"
 # than 0.02% of it, with a 60 s LP limit (docs/src/oa.md, findings 12, 22, 24);
 # OA_REPAIR=0: never.
 const OA_REPAIR=get(ENV,"OA_REPAIR","auto")
-_oa_repair(s)=OA_REPAIR=="0" || s==:ipopt ? (;) : (repair_optimizer=Mosek.Optimizer,
+# Repair uses Mosek as the LP solver, so only Mosek configurations get it (portability runs stay Mosek-free).
+_oa_repair(s)=OA_REPAIR=="0" || s!=:mosek ? (;) : (repair_optimizer=Mosek.Optimizer,
     repair_solver_options=(QUIET=true,MSK_IPAR_NUM_THREADS=1,MSK_DPAR_OPTIMIZER_MAX_TIME=OA_REPAIR=="1" ? OA_TIME_LIMIT : 60.0),
     repair_threshold=OA_REPAIR=="1" ? 0.0 : 2e-4)
 function _oa_prepare(path)
@@ -137,7 +141,7 @@ function run_oa_panel(manifest,output;configs=OA_DEFAULT_PANEL,max_buses=600,soc
     cases=JSON3.read(read(manifest,String),Vector{Dict{String,Any}})
     data=Dict("julia"=>string(VERSION),"ipopt"=>string(pkgversion(Ipopt)),"clarabel"=>string(pkgversion(Clarabel)),
         "formulationlab_revision"=>readchomp(`git rev-parse HEAD`),"time_limit_seconds"=>OA_TIME_LIMIT,
-        "exact_grounds"=>OA_EXACT_GROUNDS,"dual_repair"=>OA_REPAIR,"mosek_form"=>OA_MOSEK_FORM,
+        "exact_grounds"=>OA_EXACT_GROUNDS,"bench_q_pf"=>get(ENV,"BENCH_Q_PF","0.9"),"dual_repair"=>OA_REPAIR,"mosek_form"=>OA_MOSEK_FORM,
         "configs"=>Dict(n=>Dict("families"=>OA_CONFIGS[n].families,"bounds"=>OA_CONFIGS[n].bounds,
             "solver"=>OA_CONFIGS[n].solver,"extra"=>Dict(string(k)=>string(v) for (k,v) in pairs(OA_CONFIGS[n].extra))) for n in configs),
         "cases"=>Any[])

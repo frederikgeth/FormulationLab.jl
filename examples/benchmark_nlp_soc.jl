@@ -15,6 +15,19 @@ function prepare_case(path)
     end
     for s in values(net["voltage_source"]);s["cost"]=ones(length(s["terminal_map"]));pop!(s,"energy_cost_rate",nothing);end
     for g in values(get(net,"generator",Dict()));g["cost"]=zeros(length(g["p_max"]));pop!(g,"energy_cost_rate",nothing);end
+    # Reactive capability: a generator without q_min/q_max/s_max has unbounded Q
+    # (all 2064 ENWL reduced DERs). Apply BMOPFTools' augment_case rule
+    # |q| ≤ p_max·tan(acos pf), EN 50549-1 pf = 0.9 (BENCH_Q_PF=0 disables;
+    # frederikgeth/BMOPFTools.jl#560).
+    pf=parse(Float64,get(ENV,"BENCH_Q_PF","0.9"))
+    if pf>0
+        t=tan(acos(pf));n=0
+        for g in values(get(net,"generator",Dict()))
+            (haskey(g,"q_min") || haskey(g,"q_max") || haskey(g,"s_max") || !haskey(g,"p_max")) && continue
+            g["q_max"]=Float64.(g["p_max"]).*t;g["q_min"]=-g["q_max"];n+=1
+        end
+        n>0 && push!(changes,"reactive limits |q| <= p_max*tan(acos $pf) on $n generators (EN 50549-1, as BMOPFTools augment_case)")
+    end
     for (family,table) in net
         table isa AbstractDict || continue
         for (id,d) in table
