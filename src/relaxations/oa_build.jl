@@ -80,6 +80,18 @@ from independent switches:
   and meant to be iterated (`obbt_rounds`). `:auto` picks `:global` (one
   round) when the OBBT relaxation has at most `obbt_auto_rows` rows, else
   `:local` (`obbt_rounds` rounds)
+- `obbt_rank`: target order. `:width` (widest box first) or `:dual`: before
+  each OBBT round the full relaxation is solved once (`obbt_solver_options`),
+  and each target is ranked by the duals of the McCormick rows built from its
+  box (Σ |y|·max|coefficient|, times the box width). That solve's certified
+  bound is logged (`stage=:rank`, `bound` in model units).
+- `obbt_fraction`: the share of targets (highest rank first) that OBBT
+  bounds in each round; with `obbt_rank=:dual`, targets whose box rows carry
+  no dual are skipped as well
+- `obbt_rank_solver_options`: solver options of the ranking solve (`nothing`:
+  `obbt_solver_options`)
+- `obbt_rerank`: re-solve and re-rank before every round (`false`: rank once,
+  before the first round)
 - `cones`: `:auto` (conic if the optimizer supports cones, else `:smooth`),
   `:conic`, `:smooth` (ε-smoothed convex rows, `cone_smoothing`, still an
   outer approximation) or `:quadratic` (Σt² ≤ wl rows, degenerate at apexes)
@@ -106,6 +118,10 @@ Base.@kwdef struct OAOptions
     obbt_depth::Int=4
     obbt_max_rows::Int=20000
     obbt_auto_rows::Int=28000
+    obbt_rank::Symbol=:width
+    obbt_fraction::Float64=1.0
+    obbt_rank_solver_options::Any=nothing
+    obbt_rerank::Bool=true
     cones::Symbol=:auto
     kcl_multipliers::Symbol=:bus
     row_multipliers::Symbol=:support
@@ -134,6 +150,8 @@ function _oa_check(o::OAOptions)
     o.obbt_targets in (:voltage,:current,:all) || throw(ArgumentError("unknown OBBT targets :$(o.obbt_targets)"))
     o.obbt_scope in (:global,:local,:auto) || throw(ArgumentError("unknown OBBT scope :$(o.obbt_scope)"))
     (o.obbt_depth>=1 && o.obbt_max_rows>=1) || throw(ArgumentError("obbt_depth and obbt_max_rows must be positive"))
+    o.obbt_rank in (:width,:dual) || throw(ArgumentError("unknown OBBT rank :$(o.obbt_rank)"))
+    0<o.obbt_fraction<=1 || throw(ArgumentError("obbt_fraction must lie in (0, 1]"))
     o.cones in (:auto,:conic,:quadratic,:smooth) || throw(ArgumentError("unknown cones mode :$(o.cones)"))
     o.moment_scaling in (true,false,:bounds,:nominal,:none) || throw(ArgumentError("unknown moment_scaling $(o.moment_scaling)"))
     o.minor_basis in (:plain,:drop) || throw(ArgumentError("unknown minor_basis :$(o.minor_basis)"))
@@ -283,6 +301,7 @@ function _oa_assemble(input,optimizer,options::OAOptions,B::OABounds;conic::Bool
     L=_OALift(model;homog,probe,scale)
     aliasing=options.aliasing ? _oa_aliases!(L;max_terms=options.alias_max_terms,max_fill=options.alias_max_fill) : (fixed=0,aliased=0)
     tags=Dict{JuMP.ConstraintRef,Symbol}();model.ext[:oa_row_tags]=tags
+    owners=Dict{JuMP.ConstraintRef,Vector{String}}();model.ext[:oa_row_owners]=owners
     _oa_tag_rows!(tags,model,:exact)
     stats=_oa_lift_model!(L,options;conic)
     _oa_tag_rows!(tags,model,:lift)
@@ -296,7 +315,7 @@ function _oa_assemble(input,optimizer,options::OAOptions,B::OABounds;conic::Bool
     duplicates=options.merge_duplicate_rows ? _oa_merge_duplicate_rows!(model) : (groups=0,rows_removed=0)
     conditioning=options.row_conditioning==:none ? (cleaned_terms=0,rows=0) :
         _oa_condition_rows!(model,_oa_safe_box(model,L,B);tol=options.row_clean_tol,
-            equilibrate=options.row_conditioning==:clean_equilibrate,tags)
+            equilibrate=options.row_conditioning==:clean_equilibrate,tags,owners)
     optimizer===nothing || JuMP.set_optimizer(model,optimizer)
     exact,channels,L,(;lifting=stats,families=copy(ctx.counts),lifted_products=length(L.pairs),
         fixed_zero_variables=zeros,determined_variables=determined,aliasing,duplicates,conditioning)
@@ -316,7 +335,7 @@ subproblems from a shared queue. All subproblems of a round use the boxes from
 the start of the round, so the result does not depend on the thread count
 (up to the time limit).
 """
-function _oa_obbt!(B::OABounds,assemble,options;optimizer=nothing)
+function _oa_obbt!(B::OABounds,assemble,options;optimizer=nothing,weights=nothing)
     t0=time()
     ex,channels,L,_=assemble()
     scope=options.obbt_scope
@@ -337,6 +356,19 @@ function _oa_obbt!(B::OABounds,assemble,options;optimizer=nothing)
         w=max(x[2]-x[1],x[4]-x[3]);isfinite(w) ? w : Inf
     end
     order=sortperm(eachindex(targets);by=width,rev=true)
+    if weights!==nothing
+        # Dual rank: a voltage target's box is shared by its channel group.
+        group=Dict{Any,Vector{String}}()
+        for c in channels;push!(get!(group,(c.vkey,round(c.θu;digits=12)),String[]),c.label);end
+        score(t)=begin
+            label,part=targets[t];c=bylabel[label]
+            names=part==:u ? [l*"/u" for l in group[(c.vkey,round(c.θu;digits=12))]] : [label*"/i"]
+            w=width(t);sum(n->get(weights,n,0.0),names)*(isfinite(w) ? w : 1.0)
+        end
+        sc=Dict(t=>score(t) for t in eachindex(targets))
+        order=sort(filter(t->sc[t]>0,order);by=t->sc[t],rev=true,alg=MergeSort)
+    end
+    order=order[1:min(end,ceil(Int,options.obbt_fraction*length(targets)))]
     jobs=[(t,k) for t in order for k in 1:4]
     values=fill(NaN,length(jobs));done=falses(length(jobs))
     next=Threads.Atomic{Int}(0)
@@ -431,6 +463,32 @@ function _oa_obbt!(B::OABounds,assemble,options;optimizer=nothing)
 end
 
 """
+Solve the full relaxation once and weight every box owner (channel label plus
+"/u" or "/i") by the duals of the McCormick rows built from its box:
+Σ |y|·max|coefficient| (invariant under row scaling). The solve's certified
+bound is logged as `stage=:rank`.
+"""
+function _oa_rank!(B::OABounds,assemble,options)
+    t0=time()
+    ex,_,L,_=assemble();m=ex.model;JuMP.set_silent(m)
+    _set_solver_options!(m,something(options.obbt_rank_solver_options,options.obbt_solver_options))
+    JuMP.optimize!(m)
+    weights=Dict{String,Float64}()
+    if JuMP.has_duals(m)
+        for (c,names) in get(m.ext,:oa_row_owners,Dict{JuMP.ConstraintRef,Vector{String}}())
+            JuMP.is_valid(m,c) || continue
+            f=JuMP.constraint_object(c).func
+            w=abs(JuMP.dual(c))*maximum(abs,values(f.terms);init=0.0)
+            (isfinite(w) && w>0) || continue
+            for n in names;weights[n]=get(weights,n,0.0)+w;end
+        end
+    end
+    bound=_oa_safe_min(m,L,B)
+    push!(B.log,(;stage=:rank,bound,status=string(JuMP.termination_status(m)),owners=length(weights),seconds=time()-t0))
+    weights
+end
+
+"""
     build_ivr_oa_opf(input, optimizer; options=OAOptions(), bounds=nothing)
 
 Run the configured bound stages and assemble the outer approximation. An
@@ -457,9 +515,12 @@ function build_ivr_oa_opf(input,optimizer;options::OAOptions=OAOptions(),bounds:
         B.selection===nothing && (B.selection=copy(B.variables))
         oopt=options.obbt_families===nothing ? options :
             OAOptions(;(f=>getfield(options,f) for f in fieldnames(OAOptions))...,families=options.obbt_families)
-        for _ in 1:options.obbt_rounds
+        weights=nothing
+        for round in 1:options.obbt_rounds
             timings[:obbt]+=@elapsed begin
-                _oa_obbt!(B,(Bw=B)->_oa_assemble(input,optimizer,oopt,Bw;conic),options;optimizer)
+                options.obbt_rank==:dual && (round==1 || options.obbt_rerank) &&
+                    (weights=_oa_rank!(B,()->_oa_assemble(input,optimizer,options,B;conic),options))
+                _oa_obbt!(B,(Bw=B)->_oa_assemble(input,optimizer,oopt,Bw;conic),options;optimizer,weights)
                 # Propagate on a fresh exact model: bounds are keyed by original
                 # variable indices, never by lifted variables of a relaxation.
                 if :propagate in options.bounds

@@ -1,7 +1,7 @@
 # Roadmap: cheap, reliable, scalable convex relaxations
 
 Working document (not part of the rendered docs). Update it whenever a finding
-changes the plan. Last updated: 2026-12-07 (local OBBT).
+changes the plan. Last updated: 2026-12-07 (dual-ranked OBBT).
 
 ## Goal
 
@@ -107,8 +107,10 @@ base sets Ipopt's `nlp_scaling_method` or `obj_scaling_factor`.
 
 ### B. Strength per second
 
-5. **Cheaper OBBT**: local OBBT (`obbt_scope=:local/:auto`, finding 25) done;
-   remaining ideas:
+5. **Cheaper OBBT**: local OBBT (`obbt_scope=:local/:auto`, finding 25) and
+   dual-ranked targets (`obbt_rank=:dual`, finding 26) done; reduced-cost
+   tightening tried and useless (duals sit on rows, not boxes). Remaining
+   ideas:
    - targets ranked by sensitivity (reduced costs of box rows), not width;
    - re-use the factorisation or warm start between subproblems;
    - LP-only OBBT on a linear outer approximation;
@@ -153,6 +155,13 @@ base sets Ipopt's `nlp_scaling_method` or `obj_scaling_factor`.
 
 ## Log
 
+- 2026-12-07: Dual-ranked OBBT (finding 26): McCormick rows record their box
+  owners; one ranking solve weights targets by |dual|·coefficient·width;
+  local OBBT on the top 10% (`obbt-rank10`) is 3–8× faster than auto
+  (8_2 199 s vs 566 s, 0.465 vs 0.444%; 13_4 0.51 vs 0.43%), worse on 13_1
+  (1.34 vs 0.81%). Width-ranked 10% is useless (13_4 0.97%). Reduced-cost
+  tightening: 8/2139 variables shrink, dropped. Next: B&B re-solve
+  readiness; deterministic budgets.
 - 2026-12-07: Local OBBT (finding 25): each target is bounded over the rows
   near it in the variable–row graph (row budget 4000), boxes elsewhere, 3
   rounds; still certified. `obbt_scope=:auto` picks global below 28k OBBT-model

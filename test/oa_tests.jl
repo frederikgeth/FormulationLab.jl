@@ -162,6 +162,19 @@ end
         obbt_rounds=2,obbt_solver_options=(verbose=false,))).bounds.log)
     @test [x.scope for x in ba(10^7)]==[:global]
     @test [x.scope for x in ba(1)]==[:local,:local]
+    # Dual-ranked OBBT: a ranking solve (certified bound logged), then only the
+    # top half of the targets; still contains the exact point.
+    br(rerank)=build_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(ivr=_oa_ivr(sb),
+        families=[:network_rlt,:minor,:rlt],obbt_families=[:network_rlt,:minor],bounds=[:declared,:propagate,:obbt],
+        obbt_scope=:local,obbt_rounds=2,obbt_rank=:dual,obbt_fraction=0.5,obbt_rerank=rerank,obbt_solver_options=(verbose=false,)))
+    b=br(true)
+    @test isempty(oa_containment_report(b,point;atol=1e-6))
+    rk=filter(x->x.stage==:rank,b.bounds.log);ob=filter(x->x.stage==:obbt,b.bounds.log)
+    @test length(rk)==2 && all(x->isfinite(x.bound) && x.owners>0,rk)
+    @test all(x->0<x.solves<=2*x.targets+4,ob) && ob[1].improved>0
+    @test length(filter(x->x.stage==:rank,br(false).bounds.log))==1
+    @test_throws ArgumentError OAOptions(obbt_rank=:random) |> _FLOA._oa_check
+    @test_throws ArgumentError OAOptions(obbt_fraction=0.0) |> _FLOA._oa_check
     # Threaded OBBT: same subproblems, same boxes (workers own their models).
     obbt(n)=build_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(ivr=_oa_ivr(sb),
         families=[:network_rlt,:minor],bounds=[:declared,:propagate,:obbt],obbt_targets=:voltage,

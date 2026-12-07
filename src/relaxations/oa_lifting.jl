@@ -375,11 +375,11 @@ become a narrow interval). Terms of unboxed variables are kept. With
 `equilibrate`, each row is then scaled by a power of two (exact in floating
 point) so its largest coefficient lies in [0.5, 1).
 """
-function _oa_condition_rows!(model::JuMP.Model,box;tol=1e-9,equilibrate=true,tags=nothing)
+function _oa_condition_rows!(model::JuMP.Model,box;tol=1e-9,equilibrate=true,tags=nothing,owners=nothing)
     cleaned=0;changed=0
     for (F,S) in collect(JuMP.list_of_constraint_types(model))
         F==JuMP.AffExpr || continue
-        refs=JuMP.all_constraints(model,F,S);new=JuMP.ScalarConstraint[];keep=trues(length(refs));newtags=Symbol[]
+        refs=JuMP.all_constraints(model,F,S);new=JuMP.ScalarConstraint[];keep=trues(length(refs));newtags=Symbol[];newowners=Any[]
         for (n,c) in enumerate(refs)
             o=JuMP.constraint_object(c);f=o.func
             isempty(f.terms) && continue
@@ -405,11 +405,13 @@ function _oa_condition_rows!(model::JuMP.Model,box;tol=1e-9,equilibrate=true,tag
                 isinf(hi) ? JuMP.MOI.GreaterThan(lo) : JuMP.MOI.Interval(lo,hi)
             push!(new,JuMP.ScalarConstraint(g,set));keep[n]=false
             tags===nothing || push!(newtags,get(tags,c,:unknown))
+            owners===nothing || push!(newowners,get(owners,c,nothing))
             cleaned+=k;changed+=1
         end
-        for (n,c) in enumerate(refs);keep[n] || (JuMP.delete(model,c);tags===nothing || delete!(tags,c));end
+        for (n,c) in enumerate(refs);keep[n] || (JuMP.delete(model,c);tags===nothing || delete!(tags,c);owners===nothing || delete!(owners,c));end
         for (n,con) in enumerate(new)
             c=JuMP.add_constraint(model,con);tags===nothing || (tags[c]=newtags[n])
+            owners===nothing || newowners[n]===nothing || (owners[c]=newowners[n])
         end
     end
     (cleaned_terms=cleaned,rows=changed)

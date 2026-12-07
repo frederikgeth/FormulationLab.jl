@@ -26,14 +26,15 @@ _oa_widen(ctx,lo,hi)=(lo-ctx.margin*(1+abs(lo)),hi+ctx.margin*(1+abs(hi)))
 _oa_finite(lo,hi)=isfinite(lo) && isfinite(hi)
 
 """McCormick envelope of X = f g on [lf,uf]×[lg,ug] (squares when `square`)."""
-function _oa_mccormick!(ctx,X,f,g,bf,bg,family;square=false)
+function _oa_mccormick!(ctx,X,f,g,bf,bg,family;square=false,owner=nothing)
     m=ctx.model
+    own(c)=(owner===nothing || (push!(get!(Vector{String},get!(Dict{JuMP.ConstraintRef,Vector{String}},m.ext,:oa_row_owners),c),owner...));c)
     if square
         lf,uf=_oa_widen(ctx,bf...)
         _oa_sqle!(ctx,[_oa_free(f)],X,family;label="square")
         _oa_finite(lf,uf) || return
         uf-lf<=1e-6*(1+max(abs(lf),abs(uf))) && (_oa_count!(ctx,:mccormick_skipped_degenerate);return)
-        JuMP.@constraint(m,X<=(lf+uf)*f-lf*uf);_oa_count!(ctx,family)
+        own(JuMP.@constraint(m,X<=(lf+uf)*f-lf*uf));_oa_count!(ctx,family)
         return
     end
     lf,uf=_oa_widen(ctx,bf...);lg,ug=_oa_widen(ctx,bg...)
@@ -43,10 +44,10 @@ function _oa_mccormick!(ctx,X,f,g,bf,bg,family;square=false)
     # "OPTIMAL" points violating rows by O(1). Skipping it is valid (weaker).
     degenerate(l,u)=u-l<=1e-6*(1+max(abs(l),abs(u)))
     (degenerate(lf,uf) || degenerate(lg,ug)) && (_oa_count!(ctx,:mccormick_skipped_degenerate);return)
-    JuMP.@constraint(m,X>=lf*g+lg*f-lf*lg)
-    JuMP.@constraint(m,X>=uf*g+ug*f-uf*ug)
-    JuMP.@constraint(m,X<=uf*g+lg*f-uf*lg)
-    JuMP.@constraint(m,X<=lf*g+ug*f-lf*ug)
+    own(JuMP.@constraint(m,X>=lf*g+lg*f-lf*lg))
+    own(JuMP.@constraint(m,X>=uf*g+ug*f-uf*ug))
+    own(JuMP.@constraint(m,X<=uf*g+lg*f-uf*lg))
+    own(JuMP.@constraint(m,X<=lf*g+ug*f-lf*ug))
     _oa_count!(ctx,family,4)
 end
 
@@ -92,14 +93,15 @@ function _oa_family_rlt!(ctx)
     for c in ctx.channels
         cb=_oa_cb(ctx.bounds,c)
         a,b=_oa_rotated_u(c);(ba,bb)=_oa_wbox(cb.u)
-        _oa_mccormick!(ctx,_oa_moment!(L,a,a),a,a,ba,ba,:rlt;square=true)
-        _oa_mccormick!(ctx,_oa_moment!(L,b,b),b,b,bb,bb,:rlt;square=true)
+        ou=[c.label*"/u"];oi=[c.label*"/i"]
+        _oa_mccormick!(ctx,_oa_moment!(L,a,a),a,a,ba,ba,:rlt;square=true,owner=ou)
+        _oa_mccormick!(ctx,_oa_moment!(L,b,b),b,b,bb,bb,:rlt;square=true,owner=ou)
         _oa_is_power(c) || continue
         r,s=_oa_rotated_i(c);(br,bs)=_oa_wbox(cb.i)
-        _oa_mccormick!(ctx,_oa_moment!(L,r,r),r,r,br,br,:rlt;square=true)
-        _oa_mccormick!(ctx,_oa_moment!(L,s,s),s,s,bs,bs,:rlt;square=true)
+        _oa_mccormick!(ctx,_oa_moment!(L,r,r),r,r,br,br,:rlt;square=true,owner=oi)
+        _oa_mccormick!(ctx,_oa_moment!(L,s,s),s,s,bs,bs,:rlt;square=true,owner=oi)
         for (f,bf) in ((a,ba),(b,bb)),(g,bg) in ((r,br),(s,bs))
-            _oa_mccormick!(ctx,_oa_moment!(L,f,g),f,g,bf,bg,:rlt)
+            _oa_mccormick!(ctx,_oa_moment!(L,f,g),f,g,bf,bg,:rlt;owner=[ou;oi])
         end
     end
 end

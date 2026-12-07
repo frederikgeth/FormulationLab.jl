@@ -69,6 +69,7 @@ function oa_case(net,sb,configs;soc=false,containment_limit=20_000)
                 extra[:obbt_cutoff]=ub/scale+1e-6*abs(ub/scale)
             end
             :obbt in c.bounds && (extra[:obbt_solver_options]=_oa_obbt_options(c.solver))
+            get(extra,:obbt_rank,:width)==:dual && (extra[:obbt_rank_solver_options]=_oa_solver_options(c.solver))
             o=OAOptions(;ivr,families=c.families,bounds=c.bounds,extra...)
             bt=@elapsed b=build_ivr_oa_opf(net,_oa_optimizer(c.solver);options=o)
             entry["build_seconds"]=bt
@@ -77,6 +78,8 @@ function oa_case(net,sb,configs;soc=false,containment_limit=20_000)
             end
             ob=filter(x->x.stage==:obbt,b.bounds.log)
             isempty(ob) || (entry["obbt"]=[Dict(string(k)=>v for (k,v) in pairs(x)) for x in ob])
+            rk=filter(x->x.stage==:rank,b.bounds.log)
+            isempty(rk) || (entry["rank"]=[Dict("bound_W"=>finite(x.bound*scale),"seconds"=>x.seconds,"status"=>x.status,"owners"=>x.owners) for x in rk])
             if point!==nothing
                 rep=oa_containment_report(b,point;atol=1e-6)
                 entry["containment_violations"]=length(rep)

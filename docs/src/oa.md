@@ -706,6 +706,63 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
     0.005 in the earlier global run, with a dual objective of 0.015. This is
     the same ±0.03 pt run-to-run variance as in finding 24.
 
+26. **Reduced-cost tightening doesn't help. Ranking targets by dual does:
+    OBBT on 10% of targets keeps most of the gain at 3–8× less build time.**
+    - **Reduced-cost tightening** uses the certified Lagrangian from the
+      safe bound. For x with objective ≤ UB, each variable satisfies
+      x_v ≤ lo_v + (UB − LB)/r_v (and the mirror case for r_v < 0). After
+      the root solve without OBBT, almost every reduced coefficient is about
+      zero, because the duals sit on rows, not on boxes. Only 8 of 2139
+      boxed variables shrink on 13_4, 13 of 1134 on 18_9, and no moments on
+      either. Not implemented.
+    - **Dual ranking** (`obbt_rank=:dual`, `obbt_fraction`, `obbt_rerank`).
+      Every rotated McCormick row records the channel boxes it is built from
+      (`model.ext[:oa_row_owners]`; row conditioning carries this over). One
+      solve of the full relaxation ranks each target by
+      width × Σ |y|·max|coefficient| over its rows, which does not change
+      when rows are rescaled. Local OBBT then bounds only the top fraction.
+      The ranking solve's certified bound is logged (`stage=:rank`).
+    - **Probe, 13_4**, local OBBT with 3 rounds, certified % (build s):
+
+      | Targets | dual rank, re-ranked | dual rank, once | width rank |
+      |---|---|---|---|
+      | 100% | 0.429 (129) | — | 0.432 (93) |
+      | 50% | 0.443 (81) | — | — |
+      | 25% | 0.450 (52) | 0.461 (36) | 0.545 (27) |
+      | 10% | 0.477 (39) | 0.504 (34) | 0.967 (23) |
+
+      The duals pick the right 10%: the widest 10% gets almost nothing.
+      Ranking once loses little. On 8_2, ranking once (a 24 s solve) with
+      10% of targets certifies 0.470% in an 88 s build, against 0.448% in
+      409 s with all targets.
+
+    Panel `obbt-rank10` (rank once, 10% of targets, 3 local rounds;
+    `oa_panel_{enwl,large}_obbt_rank10_2026-12-07.md`), certified %
+    (build+solve s):
+
+    | Feeder | rank10 | auto (finding 25) | no OBBT |
+    |---|---|---|---|
+    | 5_6 | 0.013 (13) | 0.039 (44) | 0.031 (1) |
+    | 18_6 | 0.022 (10) | 0.016 (53) | 0.037 (1) |
+    | 22_4 | 0.015 (13) | 0.017 (95) | 0.081 (1) |
+    | 13_1 | 1.34 (39) | 0.813 (188) | 2.12 (7) |
+    | 18_9 | 0.322 (32) | 0.188 (246) | 1.18 (12) |
+    | 19_4 | 0.037 (40) | 0.024 (289) | 0.045 (14) |
+    | 3_2 | 0.171 (42) | 0.134 (234) | 0.375 (4) |
+    | 13_4 | 0.508 (44) | 0.427 (111) | 1.18 (20) |
+    | 2_4 | 0.302 (47) | 0.294 (269) | 0.508 (8) |
+    | 8_2 | 0.465 (199) | 0.444 (566) | 0.646 (105) |
+    | t500 | 0.0002 (33) | 0.0002 (122) | 0.059 (16) |
+    | t1000 | 0.008 (34) | 0.0003 (110) | 0.172 (14) |
+
+    No containment violations, and every feeder improves on no OBBT. rank10
+    is 3–8× faster than auto and keeps most of its gain. The exceptions are
+    13_1 and 18_9, where the bound depends on many targets (13_1 gets 1.34
+    vs 0.81). It could serve as the cheap root setting, with auto or a
+    larger fraction as the strong one. In this panel 8_2's total is
+    dominated by the final solve (about 85 s) and the ranking solve, not by
+    OBBT.
+
 ## Cones and solvers
 
 `cones=:auto` uses rotated cones and PSD blocks with a conic solver (Clarabel).
