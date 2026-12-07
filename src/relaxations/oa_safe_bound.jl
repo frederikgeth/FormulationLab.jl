@@ -272,6 +272,13 @@ function _oa_model_box(m::JuMP.Model;passes::Int=20)
         box[v]=JuMP.is_fixed(v) ? (JuMP.fix_value(v),JuMP.fix_value(v)) :
             (JuMP.has_lower_bound(v) ? JuMP.lower_bound(v) : -Inf,JuMP.has_upper_bound(v) ? JuMP.upper_bound(v) : Inf)
     end
+    # A formulation may record a box valid for every AC-feasible lift (not
+    # imposed on the model), e.g. IVRSDP's PSD block entries from coordinate
+    # magnitude bounds: the safe bound then bounds the AC optimum.
+    for (v,(lo,hi)) in get(m.ext,:oa_entry_box,Dict{JuMP.VariableRef,NTuple{2,Float64}}())
+        haskey(box,v) || continue
+        old=box[v];box[v]=(max(old[1],lo),min(old[2],hi))
+    end
     rows=Tuple{JuMP.AffExpr,NTuple{2,Float64}}[]
     for (F,S) in JuMP.list_of_constraint_types(m)
         F in (JuMP.AffExpr,JuMP.VariableRef) || continue

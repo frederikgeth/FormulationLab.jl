@@ -51,7 +51,7 @@ function _sdp_sorted_subset(a, b)
     ia > length(a)
 end
 
-function _sdp_psd(model,m,cone)
+function _sdp_psd(model,m,cone;bound=nothing)
     if haskey(model.ext,:soc_policy)
         H=@variable(model,[1:m,1:m] in HermitianMatrixSpace())
         _soc_block!(model,H)
@@ -60,16 +60,19 @@ function _sdp_psd(model,m,cone)
     m==0 && return zeros(ComplexF64,0,0)
     if m==1
         x=@variable(model,lower_bound=0)
-        return reshape([x+0im],1,1)
+        H1=reshape([x+0im],1,1);bound===nothing || _sdp_record_block_box!(model,H1,bound)
+        return H1
     elseif m==2
         a=@variable(model);b=@variable(model);c=@variable(model);d=@variable(model)
         @constraint(model,[a,b,sqrt(2)*c,sqrt(2)*d] in RotatedSecondOrderCone())
-        return [a+0im c+im*d;c-im*d b+0im]
+        H2=[a+0im c+im*d;c-im*d b+0im];bound===nothing || _sdp_record_block_box!(model,H2,bound)
+        return H2
     elseif cone==:hermitian
         return @variable(model,[1:m,1:m] in HermitianPSDCone())
     end
     X=@variable(model,[1:2m,1:2m],PSD)
     haskey(model.ext,:ac_audit) && push!(model.ext[:ac_audit].real_embeddings,X)
+    bound===nothing || _sdp_record_block_box!(model,X,bound)
     [(X[i,j]+X[m+i,m+j]+im*(X[m+i,j]-X[i,m+j]))/2 for i in 1:m,j in 1:m]
 end
 
@@ -351,7 +354,7 @@ function _sdp_sparse_moment(model,A,supports,options,diagnostics;scales=ones(siz
     if options.decomposition==:auto && m<=32
         diagnostics[:decomposition]=:dense
         diagnostics[:electrical_residual]=norm(A*N,Inf);diagnostics[:reduced_dimension]=m
-        return _sdp_psd(model,m,options.cone),N
+        return _sdp_psd(model,m,options.cone;bound=_sdp_reduced_bound(model,N)),N
     end
     diagnostics[:decomposition]=:chordal
     cliques,parents=_sdp_cliques(n,supports;
@@ -380,7 +383,7 @@ function _sdp_sparse_moment(model,A,supports,options,diagnostics;scales=ones(siz
         diagnostics[:decomposition]=:dense
         diagnostics[:electrical_residual]=norm(A*N,Inf)
         diagnostics[:reduced_dimension]=m
-        return _sdp_psd(model,m,options.cone),N
+        return _sdp_psd(model,m,options.cone;bound=_sdp_reduced_bound(model,N)),N
     end
     consistency=options.consistency==:auto ? (m<=32 ? :shared : :local) : options.consistency
     diagnostics[:consistency]=consistency
@@ -392,6 +395,7 @@ function _sdp_sparse_moment(model,A,supports,options,diagnostics;scales=ones(siz
     # construction. Only clique restrictions must be PSD. PSD completion gives
     # an equivalent global feasible moment, possibly with different free entries.
     H=@variable(model,[1:m,1:m] in HermitianMatrixSpace())
+    (Mb=_sdp_reduced_bound(model,N))===nothing || _sdp_record_block_box!(model,H,Mb)
     function entry(i,j)
         out=JuMP.GenericAffExpr{ComplexF64,JuMP.VariableRef}(0im)
         for a in 1:m,b in 1:m
@@ -422,6 +426,17 @@ function _sdp_sparse_moment(model,A,supports,options,diagnostics;scales=ones(siz
     diagnostics[:electrical_residual]=norm(A*N,Inf)
     diagnostics[:reduced_dimension]=m
     SDPSparseMoment(n,cliques,grams,parents,entries),Matrix{ComplexF64}(I,n,n)
+end
+
+# |y| bounds from the coordinate magnitudes for z = N y (y = N⁺ z): certification only.
+function _sdp_reduced_bound(model,N)
+    mz=get(model.ext,:sdp_magnitudes,nothing);mz===nothing && return nothing
+    P=pinv(N)
+    [begin
+        t=0.0
+        for k in axes(P,2);c=abs(P[a,k]);c>0 && (t+=c*mz[k]);end
+        t
+     end for a in axes(P,1)]
 end
 
 function _sdp_local_cliques(model,A,N,cliques,parents,selections,supports,
@@ -457,7 +472,8 @@ function _sdp_local_cliques(model,A,N,cliques,parents,selections,supports,
         # of a phase voltage. Normalize local coordinates BEFORE imposing PSD.
         scales=[norm(N[i,:]) for i in selected]
         T=T*Diagonal(scales)
-        H=_sdp_psd(model,r,options.cone)
+        mz=get(model.ext,:sdp_magnitudes,nothing)
+        H=_sdp_psd(model,r,options.cone;bound=mz===nothing ? nothing : [mz[i]/scales[k] for (k,i) in enumerate(selected)])
         # Associate the symbolic congruence as (T*H)*Tᴴ. Expanding every
         # G[i,j] independently costs O(|C|²r²); the factored construction is
         # O(|C|r² + |C|²r) and is algebraically identical.

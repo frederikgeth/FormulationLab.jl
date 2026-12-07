@@ -26,6 +26,10 @@ end
         @test result.rank_ratio < 1e-6
         @test !solve_diagnostics(result).physical_feasibility_certified
         @test !solve_diagnostics(result).bound_certified
+        # Certified bound (projected duals over the AC-lift box): valid and tight.
+        sbd=result.numerical_diagnostics[:safe_bound]
+        @test sbd!==nothing && sbd.finite && sbd.unboxed==0
+        @test exact_p*(1-1e-4)<=sbd.bound<=exact_p*(1+1e-7)+1e-6
     end
     @test net==original
 end

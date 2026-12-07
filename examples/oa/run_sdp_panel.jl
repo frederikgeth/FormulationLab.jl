@@ -4,7 +4,7 @@
 #
 # Same case preparation as run_oa_panel.jl (pf 0.9 DER limits, BENCH_* stress
 # knobs). Reports the local IVRNLP objective, IVRSDP primal and dual objectives
-# (the dual objective is the solver's, not a certified bound), status and times.
+# (the dual objective is the solver's), the certified bound (oa_model_safe_bound), status and times.
 include(joinpath(@__DIR__,"run_oa_panel.jl"))
 function run_sdp_panel(manifest,out;max_buses=1000)
     cases=JSON3.read(read(manifest,String),Vector{Dict{String,Any}})
@@ -24,10 +24,13 @@ function run_sdp_panel(manifest,out;max_buses=1000)
             st=@elapsed JuMP.optimize!(b.model)
             d=try JuMP.dual_objective_value(b.model)*b.objective_scale catch;NaN end
             p=try JuMP.objective_value(b.model)*b.objective_scale catch;NaN end
+            sbd=try oa_model_safe_bound(b.model;scale=b.objective_scale) catch;(bound=NaN,unboxed=-1) end
             row["sdp"]=Dict("status"=>string(JuMP.termination_status(b.model)),"build_seconds"=>bt,"solve_seconds"=>st,
                 "dual_objective_W"=>finite(d),"primal_objective_W"=>finite(p),
-                "dual_gap_percent"=>finite(100*(ub-d)/abs(ub)),"primal_gap_percent"=>finite(100*(ub-p)/abs(ub)))
-            println(rpad(c["name"],40)," NLP ",round(ub;digits=1)," SDP ",row["sdp"]["status"]," gap% ",round(row["sdp"]["dual_gap_percent"]===nothing ? NaN : row["sdp"]["dual_gap_percent"];digits=4)," t=",round(bt+st));flush(stdout)
+                "dual_gap_percent"=>finite(100*(ub-d)/abs(ub)),"primal_gap_percent"=>finite(100*(ub-p)/abs(ub)),
+                "safe_bound_W"=>finite(sbd.bound),"safe_unboxed"=>sbd.unboxed,"safe_gap_percent"=>finite(100*(ub-sbd.bound)/abs(ub)),
+                "magnitude_bounded"=>get(b.numerical_diagnostics,:magnitude_bounded,nothing),"state_dimension"=>get(b.numerical_diagnostics,:state_dimension,nothing))
+            println(rpad(c["name"],40)," NLP ",round(ub;digits=1)," SDP ",row["sdp"]["status"]," dual gap% ",something(row["sdp"]["dual_gap_percent"],NaN)," certified gap% ",something(row["sdp"]["safe_gap_percent"],NaN)," t=",round(bt+st));flush(stdout)
         catch e
             row["error"]=sprint(showerror,e)[1:min(end,300)];println(c["name"]," error ",row["error"])
         end
