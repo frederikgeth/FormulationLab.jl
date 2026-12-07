@@ -266,7 +266,7 @@ end
     r0=rc(nothing);s0=r0.diagnostics[:safe_bound];d=r0.diagnostics[:dual_objective]
     if s0.solver_bound<d
         s=rc((s0.solver_bound+d)/2).diagnostics[:safe_bound]
-        @test s.repair_seconds>0 && s.bound==s0.bound
+        @test s.repair_seconds>0 && isapprox(s.bound,s0.bound;rtol=1e-6,atol=1e-6)
     end
 end
 

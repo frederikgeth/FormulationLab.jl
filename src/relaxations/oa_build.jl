@@ -5,6 +5,14 @@
 
 Configuration of the exact-network outer approximation (`IVROA`).
 
+The defaults are the best tested setup (findings 19–32): network RLT, drop-basis
+minors, rotated McCormick, power cones on every power channel including line
+terminals, and certified 5×5 PSD blocks on line terminals; nominal moment scales,
+row conditioning and re-based RLT rows. Solve it with Clarabel and
+`oa_solver_options(:clarabel)` (tighter regularisation), which certifies far better
+than Mosek once PSD blocks are present. With a solver without PSD support
+`:local_psd` is skipped.
+
 The exact IVR model (`ivr`, an `IVRNLPOptions`) supplies variables, linear
 circuit rows, objective and physical limits unchanged. Every nonconvex
 quadratic row is replaced by its lifted linear image in moments `X ≈ x x'`;
@@ -101,11 +109,11 @@ from independent switches:
 """
 Base.@kwdef struct OAOptions
     ivr::IVRNLPOptions=IVRNLPOptions(lifting=:powers,ground_scaling=:voltage)
-    families::Vector{Symbol}=[:network_rlt,:minor,:rlt]
+    families::Vector{Symbol}=[:network_rlt,:minor,:rlt,:power_cone,:local_psd]
     bounds::Vector{Symbol}=[:declared,:propagate]
     frames::Symbol=:start
     frame_point::Dict{Int,Float64}=Dict{Int,Float64}()
-    power_channels::Vector{Symbol}=[:load,:generator,:voltage_source,:ibr,:ibr_internal]
+    power_channels::Vector{Symbol}=[:load,:generator,:voltage_source,:ibr,:ibr_internal,:line_from,:line_to]
     lift_convex::Bool=true
     margin::Float64=1e-7
     propagation_passes::Int=4
@@ -134,17 +142,17 @@ Base.@kwdef struct OAOptions
     aliasing::Bool=true
     merge_duplicate_rows::Bool=false
     homogenize::Bool=false
-    moment_scaling::Union{Bool,Symbol}=true
-    row_conditioning::Symbol=:none
+    moment_scaling::Union{Bool,Symbol}=:nominal
+    row_conditioning::Symbol=:clean_equilibrate
     row_clean_tol::Float64=1e-9
     moment_scale_floor::Float64=1e-4
     alias_max_terms::Int=2
     alias_max_fill::Int=typemax(Int)
     cone_smoothing::Float64=1e-6
-    power_cone_xlink::Bool=false
-    minor_basis::Symbol=:plain
+    power_cone_xlink::Bool=true
+    minor_basis::Symbol=:drop
     small_scale_ratio::Float64=0.0
-    rlt_basis::Symbol=:plain
+    rlt_basis::Symbol=:combine
 end
 
 function _oa_check(o::OAOptions)
@@ -627,6 +635,33 @@ solve_ivr_oa_opf(input,optimizer;options=OAOptions(),solver_options=(),fallback_
         repair_optimizer=nothing,repair_solver_options=(),repair_threshold=0.0,repair_cutoff=nothing,converged_gap=1e-5)=
     solve_ivr_oa_opf(build_ivr_oa_opf(input,optimizer;options,bounds);solver_options,fallback_solver_options,
         repair_optimizer,repair_solver_options,repair_threshold,repair_cutoff,converged_gap)
+
+"""
+    oa_solver_options(solver::Symbol; time_limit=nothing, threads=nothing) -> NamedTuple
+
+Recommended solver options for IVROA (findings 27–32).
+
+- `:clarabel` (the default choice): static regularisation 1e-7, iterative
+  refinement to 1e-14 (up to 50 steps) and up to 50 equilibration iterations.
+  Default Clarabel settings fail on about half of the larger feeders.
+- `:mosek`: the dual form (`MSK_IPAR_INTPNT_SOLVE_FORM=2`) and `threads`
+  (default 4), which beats one thread in both speed and certified bound.
+  Mosek certifies much worse than Clarabel once PSD blocks are present.
+
+`time_limit` is in seconds.
+"""
+function oa_solver_options(solver::Symbol;time_limit=nothing,threads=nothing)
+    if solver==:clarabel
+        o=(verbose=false,static_regularization_constant=1e-7,iterative_refinement_reltol=1e-14,
+           iterative_refinement_max_iter=50,equilibrate_max_iter=50)
+        time_limit===nothing ? o : merge(o,(time_limit=Float64(time_limit),))
+    elseif solver==:mosek
+        o=(QUIET=true,MSK_IPAR_INTPNT_SOLVE_FORM=2,MSK_IPAR_NUM_THREADS=something(threads,4))
+        time_limit===nothing ? o : merge(o,(MSK_DPAR_OPTIMIZER_MAX_TIME=Float64(time_limit),))
+    else
+        throw(ArgumentError("no recommended options for solver :$solver (use :clarabel or :mosek)"))
+    end
+end
 
 # Relative primal-dual objective gap of an attempt (NaN without both values).
 _oa_relgap(a)=(a.raw===nothing || a.dual===nothing || !isfinite(a.raw) || !isfinite(a.dual)) ? NaN :

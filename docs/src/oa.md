@@ -1011,20 +1011,23 @@ An Ipopt objective is a numerical estimate.
 ## Usage
 
 ```julia
-using FormulationLab, Clarabel  # Mosek (MosekTools) solves these more reliably
-f = IVROA(s_base=sb, objective=:source_import,
-          families=[:network_rlt, :minor, :rlt],
-          bounds=[:declared, :propagate])
+using FormulationLab, Clarabel
+# Defaults are the best tested setup (finding 32): network RLT, drop-basis
+# minors, McCormick, power cones incl. line terminals, certified 5×5 PSD
+# blocks on line terminals, nominal moment scales, row conditioning.
+f = IVROA(s_base=sb, objective=:source_import)
 build = build_opf(net, f; optimizer=Clarabel.Optimizer)
-result = solve_ivr_oa_opf(build; solver_options=(verbose=false,))
-# With Mosek: solver_options=(MSK_IPAR_INTPNT_SOLVE_FORM=1,),
-#             fallback_solver_options=(MSK_IPAR_INTPNT_SOLVE_FORM=2,)
+result = solve_ivr_oa_opf(build; solver_options=oa_solver_options(:clarabel))
 result.diagnostics[:safe_bound].bound   # certified lower bound (W)
+# Mosek: oa_solver_options(:mosek) (dual form, 4 threads); it certifies worse
+# than Clarabel once PSD blocks are present.
 
-# Reuse and refine bounds in a second build:
-f2 = IVROA(s_base=sb, objective=:source_import, bounds=[:obbt],
-           obbt_cutoff=ub/sb, obbt_targets=:all)
-build2 = build_opf(net, f2; optimizer=Clarabel.Optimizer, bounds=build.bounds)
+# Optional OBBT (cheap: dual-ranked local OBBT on 10% of the targets):
+f2 = IVROA(s_base=sb, objective=:source_import, bounds=[:declared, :propagate, :obbt],
+           obbt_families=[:network_rlt, :minor], obbt_scope=:local, obbt_max_rows=4000,
+           obbt_depth=1000, obbt_rounds=3, obbt_rank=:dual, obbt_fraction=0.1, obbt_rerank=false,
+           obbt_solver_options=oa_solver_options(:clarabel))
+build2 = build_opf(net, f2; optimizer=Clarabel.Optimizer)
 ```
 
 `oa_containment_report(build, oa_point(exact_model))` checks that an exact point

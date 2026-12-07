@@ -97,9 +97,8 @@ priority.
   certifies on the whole panel (finding 29), slower on the largest feeders.
 - **Benchmark data**: until finding 29 every ENWL DER had unbounded reactive
   power; results before then are for that optimistic problem.
-- **Option sprawl**: the best configuration exists only in
-  `examples/oa/oa_configs.jl` (~12 keywords). `OAOptions` defaults are not the
-  best setting, and several options are dead ends.
+- **Option sprawl**: `OAOptions()` defaults are now the best setup, but
+  several options are dead ends and presets are missing.
 - **Scaling with size** is unmeasured: about 350 rows per bus; the final
   solve dominates on 8_2.
 
@@ -144,7 +143,10 @@ base sets Ipopt's `nlp_scaling_method` or `obj_scaling_factor`.
 
 ### B. Consolidation
 
-4. **Defaults and presets**: make `OAOptions` defaults the best setting; named
+4. **Defaults and presets**: *defaults done (2026-12-07)*: `OAOptions()` is
+   the line-PSD best setup and `oa_solver_options(:clarabel|:mosek)` gives
+   the recommended solver settings. Still open: presets and removing dead
+   options. Original plan: make `OAOptions` defaults the best setting; named
    presets `:root_cheap` (rank10), `:root_strong` (auto OBBT), `:node`
    (no OBBT, 4 threads, `repair_cutoff`); remove dead options (duplicate-row
    merging, homogenisation, complex minors, box-derived moment scales if
@@ -187,6 +189,12 @@ base sets Ipopt's `nlp_scaling_method` or `obj_scaling_factor`.
 
 ## Log
 
+- 2026-12-07: Defaults switched to the best setup: `OAOptions()` = network
+  RLT, drop minors, McCormick, power cones incl. line terminals, line-terminal
+  PSD blocks, nominal moment scales, row conditioning, re-based RLT rows;
+  `:local_psd` is skipped without an SDP-capable optimizer;
+  `oa_solver_options(:clarabel)` exported. `IVROA(s_base, objective)` with
+  Clarabel reproduces the panel (13_4 0.0065%, 13_1 0.0175%, 18_9 0.040%).
 - 2026-12-07: Q-limit leak found (finding 32): moment–coordinate decoupling at
   power channels (DER P 3.00 pu by moments vs 1.90 by coordinates). Fix:
   `:local_psd` 5×5 blocks, which never certified because PSD duals got zero
