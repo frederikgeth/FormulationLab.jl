@@ -67,9 +67,8 @@ Details: `docs/src/oa.md`, findings 1–40; results in `examples/oa/results/`.
 
 ## Open problems
 
-- IVRSDP on 13_4: ~210 s in every scenario (IVROA 7 s) and weaker certified
-  bound; on 8_2 large certification loss (load ×1.2: dual 0.12%, certified
-  0.79%).
+- IVRSDP still certifies weaker than IVROA on 13_4 (all scenarios, ~40 s vs
+  7 s) and on 8_2 base; elsewhere it wins (46/54, finding 41).
 - Scale: largest case 907 buses; 8_2 (538) already ~100 s; growth unmeasured.
 - Network variety: no MV/LV multi-zone or meshed cases; one objective.
 - Discrete decisions (taps, switching) untested; IVRSDP has no node/OBBT
@@ -88,10 +87,11 @@ Details: `docs/src/oa.md`, findings 1–40; results in `examples/oa/results/`.
 
 ### B. IVRSDP performance (now)
 
-4. 13_4 slowness and weaker bound: clique structure, conditioning,
-   magnitude-bound quality.
-5. 8_2 certification loss: tighter magnitude bounds (FBBT/OBBT on z), dual
-   repair for IVRSDP.
+4. ~~13_4 slowness~~ done (finding 41: `kcl_split_size=6`, 206 → 34 s). Open:
+   IVROA still certifies tighter on 13_4 (0.0065 vs 0.012%).
+5. ~~8_2 certification loss~~ largely done (finding 41: LP dual repair,
+   0.79 → 0.16%). Open: tighter magnitude bounds (FBBT/OBBT on z) to shrink
+   the box further.
 6. Scaling ladder to 2000+ buses; Clarabel's multithreaded linear-solver
    backends.
 
@@ -115,6 +115,11 @@ Details: `docs/src/oa.md`, findings 1–40; results in `examples/oa/results/`.
 
 ## Log
 
+- 2026-12-07: IVRSDP weak spots (finding 41): a 145-coordinate KCL row made
+  13_4 slow; `kcl_split_size=6` (default) gives 206 → 34 s. LP dual repair for
+  IVRSDP (`repair_optimizer`) cuts 8_2 load ×1.2 certification loss 0.79 →
+  0.16%. Certified IVRSDP now wins 46/54 vs IVROA; no negative gaps with tight
+  NLP bounds. Next: certified portfolio, scaling ladder, multi-zone benchmarks.
 - 2026-12-07: Roadmap rewritten after findings 1–40: IVRSDP (certified) is the
   primary root relaxation, IVROA the fallback and B&B machinery; plan
   reorganised into soundness, IVRSDP performance, benchmarks, integration,

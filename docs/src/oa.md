@@ -1211,6 +1211,39 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
       relative noise on the upper bound. Gaps on near-zero objectives (9_4
       load ×1.2: 38 W) should be read in watts.
 
+41. **IVRSDP's two weak spots fixed: 13_4 is 5× faster with a finer KCL
+    split, and LP dual repair recovers 8_2's certification loss.** IVRSDP
+    now wins 46 of 54 certified comparisons.
+    - **13_4 slowness.** One bus has a KCL row over 145 coordinates. With
+      `kcl_split_size=12` it produced 221 cliques of order up to 25 (real PSD
+      blocks up to 50×50, 52k variables; Σ order³ 14× that of similar
+      feeders). `kcl_split_size=6` (new default) solves in 34 s instead of
+      206 s, at 0.0122% instead of 0.0099% certified. `clique_size=16` and
+      `clique_merge=:cost` are slower and weaker. Only buses with KCL rows
+      over 6 coordinates are affected.
+    - **8_2 certification loss.** Under load ×1.2, about 0.29 of the 0.67-pt
+      loss is reduced-cost residuals of about 2e-8 on very many PSD diagonal
+      entries (box [0, 1.4], values about 0.5); the rest is multiplier
+      projection. `oa_model_safe_bound` / `solve_sdp_opf` now take
+      `repair_optimizer` (LP; conic multipliers fixed; never worse): 0.79 →
+      0.159% (Mosek LP, 6 s) or 0.198% (Clarabel LP).
+    - **Panel** (`sdp_panel_*_cert2_2026-12-07.json`: tight NLP upper
+      bounds, repair with threshold 2e-4, `kcl_split_size=6`), certified %
+      (total s), IVRSDP vs IVROA line PSD:
+
+      | Case | base | DER ×2 | DER ×2, i_max ×0.8 | load ×1.2 |
+      |---|---|---|---|---|
+      | 18_9 | 0.0043 / 0.040 | 0.0020 / **0.0017** | 0.0005 / 0.0011 | 0.0045 / 0.0075 |
+      | 19_4 | 0.0044 / 0.016 | 0.0011 / **0.0009** | 0.0009 / 0.0010 | 0.0090 / **0.0053** |
+      | 13_4 | 0.0122 (41) / **0.0065** (7) | 0.020 / **0.0034** | 0.017 / **0.0085** | 0.054 / **0.024** |
+      | 2_4 | 0.0027 / 0.014 | **0.179** / 3.08 | **0.0087** / 1.37 | 0.0065 / 0.035 |
+      | 8_2 | 0.028 (61) / **0.012** (247) | **0.412** / 3.40 | **0.331** / 2.04 | **0.096** / 0.279 |
+
+      No certified gap is negative. IVROA still wins on 13_4 in every
+      scenario, on 8_2 base, and narrowly on 18_9 and 19_4 under DER ×2 and
+      19_4 under load ×1.2. A certified portfolio (max of both bounds) takes
+      the better of each.
+
 ## Cones and solvers
 
 `cones=:auto` uses rotated cones and PSD blocks with a conic solver (Clarabel).
