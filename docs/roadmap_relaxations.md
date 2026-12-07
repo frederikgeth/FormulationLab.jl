@@ -189,6 +189,11 @@ base sets Ipopt's `nlp_scaling_method` or `obj_scaling_factor`.
 
 ## Log
 
+- 2026-12-07: B&B node probe on the default (finding 34): node-bound noise
+  0.002–0.008 pts (was ~0.1 with Mosek); infeasible children reported
+  INFEASIBLE and pruned (13_4 2.6 s); child nodes 6 s on 13_4 but 230–250 s on
+  8_2. Large-feeder node solve time is now the bottleneck: next try
+  Clarabel's multithreaded direct solvers and smaller node models.
 - 2026-12-07: Line PSD + ranked OBBT on the 907-bus cases (finding 33):
   t500 0.033 → 0.013%, t1000 0.128 → 0.037% (Clarabel), but capped by
   Clarabel's convergence (SLOW_PROGRESS at relative gap ~1e-4 ≈ 0.01%); the

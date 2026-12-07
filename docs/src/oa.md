@@ -1014,6 +1014,30 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
     best root bound is the larger of the two certified bounds (a certified
     portfolio). No containment violations.
 
+34. **B&B nodes on the default (line PSD, Clarabel): node noise down 20–50×,
+    infeasible children detected fast, but large-feeder node solves are
+    slow.** `examples/oa/bnb_node_probe.jl` with
+    `CFG=default+linecone+psd/nominal/drop/rltcomb/clarreg` (Clarabel
+    regularised, no fallback, no Mosek repair), pf 0.9 data.
+
+    | | 13_4 (178 buses) | 8_2 (538 buses) |
+    |---|---|---|
+    | root certified (dual) | 0.0065% (0.0033) | 0.0124% (0.0079) |
+    | root build + solve | 7 + 10 s | 11 + 249 s |
+    | rebuild from root bounds | 0.0127%, 1.3 + 6 s | 0.0148%, 4.2 + 230 s |
+    | children holding the optimum | 0.0085–0.0142%, about 6 s | 0.0122–0.0148%, 228–247 s |
+    | children without it | INFEASIBLE in 2.6 s, certified ≫ incumbent | INFEASIBLE in 43–88 s |
+
+    No containment violations. Node-bound noise (rebuild, children) is about
+    0.002–0.008 pts, against about 0.1 pts with Mosek on the old setup
+    (finding 27). Clarabel returns INFEASIBLE for empty children, and their
+    certified bound is far above the incumbent, so they prune. With the
+    root already at about 0.01%, branching on voltage boxes moves the bound
+    only within that noise. Rebuilds stay cheap (1–4 s). Large-feeder node
+    solves are the bottleneck: Clarabel takes about 230–250 s on 8_2 against
+    about 6 s on 13_4. Next: Clarabel's multithreaded direct solvers, smaller
+    node models, and warm starts.
+
 ## Cones and solvers
 
 `cones=:auto` uses rotated cones and PSD blocks with a conic solver (Clarabel).

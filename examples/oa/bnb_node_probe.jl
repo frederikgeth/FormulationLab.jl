@@ -8,6 +8,8 @@
 # solve seconds, certified gap, change from the root bound, and containment of
 # the local NLP optimum in the child that contains it. MTHREADS: Mosek threads;
 # NOFB=1: no fallback solve; CUTOFF=1: repair only when it decides pruning.
+# CFG picks the configuration (its solver is used; Clarabel runs need no Mosek), e.g.
+# CFG=default+linecone+psd/nominal/drop/rltcomb/clarreg for the default line-PSD setup.
 include(joinpath(@__DIR__,"run_oa_panel.jl"))
 const F=FormulationLab
 case=ARGS[1];K=parse(Int,get(ARGS,2,"3"))
@@ -21,20 +23,25 @@ ub=F.solve_ivr_nlp_opf(ex;solver_options=ivr_ipopt_options(max_cpu_time=120.0)).
 point=oa_point(ex.model)
 c=OA_CONFIGS[cfg]
 extra=Dict{Symbol,Any}(pairs(c.extra))
-:obbt in c.bounds && (extra[:obbt_solver_options]=_oa_obbt_options(:mosek))
-get(extra,:obbt_rank,:width)==:dual && (extra[:obbt_rank_solver_options]=_oa_solver_options(:mosek))
+:obbt in c.bounds && (extra[:obbt_solver_options]=_oa_obbt_options(c.solver))
+get(extra,:obbt_rank,:width)==:dual && (extra[:obbt_rank_solver_options]=_oa_solver_options(c.solver))
 o=OAOptions(;ivr,families=c.families,bounds=c.bounds,extra...)
 # child nodes: same structure, no OBBT, propagate the branched box
 oc=OAOptions(;ivr,families=c.families,bounds=filter(!=(:obbt),c.bounds),(k=>v for (k,v) in extra if !startswith(string(k),"obbt"))...)
 gap(x)=round(100*(ub-x)/abs(ub);digits=4)
 function node(B,opts)
-    bt=@elapsed b=build_ivr_oa_opf(net,_oa_optimizer(:mosek);options=opts,bounds=B)
-    nt=parse(Int,get(ENV,"MTHREADS","1"))
-    so=merge(_oa_solver_options(:mosek),(MSK_IPAR_NUM_THREADS=nt,))
-    fb=get(ENV,"NOFB","0")=="1" ? nothing : merge(so,(MSK_IPAR_INTPNT_SOLVE_FORM=1,))
-    st=@elapsed r=solve_ivr_oa_opf(b;solver_options=so,fallback_solver_options=fb,_oa_repair(:mosek)...,repair_cutoff=get(ENV,"CUTOFF","0")=="1" ? ub : nothing)
+    bt=@elapsed b=build_ivr_oa_opf(net,_oa_optimizer(c.solver);options=opts,bounds=B)
+    if c.solver==:mosek
+        nt=parse(Int,get(ENV,"MTHREADS","1"))
+        so=merge(_oa_solver_options(:mosek),(MSK_IPAR_NUM_THREADS=nt,))
+        fb=get(ENV,"NOFB","0")=="1" ? nothing : merge(so,(MSK_IPAR_INTPNT_SOLVE_FORM=1,))
+    else
+        so=_oa_solver_options(c.solver);fb=nothing   # Clarabel: no fallback, no Mosek repair
+    end
+    st=@elapsed r=solve_ivr_oa_opf(b;solver_options=so,fallback_solver_options=fb,_oa_repair(c.solver)...,repair_cutoff=get(ENV,"CUTOFF","0")=="1" ? ub : nothing)
     sbd=r.diagnostics[:safe_bound]
-    global LASTINFO="att=$([(a.status[1:min(end,6)],round(a.seconds;digits=1)) for a in r.diagnostics[:attempts]]) rep=$(round(sbd.repair_seconds;digits=1))s gain=$(round(100*(sbd.bound-sbd.solver_bound)/abs(ub);digits=4)) dual=$(round(100*(ub-r.diagnostics[:dual_objective])/abs(ub);digits=4))"
+    dob=r.diagnostics[:dual_objective]
+    global LASTINFO="att=$([(a.status[1:min(end,6)],round(a.seconds;digits=1)) for a in r.diagnostics[:attempts]]) rep=$(round(sbd.repair_seconds;digits=1))s gain=$(round(100*(sbd.bound-sbd.solver_bound)/abs(ub);digits=4)) dual=$(dob===nothing ? "—" : round(100*(ub-dob)/abs(ub);digits=4))"
     b,sbd.bound,bt,st,b.diagnostics[:timings]
 end
 b0,lb0,bt0,st0,tm0=node(nothing,o)
