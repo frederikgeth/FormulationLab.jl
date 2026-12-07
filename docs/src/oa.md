@@ -887,6 +887,35 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
     (findings 1–28) ran on ENWL data whose DERs have no reactive limits; see
     finding 30.
 
+30. **With realistic DER reactive limits (EN 50549-1, pf 0.9) the gaps hold on
+    most feeders but grow on 13_4 and 18_9.** `prepare_case` now applies
+    |q| ≤ p_max·tan(acos 0.9) to every generator without Q limits or `s_max`
+    (all ENWL DERs; frederikgeth/BMOPFTools.jl#560). Panels
+    `oa_panel_{enwl,large}_qpf09_2026-12-07.md`. Certified %, unlimited Q →
+    pf 0.9 (local NLP objective change):
+
+    | Feeder | NLP W | Mosek, no OBBT | Clarabel reg | `obbt-rank10` |
+    |---|---|---|---|---|
+    | 5_6 | −2702 → −2693 | 0.032 → 0.068 | 0.042 → 0.025 | 0.013 → 0.019 |
+    | 18_6 | −2942 → −2942 | 0.037 → 0.032 | 0.134 → 0.136 | 0.022 → 0.016 |
+    | 22_4 | −4157 → −4156 | 0.081 → 0.075 | 0.083 → 0.075 | 0.015 → 0.010 |
+    | 13_1 | 1524 → 1531 | 2.11 → 2.34 | 2.14 → 2.12 | 1.34 → 1.32 |
+    | 18_9 | −1310 → −1297 | 1.18 → 1.39 | 1.18 → 1.41 | 0.32 → 0.38 |
+    | 19_4 | −3918 → −3917 | 0.044 → 0.033 | 0.033 → 0.038 | 0.037 → 0.029 |
+    | 3_2 | −7258 → −7255 | 0.36 → 0.34 | 0.37 → 0.36 | 0.17 → 0.15 |
+    | 13_4 | −24018 → −23582 | 1.04 → **1.95** | 1.05 → **1.97** | 0.51 → **0.83** |
+    | 2_4 | −13141 → −13116 | 0.51 → 0.58 | 0.50 → 0.57 | 0.30 → 0.34 |
+    | 8_2 | −44161 → −44125 | 0.65 → 0.57 | 0.56 → 0.50 | 0.47 → 0.44 |
+    | t500, t1000 | unchanged | unchanged | unchanged | unchanged |
+
+    No containment violations. The limits raise the local optimum by up to
+    1.8% (13_4), because DER reactive support was doing real work. On 13_4
+    and 18_9 the relaxation captures less of that rise, so the gaps grow:
+    the Q limit enters only as a linear bound on a lifted expression of
+    moments, which the relaxation can satisfy loosely. On the other feeders
+    the gaps barely move. The 907-bus cases are unchanged (their generators
+    already carry ratings or no free Q). From here on all panels use pf 0.9.
+
 ## Cones and solvers
 
 `cones=:auto` uses rotated cones and PSD blocks with a conic solver (Clarabel).
