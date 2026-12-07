@@ -1409,6 +1409,29 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
       7023-bus original 1.46e-5 % (certificate 5.7 s, total 50 s), 991-bus
       original 6.8e-6 % (0.1 s / 1.2 s).
 
+47. **Related work for the NLP-multiplier certificate (quick literature
+    check, 2026-12-08).** The core idea is known:
+    - Molzahn, Lesieutre and DeMarco, "A Sufficient Condition for Global
+      Optimality of Solutions to the Optimal Power Flow Problem"
+      (https://molzahn.github.io/pubs/molzahn_lesieutre_demarco-global_optimality_condition.pdf):
+      a test from the KKT conditions of the SDP relaxation's dual, fed with a
+      local OPF solution's Lagrange multipliers. It is sufficient, not
+      necessary, and much faster than solving the SDP.
+    - Xu, Ma, Molzahn, Hijazi and Josz, determinant relaxation hierarchy for
+      verifying candidate solutions (https://arxiv.org/abs/2101.00621); it
+      cites the KKT check as needing only a sparse Cholesky factorisation
+      (up to two orders of magnitude faster than the Shor relaxation).
+    - Zhou and Low (radial OPF: the exactness condition implies that every
+      local optimum is global); Zhou's Caltech thesis extends exactness and
+      global optimality to unbalanced multiphase networks.
+
+    Not found in that check, and so candidate contributions here: a
+    rounding-safe certified lower bound with verified margins (not a
+    pass/fail PSD test) that degrades gracefully; the IVR 4-wire formulation
+    with explicit neutrals; certification through relaxation-only network
+    reductions (`:exact_circuit`); and 7023-bus multiconductor scale. A
+    proper literature review is still needed before claiming novelty.
+
 ## Cones and solvers
 
 `cones=:auto` uses rotated cones and PSD blocks with a conic solver (Clarabel).
