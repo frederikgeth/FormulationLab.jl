@@ -12,6 +12,7 @@ function _oa_reference(net,sb)
     r.objective,oa_point(ex.model)
 end
 
+using Random
 @testset "IVROA lifting primitives" begin
     # Safe box closure: a free variable defined by an equality row of boxed
     # variables gets the interval of that row (here x = 1 + 2y − z).
@@ -20,6 +21,23 @@ end
         bx=Dict(v=>(has_lower_bound(v) ? lower_bound(v) : -Inf,has_upper_bound(v) ? upper_bound(v) : Inf) for v in all_variables(m))
         _FLOA._oa_close_box!(bx,m)
         @test bx[x][1]<=-1 && bx[x][1]>=-1-1e-6 && bx[x][2]>=4 && bx[x][2]<=4+1e-6
+    end
+    # Generator P/Q box + voltage sector -> rotated current box (device law):
+    # every sampled (p, q, u) gives a current inside the derived box.
+    let m=Model();@variable(m,z[1:4]);e(x)=1.0*x
+        θu,θi=0.3,0.3-0.2;sbox=(0.0,0.07,-0.033,0.033)
+        ch=_FLOA._OAChannel("generator/g/1",:generator,"g",1,e(z[1]),e(z[2]),e(z[3]),e(z[4]),nothing,sbox,:k,θu,θi)
+        B=_FLOA.OABounds();cb=_FLOA._oa_cb(B,ch);cb.u=(0.6,1.1,-0.4,0.4);cb.umag=(0.9,1.1)
+        _FLOA._oa_device_laws!(B,[ch])
+        @test cb.i[1]>-0.05 && cb.i[2]<=hypot(0.07,0.033)/0.9+1e-6  # real part well inside the magnitude square
+        rng=Random.MersenneTwister(7);ok=true;nin=0
+        for _ in 1:20000
+            ur,ui=0.6+0.5rand(rng),-0.4+0.8rand(rng);mag=hypot(ur,ui);0.9<=mag<=1.1 || continue
+            u=complex(ur,ui)*cis(θu);s=complex(0.07rand(rng),-0.033+0.066rand(rng))
+            ir=conj(s/u)*cis(-θi);nin+=1
+            ok&=cb.i[1]<=real(ir)<=cb.i[2] && cb.i[3]<=imag(ir)<=cb.i[4]
+        end
+        @test nin>1000 && ok
     end
     m=Model();@variable(m,x[1:3]);fix(x[3],2.0)
     L=_FLOA._OALift(m)

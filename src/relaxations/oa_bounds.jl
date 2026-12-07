@@ -289,11 +289,32 @@ function _oa_device_laws!(B::OABounds,channels)
             p1,p2,q1,q2=c.s_box
             smax=hypot(max(abs(p1),abs(p2)),max(abs(q1),abs(q2)))
             isfinite(smax) && (cb.imag=_oa_meet(cb.imag,(0.0,smax/cb.umag[1]));n+=1)
+            # Rotated current box from the P/Q box and the voltage sector:
+            # e^{-jθi} i = conj(s) e^{jβ}/|u|, β = α + θu − θi (α the voltage angle
+            # in its rotated frame), so Re = (p cosβ + q sinβ)/|u| and
+            # Im = (p sinβ − q cosβ)/|u|, enclosed by interval arithmetic.
+            if pol!==nothing && all(isfinite,c.s_box)
+                mlo,mhi,αlo,αhi=pol
+                δ=rem2pi(c.θu-c.θi,RoundNearest);βlo,βhi=αlo+δ,αhi+δ
+                if -π/2<βlo && βhi<π/2 && mlo>0
+                    co=(min(cos(βlo),cos(βhi)),βlo<=0<=βhi ? 1.0 : max(cos(βlo),cos(βhi)))
+                    si=(sin(βlo),sin(βhi))
+                    re=_oa_iadd(_oa_imul((p1,p2),co),_oa_imul((q1,q2),si))
+                    im=_oa_iadd(_oa_imul((p1,p2),si),_oa_imul((-q2,-q1),co))
+                    re=_oa_imul(re,(1/mhi,1/mlo));im=_oa_imul(im,(1/mhi,1/mlo))
+                    w(x)=(x[1]-1e-9*(1+abs(x[1])),x[2]+1e-9*(1+abs(x[2])))  # rounding
+                    re,im=w(re),w(im)
+                    cb.i=_oa_meet(cb.i,(re[1],re[2],im[1],im[2]))
+                end
+            end
         end
         m=cb.imag[2];cb.i=_oa_meet(cb.i,(-m,m,-m,m))
     end
     n
 end
+
+_oa_imul(a::NTuple{2,Float64},b::NTuple{2,Float64})=extrema((a[1]*b[1],a[1]*b[2],a[2]*b[1],a[2]*b[2]))
+_oa_iadd(a::NTuple{2,Float64},b::NTuple{2,Float64})=(a[1]+b[1],a[2]+b[2])
 
 """Single-variable term of an affine form, if it has exactly one and no constant."""
 function _oa_single(f)

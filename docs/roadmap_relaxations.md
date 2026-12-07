@@ -1,7 +1,7 @@
 # Roadmap: cheap, reliable, scalable convex relaxations
 
 Working document (not part of the rendered docs). Update it whenever a finding
-changes the plan. Last updated: 2026-12-07 (findings 29–30: Clarabel panel, DER reactive limits).
+changes the plan. Last updated: 2026-12-07 (findings 29–31: Clarabel panel, DER reactive limits, generator current sectors).
 
 ## Goal
 
@@ -172,6 +172,8 @@ base sets Ipopt's `nlp_scaling_method` or `obj_scaling_factor`.
 ## Open questions
 
 - What makes Mosek stop at SLOW_PROGRESS on every model (A1)?
+- Where does the relaxation evade DER reactive limits (13_4 captures only
+  half of their cost, finding 31)?
 - How much of the remaining 13_1 gap is relaxation strength versus a
   non-global NLP local optimum?
 - Do the ENWL-tuned defaults transfer to multi-zone and meshed networks?
@@ -179,6 +181,12 @@ base sets Ipopt's `nlp_scaling_method` or `obj_scaling_factor`.
 
 ## Log
 
+- 2026-12-07: Generator current sectors (finding 31): P/Q box + voltage
+  sector -> rotated current box by interval arithmetic (sound, tested).
+  Small gains (13_4 rank10 0.83 → 0.79%, 18_9 rank10 0.38 → 0.25%). The 13_4
+  gap growth under pf 0.9 is relaxation strength: the NLP optimum is
+  confirmed by a warm start, and the relaxation captures only ~half of the
+  436 W the limits cost. Next: find where the relaxation evades the Q limit.
 - 2026-12-07: Panels on pf 0.9 DER reactive limits (finding 30): local optima
   rise up to 1.8% (13_4); gaps hold on most feeders but grow on 13_4 (no
   OBBT 1.04 → 1.95%, rank10 0.51 → 0.83%) and 18_9 (1.18 → 1.39%); 8_2

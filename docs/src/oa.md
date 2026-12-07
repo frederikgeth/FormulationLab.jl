@@ -916,6 +916,30 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
     the gaps barely move. The 907-bus cases are unchanged (their generators
     already carry ratings or no free Q). From here on all panels use pf 0.9.
 
+31. **Generator P/Q boxes now shape the rotated current box. That helps a
+    little; the 13_4 gap growth is relaxation strength, not the upper
+    bound.**
+    - The device law already capped |i| ≤ |s|max/|u|min, which needs all four
+      P/Q limits and so became active with the pf 0.9 data. It now also
+      encloses the rotated current e^{−jθi} i = conj(s) e^{jβ}/|u| by
+      interval arithmetic over p, q, the voltage sector β and |u|, widened
+      for rounding. On 13_4 the real part of each DER's rotated current goes
+      from [−0.084, 0.084] to about [−0.03, 0.084] pu, and it tightens
+      further as OBBT shrinks voltage sectors. A randomized soundness test
+      (20k sampled (p, q, u)) checks the enclosure.
+    - Certified % (pf 0.9 data, `oa_panel_gensector_2026-12-07.json`),
+      before → after: 13_4 1.945 → 1.920 (no OBBT), 0.827 → 0.793 (rank10);
+      18_9 1.388 → 1.388, 0.380 → 0.251; 13_1 2.336 → 2.138, 1.321 → 1.552
+      (rank10 picks a different 10%); 2_4 0.577 → 0.583, 0.336 → 0.315;
+      22_4 unchanged. No containment violations.
+    - **The 13_4 gap growth is not a weak upper bound.** Ipopt warm-started
+      from the unlimited-Q optimum reaches the same pf 0.9 optimum
+      (−23581.68 W). With limits, the local optimum rises by 436 W, but the
+      relaxation bound rises by only about 226 W. So the relaxation captures
+      half of what the reactive limits cost. Open: where it "cheats" (q is
+      bounded only as a lifted moment expression; the generator coordinates
+      can differ from what the moments say).
+
 ## Cones and solvers
 
 `cones=:auto` uses rotated cones and PSD blocks with a conic solver (Clarabel).
