@@ -993,6 +993,27 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
       (roadmap) were both judged with PSD duals uncertified, or without PSD.
       The relaxation was much weaker than it needed to be.
 
+33. **Line PSD + ranked OBBT on the 907-bus cases: better than either alone
+    with Clarabel, but capped at about 0.01% by Clarabel's convergence.**
+    Default setup (line PSD) plus dual-ranked local OBBT, 3 rounds, Clarabel
+    (regularised) throughout (`oa_panel_lv907_psdobbt_2026-12-07.md`).
+    Certified % (build+solve s):
+
+    | Case | line PSD | + OBBT 10% | + OBBT 25% | old `obbt-rank10` (Mosek, no PSD) |
+    |---|---|---|---|---|
+    | t500 | 0.033 (14) | 0.023 (48) | 0.013 (72) | **0.0002** (32) |
+    | t1000 | 0.128 (18) | 0.037 (54) | 0.037 (76) | **0.008** (38) |
+
+    Certified and dual gaps agree (0.0131 vs 0.0130), so certification is
+    not the limit. Clarabel stops at SLOW_PROGRESS with a relative gap of
+    about 1e-4, which on these objectives is about 0.01%. On the t500
+    post-OBBT model, tighter tolerances and presolve off change nothing
+    (0.0118%), regularisation 1e-8 is worse (0.020%), and Mosek is far worse
+    (0.33%, with certification loss on PSD cones). On these two cases the
+    PSD-free model with OBBT converges further and certifies better, so the
+    best root bound is the larger of the two certified bounds (a certified
+    portfolio). No containment violations.
+
 ## Cones and solvers
 
 `cones=:auto` uses rotated cones and PSD blocks with a conic solver (Clarabel).

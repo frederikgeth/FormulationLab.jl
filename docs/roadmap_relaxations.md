@@ -189,6 +189,12 @@ base sets Ipopt's `nlp_scaling_method` or `obj_scaling_factor`.
 
 ## Log
 
+- 2026-12-07: Line PSD + ranked OBBT on the 907-bus cases (finding 33):
+  t500 0.033 → 0.013%, t1000 0.128 → 0.037% (Clarabel), but capped by
+  Clarabel's convergence (SLOW_PROGRESS at relative gap ~1e-4 ≈ 0.01%); the
+  PSD-free Mosek model with OBBT still certifies better there (0.0002 /
+  0.008%). Root bound = max of both (certified portfolio). Next: B&B node
+  probe on the default setup.
 - 2026-12-07: Defaults switched to the best setup: `OAOptions()` = network
   RLT, drop minors, McCormick, power cones incl. line terminals, line-terminal
   PSD blocks, nominal moment scales, row conditioning, re-based RLT rows;

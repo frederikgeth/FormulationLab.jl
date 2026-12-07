@@ -120,6 +120,13 @@ const OA_CONFIGS=Dict{String,NamedTuple}(
     "default+linecone+psd/nominal/drop/rltcomb/clarreg" => _cfg([:network_rlt,:minor,:rlt,:power_cone,:local_psd],:clarabel_reg;
         extra=(power_channels=[:load,:generator,:voltage_source,:ibr,:ibr_internal,:line_from,:line_to],power_cone_xlink=true,
                moment_scaling=:nominal,row_conditioning=:clean_equilibrate,minor_basis=:drop,rlt_basis=:combine)),
+    # Default (line PSD) + dual-ranked local OBBT, Clarabel throughout (finding 33).
+    "default+psd/obbt-rank10/clarreg" => _cfg([:network_rlt,:minor,:rlt,:power_cone,:local_psd],:clarabel_reg;bounds=[OA_PROP;:obbt],
+        extra=(obbt_targets=:voltage,obbt_families=[:network_rlt,:minor],obbt_time_limit=600.0,obbt_threads=Threads.nthreads(),
+               obbt_scope=:local,obbt_depth=1000,obbt_max_rows=4000,obbt_rounds=3,obbt_rank=:dual,obbt_fraction=0.1,obbt_rerank=false)),
+    "default+psd/obbt-rank25/clarreg" => _cfg([:network_rlt,:minor,:rlt,:power_cone,:local_psd],:clarabel_reg;bounds=[OA_PROP;:obbt],
+        extra=(obbt_targets=:voltage,obbt_families=[:network_rlt,:minor],obbt_time_limit=600.0,obbt_threads=Threads.nthreads(),
+               obbt_scope=:local,obbt_depth=1000,obbt_max_rows=4000,obbt_rounds=3,obbt_rank=:dual,obbt_fraction=0.25,obbt_rerank=false)),
     # Dual-ranked local OBBT: one ranking solve, then the top 10% of targets, 3 rounds.
     "default+linecone/obbt-rank10/nominal/drop/rltcomb/mosek" => _cfg([:network_rlt,:minor,:rlt,:power_cone],:mosek;bounds=[OA_PROP;:obbt],
         extra=(power_channels=[:load,:generator,:voltage_source,:ibr,:ibr_internal,:line_from,:line_to],power_cone_xlink=true,
