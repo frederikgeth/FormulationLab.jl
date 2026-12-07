@@ -636,6 +636,76 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
     because the repair LP is too large. Run to run, the certified bounds vary
     by about ±0.02 pts on feeders whose OBBT finishes.
 
+25. **Local OBBT: certified, 2–6× cheaper per round on large feeders, and
+    tighter where global OBBT runs out of time.**
+    - **Method** (`obbt_scope=:local`, `src/relaxations/oa_obbt_local.jl`).
+      Each target is bounded over the rows within `obbt_depth` hops of its
+      coordinates in the variable–row graph (breadth-first, capped at
+      `obbt_max_rows`). Every variable those rows touch keeps its current
+      box; lifted moments get boxes from their factor boxes. Dropping rows
+      only enlarges the feasible set, so the bound stays valid, and the safe
+      bound of the submodel certifies it. Local OBBT runs for `obbt_rounds`
+      rounds with propagation in between: neighbouring boxes carry the rest
+      of the network, as in neighbourhood bound tightening (Chen, Atamtürk
+      and Oren).
+    - **Why local.** A global subproblem's cost is the cost of the whole
+      model: 2.9 s on 13_4 and 9.6 s on 8_2 for net+minor. Dropping families
+      doesn't help enough (net only: 0.2 s and 4.4 s). net+rlt is not local:
+      about 17.7k rows are already within 3 hops, and at depth 6 it broke the
+      final solve (13.8%, 1635 s). Local OBBT uses net+minor.
+    - **Depth vs row budget** (certified %, 3 rounds):
+
+      | Feeder | setting | rows/subproblem | build s | certified % |
+      |---|---|---|---|---|
+      | 13_4 | depth 3 | 2449 | 39 | 0.604 |
+      | 13_4 | depth 5 | 3527 | 73 | 0.441 |
+      | 13_4 | depth 8 | 7676 | 342 | 0.436 |
+      | 8_2 | depth 3 | 198 | 34 | 0.641 |
+      | 8_2 | depth 12 | 3591 | 649 | 0.558 |
+      | 8_2 | 2500-row budget | 2500 | 278 | 0.543 |
+      | 8_2 | 6000-row budget | 6000 | 778 | 0.394 |
+
+      Fixed depth gives very different row counts on different feeders, so
+      the panel uses a row budget (depth 1000, 4000 rows). More rounds help
+      little (13_4 depth 3: 0.604 with 3 rounds, 0.592 with 6).
+    - **`obbt_scope=:auto`** uses global OBBT (one round) when the OBBT
+      model has at most `obbt_auto_rows` rows (default 28000), and local
+      OBBT otherwise. The OBBT model (net+minor) is about 55% of the final
+      model: 19_4 23.3k rows, 3_2 31.0k, 13_4 33.7k. The first auto run used
+      50000, picked global everywhere at or below 178 buses, and 13_4 again
+      hit the 600 s limit at 0.97%. The new log fields are `scope`,
+      `model_rows` and `mean_rows`.
+    - **Repair threshold** lowered to 2e-4. With local OBBT, 5_6 had a dual
+      objective of 0.011% but a certified gap of 0.058%, and 5e-4 did not
+      trigger repair.
+
+    Panel, certified % (total build+solve s). Auto = `obbt-auto` run
+    (`oa_panel_{enwl,large}_obbt_auto_2026-12-07.md`), with 3_2 and 13_4
+    from the 28k re-run (`oa_panel_auto28_check_2026-12-07.json`):
+
+    | Feeder | auto | global OBBT | local OBBT | no OBBT |
+    |---|---|---|---|---|
+    | 5_6 | 0.039 (44) | 0.005 (42) | 0.058 (63) | 0.031 (1) |
+    | 18_6 | 0.016 (53) | 0.018 (45) | 0.078 (62) | 0.037 (1) |
+    | 22_4 | 0.017 (95) | 0.018 (102) | 0.012 (83) | 0.081 (1) |
+    | 13_1 | 0.813 (188) | 0.823 (169) | 0.835 (92) | 2.12 (7) |
+    | 18_9 | 0.188 (246) | 0.207 (285) | 0.262 (146) | 1.18 (12) |
+    | 19_4 | 0.024 (289) | 0.026 (419) | 0.036 (177) | 0.045 (14) |
+    | 3_2 | 0.134 (234) | 0.142 (611) | 0.136 (289) | 0.375 (4) |
+    | 13_4 | **0.427** (111) | 0.979 (627) | 0.432 (108) | 1.18 (20) |
+    | 2_4 | **0.294** (269) | 0.357 (612) | 0.279 (242) | 0.508 (8) |
+    | 8_2 | **0.444** (566) | 0.660 (687) | 0.448 (494) | 0.646 (105) |
+    | t500 | 0.0002 (122) | 0.0067 (616) | 0.0004 (116) | 0.059 (16) |
+    | t1000 | 0.0003 (110) | 0.079 (612) | 0.0003 (109) | 0.172 (14) |
+
+    No containment violations anywhere. On small feeders, global OBBT
+    (which finishes) is tighter than local. On 3_2 and larger, local is as
+    tight or much tighter, in 18–55% of the time, because global OBBT stops
+    at the time limit (8_2: 406 of 12016 solves). OBBT now beats no-OBBT on
+    every feeder except 5_6. Its auto (global) run certified 0.039 against
+    0.005 in the earlier global run, with a dual objective of 0.015. This is
+    the same ±0.03 pt run-to-run variance as in finding 24.
+
 ## Cones and solvers
 
 `cones=:auto` uses rotated cones and PSD blocks with a conic solver (Clarabel).

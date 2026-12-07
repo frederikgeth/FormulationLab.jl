@@ -1,7 +1,7 @@
 # Roadmap: cheap, reliable, scalable convex relaxations
 
 Working document (not part of the rendered docs). Update it whenever a finding
-changes the plan. Last updated: 2026-12-07 (auto dual repair).
+changes the plan. Last updated: 2026-12-07 (local OBBT).
 
 ## Goal
 
@@ -107,7 +107,8 @@ base sets Ipopt's `nlp_scaling_method` or `obj_scaling_factor`.
 
 ### B. Strength per second
 
-5. **Cheaper OBBT**:
+5. **Cheaper OBBT**: local OBBT (`obbt_scope=:local/:auto`, finding 25) done;
+   remaining ideas:
    - targets ranked by sensitivity (reduced costs of box rows), not width;
    - re-use the factorisation or warm start between subproblems;
    - LP-only OBBT on a linear outer approximation;
@@ -152,6 +153,13 @@ base sets Ipopt's `nlp_scaling_method` or `obj_scaling_factor`.
 
 ## Log
 
+- 2026-12-07: Local OBBT (finding 25): each target is bounded over the rows
+  near it in the variable–row graph (row budget 4000), boxes elsewhere, 3
+  rounds; still certified. `obbt_scope=:auto` picks global below 28k OBBT-model
+  rows. Certified gaps 13_4 0.98 → 0.43%, 8_2 0.66 → 0.44%, 2_4 0.36 → 0.29%,
+  t1000 0.079 → 0.0003%, in 18–55% of global OBBT time. Repair threshold 2e-4.
+  Small feeders stay on global OBBT (tighter there). Next: rank targets
+  by sensitivity, reduced-cost tightening from the root solve.
 - 2026-12-07: The post-OBBT loss was mostly run-to-run variance: time-limited
   threaded OBBT gives different boxes each run. 3_2 certified 0.375 / 0.143 /
   0.139 / 0.142% with dual objective 0.129% every time. Tighter tolerances,

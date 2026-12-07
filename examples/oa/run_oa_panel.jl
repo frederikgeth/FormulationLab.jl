@@ -33,12 +33,12 @@ const OA_NEAR=("OPTIMAL","ALMOST_OPTIMAL","SLOW_PROGRESS","LOCALLY_SOLVED","ALMO
 const OA_EXACT_GROUNDS=get(ENV,"OA_EXACT_GROUNDS","1")=="1"
 # LP dual repair before the certified bound. OA_REPAIR=1: always; OA_REPAIR=auto
 # (default): only when the certified bound trails the dual objective by more
-# than 0.05% of it, with a 60 s LP limit (docs/src/oa.md, findings 12, 22, 24);
+# than 0.02% of it, with a 60 s LP limit (docs/src/oa.md, findings 12, 22, 24);
 # OA_REPAIR=0: never.
 const OA_REPAIR=get(ENV,"OA_REPAIR","auto")
 _oa_repair(s)=OA_REPAIR=="0" || s==:ipopt ? (;) : (repair_optimizer=Mosek.Optimizer,
     repair_solver_options=(QUIET=true,MSK_IPAR_NUM_THREADS=1,MSK_DPAR_OPTIMIZER_MAX_TIME=OA_REPAIR=="1" ? OA_TIME_LIMIT : 60.0),
-    repair_threshold=OA_REPAIR=="1" ? 0.0 : 5e-4)
+    repair_threshold=OA_REPAIR=="1" ? 0.0 : 2e-4)
 function _oa_prepare(path)
     net,sb,changes,prov=prepare_case(path)
     if OA_EXACT_GROUNDS

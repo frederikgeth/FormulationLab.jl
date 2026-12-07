@@ -99,6 +99,18 @@ const OA_CONFIGS=Dict{String,NamedTuple}(
         extra=(power_channels=[:load,:generator,:voltage_source,:ibr,:ibr_internal,:line_from,:line_to],power_cone_xlink=true,
                obbt_targets=:voltage,obbt_families=[:network_rlt,:minor],obbt_time_limit=600.0,obbt_threads=Threads.nthreads(),
                moment_scaling=:nominal,row_conditioning=:clean_equilibrate,minor_basis=:drop,rlt_basis=:combine)),
+    # Local OBBT: each subproblem over the 4000 rows nearest its target, 3 rounds.
+    "default+linecone/obbt-local/nominal/drop/rltcomb/mosek" => _cfg([:network_rlt,:minor,:rlt,:power_cone],:mosek;bounds=[OA_PROP;:obbt],
+        extra=(power_channels=[:load,:generator,:voltage_source,:ibr,:ibr_internal,:line_from,:line_to],power_cone_xlink=true,
+               obbt_targets=:voltage,obbt_families=[:network_rlt,:minor],obbt_time_limit=600.0,obbt_threads=Threads.nthreads(),
+               obbt_scope=:local,obbt_depth=1000,obbt_max_rows=4000,obbt_rounds=3,
+               moment_scaling=:nominal,row_conditioning=:clean_equilibrate,minor_basis=:drop,rlt_basis=:combine)),
+    # Auto OBBT scope: one global round on small OBBT models, else 3 local rounds.
+    "default+linecone/obbt-auto/nominal/drop/rltcomb/mosek" => _cfg([:network_rlt,:minor,:rlt,:power_cone],:mosek;bounds=[OA_PROP;:obbt],
+        extra=(power_channels=[:load,:generator,:voltage_source,:ibr,:ibr_internal,:line_from,:line_to],power_cone_xlink=true,
+               obbt_targets=:voltage,obbt_families=[:network_rlt,:minor],obbt_time_limit=600.0,obbt_threads=Threads.nthreads(),
+               obbt_scope=:auto,obbt_depth=1000,obbt_max_rows=4000,obbt_rounds=3,
+               moment_scaling=:nominal,row_conditioning=:clean_equilibrate,minor_basis=:drop,rlt_basis=:combine)),
     # Presolve / coordinate ablations on core+local.
     "full/declared/mosek"      => _cfg([OA_CORE;OA_LOCAL],:mosek;bounds=[:declared]),
     "full/noframe/mosek"       => _cfg([OA_CORE;OA_LOCAL],:mosek;extra=(frames=:none,)),

@@ -144,6 +144,24 @@ end
     @test isempty(oa_containment_report(b,point;atol=1e-6))
     lg=only(filter(x->x.stage==:obbt,b.bounds.log))
     @test lg.solves>0 && lg.improved>0
+    # Local OBBT (row neighbourhoods, threaded, two rounds) keeps the exact
+    # point at any depth.
+    bl(depth;rounds=2,threads=2)=build_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(ivr=_oa_ivr(sb),
+        families=[:network_rlt,:minor,:rlt],obbt_families=[:network_rlt,:rlt],bounds=[:declared,:propagate,:obbt],
+        obbt_targets=:all,obbt_scope=:local,obbt_depth=depth,obbt_rounds=rounds,obbt_threads=threads,
+        obbt_solver_options=(verbose=false,)))
+    b=bl(3)
+    @test isempty(oa_containment_report(b,point;atol=1e-6))
+    lgs=filter(x->x.stage==:obbt,b.bounds.log)
+    @test length(lgs)==2 && all(x->x.scope==:local && x.mean_rows>0 && x.model_rows>=x.mean_rows,lgs) && lgs[1].improved>0
+    @test isempty(oa_containment_report(bl(1;rounds=1,threads=1),point;atol=1e-6))
+    @test_throws ArgumentError OAOptions(obbt_scope=:nearby) |> _FLOA._oa_check
+    # :auto: global (one round) on a small model, local (all rounds) above the threshold.
+    ba(rows)=filter(x->x.stage==:obbt,build_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(ivr=_oa_ivr(sb),
+        families=[:network_rlt,:minor],bounds=[:declared,:propagate,:obbt],obbt_scope=:auto,obbt_auto_rows=rows,
+        obbt_rounds=2,obbt_solver_options=(verbose=false,))).bounds.log)
+    @test [x.scope for x in ba(10^7)]==[:global]
+    @test [x.scope for x in ba(1)]==[:local,:local]
     # Threaded OBBT: same subproblems, same boxes (workers own their models).
     obbt(n)=build_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(ivr=_oa_ivr(sb),
         families=[:network_rlt,:minor],bounds=[:declared,:propagate,:obbt],obbt_targets=:voltage,

@@ -73,6 +73,13 @@ from independent switches:
   with its own model; start Julia with `-t N`)
 - `obbt_families`: families of the relaxation solved by OBBT (`nothing`: the
   same as `families`); a cheaper relaxation can tighten boxes for a stronger one
+- `obbt_scope`: `:global` solves every OBBT subproblem over the whole
+  relaxation; `:local` over the rows within `obbt_depth` hops of the target in
+  the variable–row graph (at most `obbt_max_rows`), with the current boxes of
+  the variables they touch. Still certified; far cheaper on large feeders,
+  and meant to be iterated (`obbt_rounds`). `:auto` picks `:global` (one
+  round) when the OBBT relaxation has at most `obbt_auto_rows` rows, else
+  `:local` (`obbt_rounds` rounds)
 - `cones`: `:auto` (conic if the optimizer supports cones, else `:smooth`),
   `:conic`, `:smooth` (ε-smoothed convex rows, `cone_smoothing`, still an
   outer approximation) or `:quadratic` (Σt² ≤ wl rows, degenerate at apexes)
@@ -95,6 +102,10 @@ Base.@kwdef struct OAOptions
     obbt_solver_options::Any=()
     obbt_families::Union{Nothing,Vector{Symbol}}=nothing
     obbt_threads::Int=1
+    obbt_scope::Symbol=:global
+    obbt_depth::Int=4
+    obbt_max_rows::Int=20000
+    obbt_auto_rows::Int=28000
     cones::Symbol=:auto
     kcl_multipliers::Symbol=:bus
     row_multipliers::Symbol=:support
@@ -121,6 +132,8 @@ function _oa_check(o::OAOptions)
     for b in o.bounds;b in (:declared,:propagate,:obbt) || throw(ArgumentError("unknown OA bound stage :$b"));end
     o.frames in (:start,:point,:none) || throw(ArgumentError("unknown OA frames :$(o.frames)"))
     o.obbt_targets in (:voltage,:current,:all) || throw(ArgumentError("unknown OBBT targets :$(o.obbt_targets)"))
+    o.obbt_scope in (:global,:local,:auto) || throw(ArgumentError("unknown OBBT scope :$(o.obbt_scope)"))
+    (o.obbt_depth>=1 && o.obbt_max_rows>=1) || throw(ArgumentError("obbt_depth and obbt_max_rows must be positive"))
     o.cones in (:auto,:conic,:quadratic,:smooth) || throw(ArgumentError("unknown cones mode :$(o.cones)"))
     o.moment_scaling in (true,false,:bounds,:nominal,:none) || throw(ArgumentError("unknown moment_scaling $(o.moment_scaling)"))
     o.minor_basis in (:plain,:drop) || throw(ArgumentError("unknown minor_basis :$(o.minor_basis)"))
@@ -303,9 +316,12 @@ subproblems from a shared queue. All subproblems of a round use the boxes from
 the start of the round, so the result does not depend on the thread count
 (up to the time limit).
 """
-function _oa_obbt!(B::OABounds,assemble,options)
+function _oa_obbt!(B::OABounds,assemble,options;optimizer=nothing)
     t0=time()
     ex,channels,L,_=assemble()
+    scope=options.obbt_scope
+    model_rows=JuMP.num_constraints(ex.model;count_variable_in_set_constraints=false)
+    scope==:auto && (scope=model_rows>options.obbt_auto_rows ? :local : :global)
     targets=Tuple{String,Symbol}[];seen=Set{Any}()
     for c in channels
         if options.obbt_targets in (:voltage,:all)
@@ -344,7 +360,36 @@ function _oa_obbt!(B::OABounds,assemble,options)
         end
     end
     nt=max(1,options.obbt_threads)
-    if nt==1
+    rowcount=0
+    if scope==:local
+        optimizer===nothing && throw(ArgumentError("local OBBT requires an optimizer"))
+        D=_oa_local_data(ex.model,L,B)
+        comps=[begin
+                   c=bylabel[targets[t][1]]
+                   re,im=targets[t][2]==:u ? _oa_rotated_u(c) : _oa_rotated_i(c)
+                   (_oa_local_comp(re,D.index),_oa_local_comp(im,D.index))
+               end for t in order]
+        rc=Threads.Atomic{Int}(0)
+        function local_worker()
+            while true
+                local p=Threads.atomic_add!(next,1)+1
+                (p>length(order) || time()-t0>options.obbt_time_limit) && break
+                local (cr,ci)=comps[p]
+                local rows=_oa_local_rows(D,unique([cr[1];ci[1]]),options.obbt_depth,options.obbt_max_rows)
+                Threads.atomic_add!(rc,length(rows))
+                local (sm,x,expr)=_oa_local_model(D,rows,optimizer,options.obbt_solver_options)
+                local fr,fi=expr(cr),expr(ci)
+                for k in 1:4
+                    local f=k<=2 ? fr : fi;local sg=isodd(k) ? 1.0 : -1.0
+                    JuMP.set_objective(sm,JuMP.MOI.MIN_SENSE,sg*f);JuMP.optimize!(sm)
+                    local j=4(p-1)+k
+                    values[j]=sg*_oa_local_safe_min(sm,x,D);done[j]=true
+                end
+            end
+        end
+        @sync for _ in 1:nt;Threads.@spawn local_worker();end
+        rowcount=rc[]
+    elseif nt==1
         worker(ex.model,channels,L,B)
     else
         # Build worker models one at a time (cheap; the input dictionary is
@@ -380,7 +425,8 @@ function _oa_obbt!(B::OABounds,assemble,options)
         part==:u && cb.u[1]>0 && (cb.umag=(max(cb.umag[1],cb.u[1]),cb.umag[2]))
     end
     _oa_unify!(B,channels)
-    push!(B.log,(;stage=:obbt,targets=length(targets),solves,improved,failed,threads=nt,seconds=time()-t0))
+    push!(B.log,(;stage=:obbt,targets=length(targets),solves,improved,failed,threads=nt,seconds=time()-t0,
+        scope,model_rows,mean_rows=scope==:local ? rowcount/max(1,count(done)÷4) : 0.0))
     B
 end
 
@@ -413,7 +459,7 @@ function build_ivr_oa_opf(input,optimizer;options::OAOptions=OAOptions(),bounds:
             OAOptions(;(f=>getfield(options,f) for f in fieldnames(OAOptions))...,families=options.obbt_families)
         for _ in 1:options.obbt_rounds
             timings[:obbt]+=@elapsed begin
-                _oa_obbt!(B,(Bw=B)->_oa_assemble(input,optimizer,oopt,Bw;conic),options)
+                _oa_obbt!(B,(Bw=B)->_oa_assemble(input,optimizer,oopt,Bw;conic),options;optimizer)
                 # Propagate on a fresh exact model: bounds are keyed by original
                 # variable indices, never by lifted variables of a relaxation.
                 if :propagate in options.bounds
@@ -421,6 +467,8 @@ function build_ivr_oa_opf(input,optimizer;options::OAOptions=OAOptions(),bounds:
                     _oa_propagate!(B,fresh,_oa_channels(fresh,options);passes=options.propagation_passes,sweeps=options.fbbt_sweeps)
                 end
             end
+            # :auto chose global OBBT (a small model): one round.
+            options.obbt_scope==:auto && B.log[findlast(x->x.stage==:obbt,B.log)].scope==:global && break
         end
     end
     t=@elapsed exact,channels,L,stats=_oa_assemble(input,optimizer,options,B;conic)
