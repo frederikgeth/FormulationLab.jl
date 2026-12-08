@@ -113,3 +113,19 @@ are not certified. Voltage-dependent load laws (ZIP, exponential,
 constant current) are refused. The default exact options (no linear
 elimination) are assumed by `:network_rlt`. Rows eliminated by the exact
 compiler are skipped.
+
+## Experiments
+
+`examples/oa/oa_configs.jl` names configurations; `examples/oa/run_oa_panel.jl`
+and `examples/oa/run_sdp_panel.jl` run a manifest of cases (reduced ENWL
+feeders, the 907-bus lvtestcase) against the local `IVRNLP` solution;
+`examples/oa/global_bracket.jl` runs the post-solve bracket. Stress scenarios
+come from `examples/benchmark_nlp_soc.jl` (`BENCH_LOAD_SCALE`,
+`BENCH_DER_SCALE`, `BENCH_IMAX_SCALE`, `BENCH_Q_PF`):
+
+```sh
+julia --project=test/integration examples/oa/run_oa_panel.jl \
+    examples/oa/manifest_enwl_small.json /tmp/panel.json "" 150
+python3 examples/oa/summarize_oa_panel.py /tmp/panel.json /tmp/panel.md
+DS=2 julia --project=test/integration examples/oa/global_bracket.jl network_2_Feeder_4
+```

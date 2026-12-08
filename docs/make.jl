@@ -30,6 +30,7 @@ makedocs(;
             "Lifted nonlinear cuts"=>"lnc.md",
             "Exact-network outer approximation"=>"oa.md",
             "Global optimality bracket"=>"certificates.md",
+            "IVROA and certificate findings"=>"oa_findings.md",
         ],
         "Exact IVR"=>[
             "Performance findings"=>"ivr_findings.md",
