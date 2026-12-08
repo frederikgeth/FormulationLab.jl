@@ -99,10 +99,10 @@ Details: `docs/src/oa.md`, findings 1–40; results in `examples/oa/results/`.
 
 ### B2. Certificates from NLP multipliers (finding 42)
 
-- ~~Rounding-safe Lagrangian bound~~ done (finding 43); ~~sparse~~ done
-  (finding 44: seconds on reduced feeders, ≤4 min at 7023 buses). Next:
-  ~~verified ‖R₁₁⁻¹‖ bound~~ done (finding 46); bespoke cuts from negative
-  eigen-directions where λ_min < 0 (2_4, 8_2 under DER ×2).
+- ~~Rounding-safe Lagrangian bound~~ done (finding 43; not fully verified, finding 48);
+  ~~sparse~~ done (finding 44); ~~bespoke cuts~~ tried (findings 49–50): diagonal
+  box-product cuts reach IVROA strength, pairs add nothing; use IVRSDP where
+  λ_min < 0. Fully verified implementation: BMOPFTools#590.
 
 ### B3. Certifiable reductions (finding 45)
 
@@ -132,6 +132,10 @@ Details: `docs/src/oa.md`, findings 1–40; results in `examples/oa/results/`.
 
 ## Log
 
+- 2026-12-08: Pair cuts (finding 50): no gain over diagonal box-product cuts; the
+  first-order bespoke optimum sits on the PSD boundary (λmin(M) ≈ 2e-14), so
+  pair steps lower the bound. Going further needs an SDP, which is IVRSDP. The
+  bespoke line is closed: multiplier bound where ZᵀHZ ⪰ 0, IVRSDP otherwise.
 - 2026-12-08: Bespoke box-product cuts (finding 49, numerical): on reduced 2_4
   DER ×2, projected-gradient multipliers for (xᵢ−lᵢ)(uᵢ−xᵢ) ≥ 0 cuts give a 3.04%
   gap in 3 s (plain multiplier bound useless; IVROA 3.08%; IVRSDP 0.179%). Next:

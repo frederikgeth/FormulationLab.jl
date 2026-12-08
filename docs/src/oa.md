@@ -1486,6 +1486,33 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
       (xᵢ − lᵢ)(uⱼ − xⱼ) ≥ 0 on pairs from the negative eigen-directions, or
       reusing chordal-SDP clique duals as multipliers.
 
+50. **Bound-product pair cuts add nothing to the first-order bespoke bound:
+    its optimum sits on the PSD boundary. Reaching SDP strength means solving
+    an SDP, which IVRSDP already does.** (Numerical experiment, reduced 2_4
+    under DER ×2.)
+    - **Setup.** The four valid products of each pair of boxed variables,
+      (xᵢ−lᵢ)(xⱼ−lⱼ), (uᵢ−xᵢ)(uⱼ−xⱼ), (xᵢ−lᵢ)(uⱼ−xⱼ), (uᵢ−xᵢ)(xⱼ−lⱼ) ≥ 0, each
+      contribute ±β(zᵢzⱼᵀ + zⱼzᵢᵀ) to M(β), with gradient
+      −c + dᵀy − ½yᵀDy (y = Z M⁻¹ r). Pairs are taken among the top K
+      variables by negative-direction energy.
+    - **From a uniform start** the ascent stalled (15.5% at K=30, 21.4% at
+      K=60, worse than diagonal-only), which is an optimiser failure. **Warm-
+      started** from the diagonal optimum (3.04%), with a cheap K×K block
+      update, no pair ever activates (K = 30, 60, 120; 1740–28560 pair cuts).
+    - **Why.** At the diagonal optimum λ_min(M) ≈ 2e-14: the optimum lies on
+      the PSD boundary, M⁻¹ is huge, and the analytic gradient (up to +0.39 for
+      1734 pairs) holds only for steps ≪ 1e-14. Real steps of 1e-8 – 1e-4 along
+      the best pair *lower* the bound. Moving jointly along the boundary needs
+      an SDP solve. In the original coordinates that SDP is a Shor relaxation
+      with RLT cuts and chordal sparsity, i.e. essentially IVRSDP, which
+      certifies 0.179% in about 8 s here.
+    - **Conclusion for the bespoke line.** Cheap first-order multipliers on
+      single-variable box-product cuts take a useless multiplier bound to
+      about IVROA strength (3.04%) in 3 s. Beyond that, the right tool for
+      negative-curvature cases is the chordal SDP (IVRSDP, certified). The
+      post-solve multiplier bound covers the cases where ZᵀHZ ⪰ 0, and the
+      relaxations the rest, as in BMOPFTools#590's `:bounded` path.
+
 ## Cones and solvers
 
 `cones=:auto` uses rotated cones and PSD blocks with a conic solver (Clarabel).
