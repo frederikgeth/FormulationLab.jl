@@ -1,9 +1,10 @@
-# Certified portfolio of root relaxations (finding 41).
+# Safe-bound portfolio of root relaxations (finding 41).
 #
-# Every certified lower bound is valid, so the largest of several is too.
-# IVRSDP (chordal) is tightest on most feeders; IVROA (line-terminal PSD
-# blocks) wins on some (e.g. 13_4). Running both and reporting the larger
-# certified bound takes the better of each.
+# Every safe lower bound is valid under the same assumptions, so the largest
+# of several is too. IVRSDP (chordal) is tightest on most feeders; IVROA
+# (line-terminal PSD blocks) wins on some (e.g. 13_4). Running both and
+# reporting the larger safe bound takes the better of each. (The function name
+# predates the "safe bound" terminology; a rename is planned separately.)
 
 """
     certified_portfolio(input, optimizer; s_base, objective=:source_import,
@@ -13,10 +14,14 @@
         -> (; bound, best, results)
 
 Solve each relaxation in `methods` with `optimizer` (Clarabel recommended) and
-return the largest certified lower bound (W). `results[method]` holds
-`(; bound, seconds, status, error)`; a method that fails contributes `-Inf`.
+return the largest safe lower bound (W) (`oa_model_safe_bound` /
+`oa_safe_bound`: projected duals over a box; the box's mapping from network
+data is not verified). `results[method]` holds `(; bound, seconds, status,
+error)`; a method that throws contributes `-Inf` with the message in `error`
+(and a one-time warning), a method whose safe bound failed keeps its status
+and reports the safe-bound error.
 `sdp_options` / `oa_options` are passed to `SDPOptions` / `IVROA`. With
-`repair_optimizer` (an LP solver) each certificate's linear multipliers are
+`repair_optimizer` (an LP solver) each safe bound's linear multipliers are
 repaired when it trails the dual objective by more than `repair_threshold`.
 """
 function certified_portfolio(input,optimizer;s_base,objective=:source_import,methods=(:ivrsdp,:ivroa),
@@ -32,7 +37,7 @@ function certified_portfolio(input,optimizer;s_base,objective=:source_import,met
                 r=solve_sdp_opf(b;solver_options,repair_optimizer,repair_solver_options,repair_threshold)
                 s=r.numerical_diagnostics[:safe_bound]
                 results[method]=(bound=s===nothing ? -Inf : s.bound,seconds=time()-t0,
-                    status=string(r.solve.termination_status),error=nothing)
+                    status=string(r.solve.termination_status),error=get(r.numerical_diagnostics,:safe_bound_error,nothing))
             else
                 b=build_opf(input,IVROA(;s_base,objective,oa_options...);optimizer)
                 r=solve_ivr_oa_opf(b;solver_options,repair_optimizer,repair_solver_options,repair_threshold)
@@ -41,7 +46,9 @@ function certified_portfolio(input,optimizer;s_base,objective=:source_import,met
                     status=string(r.solve.termination_status),error=nothing)
             end
         catch e
-            results[method]=(bound=-Inf,seconds=time()-t0,status="error",error=sprint(showerror,e)[1:min(end,300)])
+            msg=first(sprint(showerror,e),300)
+            @warn "certified_portfolio: $method failed; it contributes -Inf" error=msg maxlog=1
+            results[method]=(bound=-Inf,seconds=time()-t0,status="error",error=msg)
         end
     end
     best=argmax(m->results[m].bound,collect(keys(results)))
