@@ -4,7 +4,7 @@ For the exact `IVRNLP` model, one Ipopt solve plus a few sparse factorizations
 give an interval `LB ≤ OPT ≤ UB` around the global optimum. On the reduced
 ENWL feeders it is about 1e-5 % wide in seconds, wherever the reduced
 Lagrangian Hessian is PSD. Elsewhere, the lower bound comes from a conic safe
-bound (`certified_portfolio`, to be renamed `safe_bound_portfolio`).
+bound (`safe_bound_portfolio`).
 
 ```julia
 using FormulationLab, Ipopt, Clarabel
@@ -22,10 +22,10 @@ b.unverified                                             # steps not verified
 | Function | Gives | How |
 |:--|:--|:--|
 | `verified_upper_bound(build)` | UB, W, rounded upward | Controls pinned at the candidate. Newton refinement, then an existence proof for an exactly feasible point: sparse norm-based contraction (`krawczyk=:sparse`) or dense Krawczyk, with a-priori rounding bounds. The inequalities and the objective are bounded over the box. If a limit has no slack, the limits are shifted inward and the NLP is re-solved. |
-| `nlp_global_certificate(build)` | multiplier LB | Lagrangian with projected multipliers on the null space of the linear equalities (sparse QR). Margins cover curvature, stationarity, null-space and rounding errors. |
-| `verified_lower_bound(build)` | augmented-Lagrangian LB | No basis. A sparse Cholesky with Demmel's error bound shows that the penalised Lagrangian plus a small shift is convex. |
-| `certified_portfolio(...)` | conic LB | Safe IVRSDP / IVROA bounds, used when the post-solve LB leaves the bracket open. |
-| `certify_global_optimality(...)` | multiplier LB through a relaxation-only reduction | `:exact_circuit` series merges. |
+| `nlp_multiplier_lower_bound(build)` | multiplier LB | Lagrangian with projected multipliers on the null space of the linear equalities (sparse QR). Margins cover curvature, stationarity, null-space and rounding errors. |
+| `augmented_lagrangian_lower_bound(build)` | augmented-Lagrangian LB | No basis. A sparse Cholesky with Demmel's error bound shows that the penalised Lagrangian plus a small shift is convex. |
+| `safe_bound_portfolio(...)` | conic LB | Safe IVRSDP / IVROA bounds, used when the post-solve LB leaves the bracket open. |
+| `reduced_multiplier_lower_bound(...)` | multiplier LB through a relaxation-only reduction | `:exact_circuit` series merges. |
 
 Both post-solve lower bounds are tight when the reduced Lagrangian Hessian
 `ZᵀHZ` is PSD ("hidden convexity"). With negative curvature they are useless,
@@ -41,9 +41,9 @@ IVRSDP sees only `s_base` and `objective`, so it is refused (recorded in
 
 On the 17 reduced ENWL cases (12 base feeders, 5 DER ×2 stress cases):
 
-- **Closed (15 of 17), all by the multiplier bound** (`nlp_global_certificate`,
+- **Closed (15 of 17), all by the multiplier bound** (`nlp_multiplier_lower_bound`,
   rounding-aware, not verified) against the verified UB, gaps ≤ 1.7e-5 %.
-  `verified_lower_bound` never wins: where it finds a certificate it is
+  `augmented_lagrangian_lower_bound` never wins: where it finds a certificate it is
   10–30× looser. It finds one on the 10 base feeders 23_3 … 2_4, on 8_2 base
   and on 13_1 and 18_9 DER ×2. It finds none on 13_4 (base and DER ×2) and is
   useless on the 907-bus lvtestcase (gap 1e3–1e4 %).
@@ -64,17 +64,17 @@ every result lists its unverified steps.
   verified: the network-to-model mapping, the SI scale factor, BLAS conformance
   to the classical error bounds, and the implementation itself (not
   independently audited).
-- **`verified_lower_bound`** (`:rounding_aware_box_unverified`, its result has
+- **`augmented_lagrangian_lower_bound`** (`:rounding_aware_box_unverified`, its result has
   `verified=false`, `certificate_found` says whether a Cholesky certificate was
   found): rounding-aware relative to the stored model, but the box comes from
   IVROA's bound pipeline, which uses network metadata. Also unverified: the
   network-to-model mapping.
-- **`nlp_global_certificate`** (`:rounding_aware`): additionally unverified are
+- **`nlp_multiplier_lower_bound`** (`:rounding_aware`): additionally unverified are
   the QR-coordinate residual, assembly cancellation and the box implications.
-- **Conic bounds** (`:safe_conic`, from `certified_portfolio`): safe bounds
+- **Conic bounds** (`:safe_conic`, from `safe_bound_portfolio`): safe bounds
   with a-priori rounding error terms. Not verified: the box provenance (IVROA
   bound pipeline / IVRSDP magnitude rows) and the network-to-model mapping.
-- **`certify_global_optimality`** (`verified=false`,
+- **`reduced_multiplier_lower_bound`** (`verified=false`,
   `upper_bound_verified=false`): the multiplier bound's gaps, plus, with a
   reduction, the transfer from the reduced to the original network. The
   reduction is relaxation-only in exact arithmetic, but merged impedances are
