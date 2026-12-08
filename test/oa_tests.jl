@@ -81,6 +81,55 @@ using Random
     @test p[1]>=-1e-12 && p[2]>=-1e-12 && sum(abs2,p[3:end])<=2p[1]p[2]+1e-9
     @test _FLOA._oa_proj_rsoc([2.0,1.0,1.0])≈[2.0,1.0,1.0]
     @test _FLOA._oa_violation([0.5,0.0,0.0],MOI.RotatedSecondOrderCone(3))==0
+    # Zero-power device law: u·conj(i) = 0 forces i = 0 only when |u| > 0.
+    let m=Model();@variable(m,z[1:4]);e(x)=1.0*x
+        ch=_FLOA._OAChannel("load/l/1",:load,"l",1,e(z[1]),e(z[2]),e(z[3]),e(z[4]),0.0im,nothing,:k,0.0,0.0)
+        B=_FLOA.OABounds();cb=_FLOA._oa_cb(B,ch);cb.u=(-1.1,1.1,-1.1,1.1);cb.umag=(0.0,1.1)
+        _FLOA._oa_device_laws!(B,[ch])
+        @test cb.imag[2]==Inf && cb.i[2]==Inf   # u = 0 with any current is feasible
+        cb.umag=(0.9,1.1);_FLOA._oa_device_laws!(B,[ch])
+        @test cb.i==(0.0,0.0,0.0,0.0) && cb.imag==(0.0,0.0)
+    end
+    # Outward rounding: an FBBT bound encloses the exact (rational) bound of the
+    # same row, and the widening stays at round-off size.
+    let m=Model();@variable(m,x);@variable(m,0.1<=y<=0.7);@variable(m,-0.3<=w<=0.9)
+        B=_FLOA.OABounds();_FLOA._oa_setvar!(B,y,0.1,0.7);_FLOA._oa_setvar!(B,w,-0.3,0.9)
+        r=_FLOA._oa_row(3.0x+0.1y-0.7w,1.0,1.0)
+        _FLOA._oa_fbbt_sweep!(B,[r])
+        lo,hi=B.variables[_FLOA._oa_key(x)]
+        R=Rational{BigInt}
+        tlo=(R(1.0)-R(0.1)*R(0.7)+R(0.7)*R(-0.3))/R(3.0);thi=(R(1.0)-R(0.1)*R(0.1)+R(0.7)*R(0.9))/R(3.0)
+        @test R(lo)<=tlo && thi<=R(hi)
+        @test Float64(tlo)-lo<=1e-14 && hi-Float64(thi)<=1e-14
+        # Affine images enclose the exact interval as well.
+        ilo,ihi=_FLOA._oa_interval(0.1y+0.2w+0.3,B)
+        @test R(ilo)<=R(0.1)*R(0.1)+R(0.2)*R(-0.3)+R(0.3) && R(0.1)*R(0.7)+R(0.2)*R(0.9)+R(0.3)<=R(ihi)
+    end
+    # Determined variables: a small dense system and a chain are fixed (the
+    # round-off of Aᵀy no longer vetoes the certificate) ...
+    let m=Model();@variable(m,x[1:3])
+        @constraint(m,0.3x[1]+0.7x[2]-0.1x[3]==0.2);@constraint(m,-0.45x[1]+0.25x[2]+0.9x[3]==0.1)
+        @constraint(m,0.15x[1]-0.6x[2]+0.35x[3]==-0.3)
+        @test _FLOA._oa_fix_determined!(m,x)==3
+        A=[0.3 0.7 -0.1;-0.45 0.25 0.9;0.15 -0.6 0.35];xs=A\[0.2,0.1,-0.3]
+        @test all(k->abs(fix_value(x[k])-xs[k])<=1e-12,1:3)
+    end
+    let m=Model();@variable(m,x[1:4])
+        @constraint(m,x[1]-x[2]==0);@constraint(m,x[2]+x[3]==1);@constraint(m,x[3]==0.25);@constraint(m,x[4]+x[1]==0.75)
+        @test _FLOA._oa_fix_determined!(m,x;box=Dict(v=>(-1.0,1.0) for v in x))==4
+        @test [fix_value(v) for v in x]==[0.75,0.75,0.25,0.0]
+    end
+    # ... a stiff row (x1 = −x2/1e11 is small, not determined) is not ...
+    let m=Model();@variable(m,x[1:2]);@constraint(m,1e11x[1]+x[2]==0)
+        @test _FLOA._oa_fix_determined!(m,x;box=Dict(v=>(-1.0,1.0) for v in x))==0 && !any(is_fixed,x)
+    end
+    # ... and a small value is snapped to 0 only when its interval contains 0.
+    let m=Model();@variable(m,x);@constraint(m,x==1e-12)
+        @test _FLOA._oa_fix_determined!(m,[x];box=Dict(x=>(5e-13,2e-12)))==1 && fix_value(x)==1e-12
+    end
+    let m=Model();@variable(m,x);@constraint(m,x==1e-12)
+        @test _FLOA._oa_fix_determined!(m,[x];box=Dict(x=>(-1.0,1.0)))==1 && fix_value(x)==0.0
+    end
 end
 
 @testset "IVROA exact grounds" begin
@@ -104,6 +153,24 @@ end
     @test_throws ArgumentError IVROA(families=[:nonsense])
     @test_throws ArgumentError IVROA(bounds=[:magic])
     @test_throws ArgumentError IVROA(lifting=:off)
+    # Option validation: every numeric range and symbol set is checked.
+    chk(;kw...)=_FLOA._oa_check(OAOptions(;kw...))
+    for kw in ((margin=-1e-9,),(moment_scale_floor=0.0,),(row_clean_tol=0.0,),(row_clean_tol=1.0,),
+               (obbt_rounds=-1,),(obbt_threads=0,),(obbt_time_limit=0.0,),(alias_max_terms=0,),
+               (alias_max_fill=0,),(cone_smoothing=-1.0,),(power_channels=[:load,:lines],),
+               (psd_channels=[:nonsense],),(kcl_multipliers=:node,),(row_multipliers=:all,),
+               (frames=:point,),
+               # The cutoff row exists only in the global relaxation: rejected, not ignored.
+               (obbt_cutoff=1.0,obbt_scope=:local),(obbt_cutoff=1.0,obbt_scope=:auto))
+        @test_throws ArgumentError chk(;kw...)
+    end
+    @test chk(power_channels=[:load,:limits,:transformer_from],psd_channels=[:line_from,:limit]) isa OAOptions
+    @test chk(frames=:point,frame_point=Dict(1=>1.0)) isa OAOptions
+    @test chk(obbt_cutoff=1.0) isa OAOptions
+    # PSD blocks need PSD support, not only cones.
+    @test _FLOA._oa_psd(true,Clarabel.Optimizer) && !_FLOA._oa_psd(true,Ipopt.Optimizer) && !_FLOA._oa_psd(false,Clarabel.Optimizer)
+    # OBBT completion flags take one byte each (threads write distinct entries).
+    @test _FLOA._oa_flags(5) isa Vector{Bool} && !any(_FLOA._oa_flags(5))
 end
 
 @testset "IVROA contains the exact local optimum and bounds it" begin
@@ -206,6 +273,13 @@ end
     lgs=filter(x->x.stage==:obbt,b.bounds.log)
     @test length(lgs)==2 && all(x->x.scope==:local && x.mean_rows>0 && x.model_rows>=x.mean_rows,lgs) && lgs[1].improved>0
     @test isempty(oa_containment_report(bl(1;rounds=1,threads=1),point;atol=1e-6))
+    # A throwing subproblem (here: a rejected solver option) leaves its bound
+    # and is counted as failed; the build completes.
+    bf=build_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(ivr=_oa_ivr(sb),families=[:network_rlt,:minor],
+        bounds=[:declared,:propagate,:obbt],obbt_scope=:local,obbt_solver_options=(no_such_option=1,)))
+    lg=only(filter(x->x.stage==:obbt,bf.bounds.log))
+    @test lg.errors>0 && lg.failed==lg.solves && lg.improved==0 && !isempty(lg.last_error)
+    @test isempty(oa_containment_report(bf,point;atol=1e-6))
     @test_throws ArgumentError OAOptions(obbt_scope=:nearby) |> _FLOA._oa_check
     # :auto: global (one round) on a small model, local (all rounds) above the threshold.
     ba(rows)=filter(x->x.stage==:obbt,build_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(ivr=_oa_ivr(sb),
@@ -291,7 +365,7 @@ end
     @test _FLOA._oa_converged(fake(:x,true,nothing,nothing),1e-5)
     # Re-based network RLT keeps the row count (row operations only).
     bc=build_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(;ivr=_oa_ivr(sb),families=[:network_rlt,:minor],rlt_basis=:combine))
-    bp=build_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(;ivr=_oa_ivr(sb),families=[:network_rlt,:minor]))
+    bp=build_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(;ivr=_oa_ivr(sb),families=[:network_rlt,:minor],rlt_basis=:plain))
     @test bc.diagnostics[:families][:network_rlt]==bp.diagnostics[:families][:network_rlt]
     # OBBT never removes drop minors: pairs chosen on the pre-OBBT boxes are kept.
     bo=build_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(;ivr=_oa_ivr(sb),families=[:network_rlt,:minor],
@@ -347,4 +421,51 @@ end
     re=solve_ivr_oa_opf(be;solver_options=oa_solver_options(:clarabel))
     @test re.diagnostics[:infeasible_by_bounds] && re.diagnostics[:safe_bound].bound==Inf && !re.solve.optimal
     @test b.diagnostics[:empty_boxes]==0
+end
+
+@testset "IVROA option variants contain the exact optimum" begin
+    # Variants not covered above: exact local optimum inside the relaxation and
+    # the safe bound below the NLP objective.
+    net,sb=linivr_case(segments=3,dispatch=true),1e4
+    ub,point=_oa_reference(net,sb)
+    for kw in ((minor_basis=:plain,),(rlt_basis=:plain,),(moment_scaling=:none,),(moment_scaling=:bounds,),
+               (row_conditioning=:none,),(kcl_multipliers=:terminal,),(row_multipliers=:currents,),
+               (power_channels=[:load,:generator,:voltage_source,:ibr,:ibr_internal,:line_from,:line_to,:limits],))
+        b=build_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(;ivr=_oa_ivr(sb),kw...))
+        @test isempty(oa_containment_report(b,point;atol=1e-6))
+        s=solve_ivr_oa_opf(b;solver_options=oa_solver_options(:clarabel)).diagnostics[:safe_bound]
+        @test s.bound<=ub+1e-6*abs(ub)+1e-3
+    end
+    # Plain quadratic cone rows (NLP solver): containment, and an optimal
+    # objective (a numerical estimate) below the exact optimum.
+    b=build_ivr_oa_opf(net,Ipopt.Optimizer;options=OAOptions(;ivr=_oa_ivr(sb),cones=:quadratic,
+        families=[:network_rlt,:rlt,:power_cone,:minor]))
+    @test !b.diagnostics[:conic] && isempty(oa_containment_report(b,point;atol=1e-6))
+    r=solve_ivr_oa_opf(b;solver_options=ivr_ipopt_options(max_cpu_time=60.0))
+    r.solve.optimal && @test r.objective<=ub+1e-6*abs(ub)+1e-3
+end
+
+@testset "IVROA contains exact points with active bounds" begin
+    # The exact NLP under random linear objectives: local optima on the
+    # boundary of the box (active limits), each of which must lie in the
+    # relaxation and in every stored bound.
+    rng=Random.MersenneTwister(11);sb=1e4
+    for net in (linivr_case(segments=3,dispatch=true),linivr_case(segments=2,delta=true,loading=1.5))
+        points=Dict{Int,Float64}[]
+        for _ in 1:5
+            ex=build_ivr_nlp_opf(net,Ipopt.Optimizer;options=_oa_ivr(sb))
+            vs=[v for v in all_variables(ex.model) if !is_fixed(v)]
+            @objective(ex.model,Min,sum(randn(rng)*v for v in vs))
+            _FLOA._set_solver_options!(ex.model,ivr_ipopt_options(tol=1e-9,max_cpu_time=30.0))
+            set_silent(ex.model);optimize!(ex.model)
+            termination_status(ex.model)==MOI.LOCALLY_SOLVED && push!(points,oa_point(ex.model))
+        end
+        @test length(points)>=3
+        for kw in ((;),(minor_basis=:plain,rlt_basis=:plain,moment_scaling=:none,row_conditioning=:none,aliasing=false))
+            b=build_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(;ivr=_oa_ivr(sb),kw...))
+            for p in points
+                @test isempty(oa_containment_report(b,p;atol=1e-6))
+            end
+        end
+    end
 end
