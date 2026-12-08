@@ -122,6 +122,7 @@ using OpenDSSDirect
     include("branch_flow_sdp_v3_tests.jl")
     include("soc_tests.jl")
     include("oa_tests.jl")
+    include("oa_safe_bound_tests.jl")
     include("network_reduction_tests.jl")
     include("ac_validation_tests.jl")
     include("linivr_coverage_tests.jl")
