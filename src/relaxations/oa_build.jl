@@ -23,7 +23,8 @@ from independent switches:
   - `:network_rlt` lifted circuit consistency (KCL × voltages, rows × own
     currents); `kcl_multipliers` = `:bus` or `:terminal`, `row_multipliers` =
     `:support` (all row coordinates) or `:currents`
-- `fix_zero_variables`: fix variables whose bound interval has collapsed
+- `fix_zero_variables`: fix variables whose bound interval has collapsed exactly
+  (`lo == hi`), and those the equality rows determine
 - `moment_scaling`: lift `X_ab = s_a s_b Y_ab`. `:bounds` (or `true`) takes
   `s` from the current bound store, clamped to `[moment_scale_floor, 100]`;
   `:nominal` from the declared-stage magnitudes (`OABounds.nominal`, per-unit
@@ -179,7 +180,7 @@ function IVROA(;kwargs...)
 end
 formulation_kind(::IVROA)=:relaxation
 
-"""Built outer approximation; `bounds` can be passed to later builds."""
+"""Built outer approximation; `bounds` can be passed to later builds of the same input, `ivr` options and frames."""
 struct IVROABuild
     model::JuMP.Model
     exact::IVRNLPBuild
@@ -252,12 +253,14 @@ function _oa_assemble(input,optimizer,options::OAOptions,B::OABounds;conic::Bool
     model=exact.model
     zeros=0
     if options.fix_zero_variables
-        # Variables proven identically zero by the bound stages vanish from every product.
+        # Only an exactly collapsed box is a point. A narrow box is not: behind a
+        # stiff ground a neutral voltage sits at 1e-13, and fixing it at 0 turns
+        # Y·Vn + ΣI = 0 into ΣI = 0 (and its lifted rows), which cuts off every
+        # feasible point. Narrow boxes go to the determinacy test below.
         for (k,(lo,hi)) in B.variables
-            hi-lo<=1e-10*(1+abs(lo)) || continue
+            (lo==hi && isfinite(lo)) || continue
             v=JuMP.VariableRef(model,JuMP.MOI.VariableIndex(k))
-            mid=(lo+hi)/2;abs(mid)<=1e-9 && (mid=0.0)  # zero up to propagation round-off
-            JuMP.is_valid(model,v) && !_oa_fixed(v) && (JuMP.fix(v,mid;force=true);zeros+=1)
+            JuMP.is_valid(model,v) && !_oa_fixed(v) && (JuMP.fix(v,lo;force=true);zeros+=1)
         end
     end
     homog=Set{Int}()
@@ -265,10 +268,10 @@ function _oa_assemble(input,optimizer,options::OAOptions,B::OABounds;conic::Bool
     if options.fix_zero_variables
         # Nearly collapsed intervals: verify exact determinacy by the linear rows.
         cand=[JuMP.VariableRef(model,JuMP.MOI.VariableIndex(k)) for (k,(lo,hi)) in B.variables
-              if hi-lo<=1e-6*(1+max(abs(lo),abs(hi)))]
+              if isfinite(lo) && isfinite(hi) && 0<=hi-lo<=1e-6*(1+max(abs(lo),abs(hi)))]
         determined=_oa_fix_determined!(model,filter(v->JuMP.is_valid(model,v),cand))
     end
-    channels=_oa_channels(exact,options)
+    channels=_oa_reframe(_oa_channels(exact,options),B)
     probe=probe_margin ? JuMP.@variable(model,base_name="oa_probe",upper_bound=1.0) : nothing
     scale=Dict{Int,Float64}()
     ms=options.moment_scaling===true ? :bounds : options.moment_scaling===false ? :none : options.moment_scaling
@@ -440,8 +443,8 @@ function _oa_obbt!(B::OABounds,assemble,options;optimizer=nothing,weights=nothin
         part==:u && cb.u[1]>0 && (cb.umag=(max(cb.umag[1],cb.u[1]),cb.umag[2]))
     end
     _oa_unify!(B,channels)
-    push!(B.log,(;stage=:obbt,targets=length(targets),solves,improved,failed,threads=nt,seconds=time()-t0,
-        scope,model_rows,mean_rows=scope==:local ? rowcount/max(1,count(done)÷4) : 0.0))
+    push!(B.log,(;stage=:obbt,targets=length(targets),solves,improved,failed,empty=_oa_empty(B),
+        cutoff=options.obbt_cutoff,threads=nt,seconds=time()-t0,scope,model_rows,mean_rows=scope==:local ? rowcount/max(1,count(done)÷4) : 0.0))
     B
 end
 
@@ -475,8 +478,12 @@ end
     build_ivr_oa_opf(input, optimizer; options=OAOptions(), bounds=nothing)
 
 Run the configured bound stages and assemble the outer approximation. An
-existing `OABounds` (e.g. from an earlier build of the same input) is refined,
-not replaced. OBBT solves the current relaxation with `optimizer`.
+existing `OABounds` (from an earlier build of the same input with the same
+`ivr` options and frames) is refined, not replaced; a store from a different
+model or frame is refused. OBBT solves the current relaxation with `optimizer`.
+
+If a bound stage empties a box, `diagnostics[:empty_boxes] > 0` and
+`solve_ivr_oa_opf` reports infeasibility (safe bound `+Inf`) without solving.
 """
 function build_ivr_oa_opf(input,optimizer;options::OAOptions=OAOptions(),bounds::Union{Nothing,OABounds}=nothing)
     _oa_check(options)
@@ -486,6 +493,7 @@ function build_ivr_oa_opf(input,optimizer;options::OAOptions=OAOptions(),bounds:
     t=@elapsed exact=build_ivr_nlp_opf(input,nothing;options=options.ivr)
     timings[:exact_build]=t
     channels=_oa_channels(exact,options)
+    _oa_bind!(B,exact,channels,options)
     if :declared in options.bounds
         timings[:declared]=@elapsed _oa_declared!(B,exact,channels)
     end
@@ -511,6 +519,8 @@ function build_ivr_oa_opf(input,optimizer;options::OAOptions=OAOptions(),bounds:
                     _oa_propagate!(B,fresh,_oa_channels(fresh,options);passes=options.propagation_passes,sweeps=options.fbbt_sweeps)
                 end
             end
+            # An empty box is a proof of infeasibility: nothing left to tighten.
+            _oa_empty(B)>0 && break
             # :auto chose global OBBT (a small model): one round.
             options.obbt_scope==:auto && B.log[findlast(x->x.stage==:obbt,B.log)].scope==:global && break
         end
@@ -523,7 +533,7 @@ function build_ivr_oa_opf(input,optimizer;options::OAOptions=OAOptions(),bounds:
         :variables=>JuMP.num_variables(exact.model),
         :constraints=>JuMP.num_constraints(exact.model;count_variable_in_set_constraints=false),
         :channels=>(power=count(_oa_is_power,channels),voltage=count(!_oa_is_power,channels)),
-        :bound_summary=>oa_bound_summary(B,channels),:bound_log=>copy(B.log))
+        :bound_summary=>oa_bound_summary(B,channels),:bound_log=>copy(B.log),:empty_boxes=>_oa_empty(B))
     IVROABuild(exact.model,exact,L,channels,B,options,diagnostics)
 end
 
@@ -587,6 +597,16 @@ again: the reported bound is always the certified one.
 """
 function solve_ivr_oa_opf(build::IVROABuild;solver_options=(),fallback_solver_options=nothing,
         repair_optimizer=nothing,repair_solver_options=(),repair_threshold=0.0,repair_cutoff=nothing,converged_gap=1e-5)
+    if get(build.diagnostics,:empty_boxes,0)>0
+        # The bound stages emptied a box: no AC-feasible point exists (none with an
+        # objective below `obbt_cutoff`, if OBBT used one). The assembled model is
+        # meaningless then, so it is not solved; the bound is +Inf.
+        d=copy(build.diagnostics)
+        d[:solve_seconds]=0.0;d[:dual_objective]=nothing;d[:raw_objective]=nothing;d[:attempts]=NamedTuple[]
+        d[:infeasible_by_bounds]=true
+        d[:safe_bound]=(bound=Inf,finite=false,unboxed=0,residual=0.0,solver_bound=Inf,repaired=false,repair_seconds=0.0)
+        return IVROAResult(NaN,SolveStatus("INFEASIBLE","NO_SOLUTION",false,false,false,false),d)
+    end
     repair=(;repair_optimizer,repair_solver_options)
     attempts=[_oa_attempt(build,solver_options;repair,repair_threshold,repair_cutoff)]
     if fallback_solver_options!==nothing && !_oa_converged(attempts[1],converged_gap)
