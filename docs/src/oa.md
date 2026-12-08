@@ -1553,6 +1553,59 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
       bound, and curvature-guided branching on a few coordinates is not a
       shortcut to closing the gap.
 
+52. **Verified upper bound: an exactly feasible point next to Ipopt's candidate,
+    with a rigorous objective bound, on every reduced ENWL feeder tested,
+    including DER ×2, in ≤ 95 s.** Together with a lower bound this brackets
+    the global optimum: LB ≤ OPT ≤ UB. (`verified_upper_bound`,
+    `src/certificates/verified_upper_bound.jl`; verified relative to the stored
+    JuMP model, see below.)
+    - **Method.** Controls (fixed and explicitly bounded variables) are pinned
+      at the candidate, clamped exactly into their bounds. On these models that
+      leaves a square system: for 2_4, 4134 dependent variables and 3846 linear
+      + 288 quadratic equalities, 1-norm condition number about 1.5e3. Newton refinement
+      (sparse LU) brings the residual to about 2e-16. A Krawczyk test
+      K(X) = x̃ − CF(x̃) + (I − CJ(X))(X − x̃) ⊂ int X then proves a unique zero
+      in X. C = J⁻¹ is dense, and J(X) is enclosed exactly for quadratics. Every
+      quadratic inequality and the objective are bounded over X by
+      f(x̃) + |∇f|ᵀr + Σ|aᵢⱼ|rᵢrⱼ. Rounding uses a-priori γ_k bounds for IEEE
+      round-to-nearest (dense products via γ_n|C||J|), with no directed rounding.
+      If an inequality has no slack, the limits are shifted inward by δ, the
+      NLP is re-solved and the limits restored. That fallback was never needed
+      here, so it is untested on real cases.
+    - **Results** (reduced ENWL, tight Ipopt):
+      | case | n_dep | radius | min slack | UB − cand (rel) | time | [LB, UB] gap |
+      |---|---|---|---|---|---|---|
+      | 9 base feeders (23_3 … 3_2) | 76–2400 | ≤ 1e-12 | 0.10–0.17 | 7e-11 – 1.6e-8 | ≤ 1.7 s | 4e-8 – 1.7e-5% |
+      | 2_4 base | 4134 | 2.4e-13 | 0.076 | 7.7e-9 | 8.2 s | 9.3e-6% |
+      | 13_4 base | 3272 | 2.0e-13 | 3.9e-10 | 2.5e-9 | 4.2 s | 6.0e-6% |
+      | 8_2 base | 9358 | 4.7e-13 | 0.12 | 1.6e-8 | 95 s | 1.6e-5% |
+      | 2_4 DER ×2 | 4134 | 2.7e-13 | 6.6e-11 | 6.3e-10 | 9.1 s | multiplier LB useless; IVRSDP ≈ 0.18% |
+      | 8_2 DER ×2 | 9358 | 5.1e-13 | 7.6e-12 | 1.8e-9 | 95 s | multiplier LB useless |
+      LB in the [LB, UB] column is the multiplier bound (finding 46: rounding-aware,
+      not fully verified). The verified UB lies 1e-10 – 2e-8 (relative) above
+      Ipopt's objective, which is the cost of exact feasibility. Active limits
+      keep a slack of 7e-12 – 4e-10 because Ipopt stops slightly inside the
+      feasible region; the Krawczyk radius (≈ 1e-13) is far smaller.
+    - **Evidence level.** `verified=true` means: an exactly feasible point of
+      the model *as stored in JuMP* exists in the box, and its objective is
+      ≤ UB, assuming a-priori IEEE error bounds and BLAS that obeys the
+      classical γ_n bound. Not verified: the network-to-model mapping (incl.
+      JuMP's constant normalisation), the SI scale factor, and the
+      implementation (not independently audited). The function returns this
+      list as `assumptions`.
+    - **Limits.** The dense inverse is O(n_dep³) (95 s at 9358). A sparse
+      Krawczyk (verified ‖J⁻¹‖ bound without forming C, or block structure)
+      would be needed beyond about 12k dependent variables. The square
+      structure relies on every bounded variable being a control; a model
+      with bounds on state variables would need those bounds checked over the
+      box, which is easy, and a different choice of independent set.
+    - **What it changes.** On the base feeders, the multiplier LB and the
+      verified UB now bracket the optimum within 2e-5% from one Ipopt solve.
+      That is the "certificate of global optimality" finding 48 said we did not
+      yet have, still with the stated assumptions and the unverified LB steps.
+      Under stress the UB is still verified, and the LB has to come from
+      IVRSDP's safe bound.
+
 ## Cones and solvers
 
 `cones=:auto` uses rotated cones and PSD blocks with a conic solver (Clarabel).
@@ -1624,6 +1677,13 @@ cone_slacks=true)` lists the rows and cones that are tight at every feasible
 point (numerical, with tolerance `tol`), tagged by family.
 `OAOptions(minor_basis=:drop)` writes minors of short-line voltage pairs on
 the drop coordinate.
+
+`verified_upper_bound(build)` proves that an exactly feasible point exists next
+to the solved candidate and returns a rigorous upper bound on its objective (W,
+rounded upward), so `nlp_global_certificate(build).lower_bound ≤ OPT ≤
+verified_upper_bound(build).upper_bound`. The UB is verified relative to the
+stored JuMP model (see the returned `assumptions`). The LB is rounding-aware but
+not fully verified (finding 48). See finding 52.
 
 ## Scope
 

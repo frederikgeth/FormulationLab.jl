@@ -336,3 +336,18 @@ end
     end
     @test_throws ArgumentError nlp_global_certificate(build_ivr_nlp_opf(linivr_case(),Ipopt.Optimizer;options=_oa_ivr(1e4));method=:bad)
 end
+
+@testset "IVRNLP verified upper bound" begin
+    tight=ivr_ipopt_options(tol=1e-10,constr_viol_tol=1e-10)
+    for (net,sb) in ((linivr_case(segments=3),1e4),(linivr_case(segments=2,delta=true,loading=1.5),1e4))
+        ex=build_ivr_nlp_opf(net,Ipopt.Optimizer;options=_oa_ivr(sb))
+        @test_throws ArgumentError verified_upper_bound(ex)               # not solved yet
+        r=_FLOA.solve_ivr_nlp_opf(ex;solver_options=tight);@test r.solve.optimal
+        u=verified_upper_bound(ex;solver_options=tight)
+        @test u.verified && u.status==:verified && u.min_slack>0 && u.radius<1e-9
+        @test isapprox(u.upper_bound,u.candidate;rtol=1e-8)              # a feasible point next to the candidate
+        c=nlp_global_certificate(ex)
+        @test c.lower_bound<=u.upper_bound                                # LB ≤ OPT ≤ UB
+        @test verified_upper_bound(ex;max_dense=10).status==:too_large
+    end
+end

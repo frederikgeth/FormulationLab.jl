@@ -132,6 +132,14 @@ Details: `docs/src/oa.md`, findings 1–40; results in `examples/oa/results/`.
 
 ## Log
 
+- 2026-12-08: Verified upper bound (finding 52): `verified_upper_bound` pins
+  controls, Newton-refines and runs a Krawczyk existence test with a-priori
+  rounding bounds, then bounds the inequalities and objective over the box.
+  Verified on all 12 reduced ENWL base feeders and 2_4/8_2 DER ×2 (≤ 95 s;
+  UB 1e-10 – 2e-8 above Ipopt). With the multiplier LB the base feeders are
+  bracketed within 2e-5%. Next: sparse Krawczyk beyond about 12k dependent
+  variables; pair the UB with IVRSDP's safe LB under stress; verify the
+  network-to-model mapping.
 - 2026-12-08: Finding 51 (numerical): findings 49–50 were under-converged. A
   log-barrier interior point gives the diagonal box-product bound 1.03% on 2_4
   DER ×2 (not 3.04%), at 4–6 min/node. Curvature-guided midpoint branching on
