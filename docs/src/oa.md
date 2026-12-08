@@ -34,8 +34,13 @@ strength at a fraction of its cost?*
    reusable across builds): `:declared` (variable boxes, diagonal convex rows,
    matched magnitude rows), `:propagate` (alternating FBBT on linear rows,
    rotated channel boxes and constant-power device laws), `:obbt`
-   (optimization over the current relaxation; optional objective cutoff).
-   Each stage only intersects intervals.
+   (optimization over the current relaxation; optional objective cutoff, global
+   scope only). Each stage only intersects intervals, and every endpoint derived
+   by arithmetic is widened by an a-priori floating-point error term
+   (``\gamma_k\sum|s_j|`` for a sum of ``k`` terms, a few ulps for a quotient,
+   square root or trigonometric value). The error model and what it does not
+   cover (the network-to-model mapping; transcendental functions are assumed
+   accurate to 1 ulp) are stated in `src/relaxations/oa_bounds.jl`.
 5. **Presolve and numerics before lifting.** Variables whose bound interval
    collapsed exactly (`lo == hi`) are fixed. A narrow interval is not a point:
    behind a stiff ground a neutral voltage is 1e-13, not zero. Variables the
@@ -48,7 +53,11 @@ strength at a fraction of its cost?*
    makes their minors tight at every feasible point. `moment_scaling` (default `:nominal`) lifts
    ``X_{ab}=s_as_bY_{ab}`` with magnitudes from the bound store. Every cone row is
    normalized using the invariance ``(a,b,v)\mapsto(\alpha a,\beta b,\sqrt{\alpha\beta}v)``.
-   The exact model uses `ground_scaling=:voltage` by default (see below).
+   The exact model uses `ground_scaling=:voltage` by default (`IVRNLPOptions`):
+   free voltages behind stiff one-terminal shunts are rescaled, an invertible
+   change of coordinates that keeps the finite ground. Near-ideal grounds can
+   instead be replaced by perfect ones, which changes the model (see *Stiff
+   grounds* below).
 6. **Frames.** Each channel has reference angles (from the exact model's start
    point by default). Boxes are taken in the rotated coordinates
    ``e^{-j\theta}u``, so a phase near −120° gets a thin box rather than a
@@ -61,6 +70,21 @@ blocks, OBBT variants, solver settings) are recorded with dates in the findings
 log of PR #17 (to be added as `docs/src/oa_findings.md`). The defaults of
 `OAOptions` are the best tested setup.
 
+## Stiff grounds
+
+`oa_exact_grounds(net; threshold=1e6)` returns a copy of the network in which
+every one-terminal shunt with ``\lvert Y\rvert\ge`` `threshold` siemens is
+replaced by a perfect ground, plus a report of the converted shunts. A
+1e10 S earth shunt leaves the neutral at ``I/Y\approx10^{-11}`` per unit, which
+couples voltage and current by 1e10 and makes the lifted relaxation ill-posed.
+
+This is a **model change, not a relaxation**: the grounded network has
+``V_n=0`` instead of ``V_n=I/Y`` and no shunt loss, so its optimum differs, and a
+bound on the converted network is not a bound on the original one. Use it only
+when both the exact reference and the relaxation are built from the converted
+network. Only one-terminal shunts are converted; the threshold is absolute (in
+siemens, on ``\lvert G_{11}+jB_{11}\rvert``).
+
 ## Cones and solvers
 
 `cones=:auto` uses rotated cones and PSD blocks with a conic solver (Clarabel).
@@ -72,7 +96,7 @@ no degenerate apex. The plain quadratic form ``\lVert v\rVert^2\le wl``
 its time limit on a 5-bus case.
 
 Only `oa_safe_bound` (attached to every conic result as `diagnostics[:safe_bound]`)
-is a certified lower bound: a Neumaier–Shcherbina bound from projected conic
+is a safe lower bound: a Neumaier–Shcherbina bound from projected conic
 duals over the model box (`oa_model_safe_bound` does the same for any JuMP
 model with a box, e.g. IVRSDP). A conic dual objective is valid only at a genuinely
 converged solve, and on ill-posed instances even an OPTIMAL status can be wrong.
@@ -83,14 +107,14 @@ An Ipopt objective is a numerical estimate.
 ```julia
 using FormulationLab, Clarabel
 # Defaults are the best tested setup (finding 32): network RLT, drop-basis
-# minors, McCormick, power cones incl. line terminals, certified 5×5 PSD
-# blocks on line terminals, nominal moment scales, row conditioning.
+# minors, McCormick, power cones incl. line terminals, 5×5 PSD blocks on
+# line terminals, nominal moment scales, row conditioning.
 f = IVROA(s_base=sb, objective=:source_import)
 build = build_opf(net, f; optimizer=Clarabel.Optimizer)
 result = solve_ivr_oa_opf(build; solver_options=oa_solver_options(:clarabel))
-result.diagnostics[:safe_bound].bound   # certified lower bound (W)
-# Mosek: oa_solver_options(:mosek) (dual form, 4 threads); it certifies worse
-# than Clarabel once PSD blocks are present.
+result.diagnostics[:safe_bound].bound   # safe lower bound (W)
+# Mosek: oa_solver_options(:mosek) (dual form, 4 threads); its safe bounds are
+# weaker than Clarabel's once PSD blocks are present.
 
 # Optional OBBT (cheap: dual-ranked local OBBT on 10% of the targets):
 f2 = IVROA(s_base=sb, objective=:source_import, bounds=[:declared, :propagate, :obbt],
@@ -103,7 +127,7 @@ build2 = build_opf(net, f2; optimizer=Clarabel.Optimizer)
 `oa_containment_report(build, oa_point(exact_model))` checks that an exact point
 (with ``X=xx^T``) satisfies every relaxation row and stored bound, and that
 every presolve fix matches it. The tests use it for every family combination.
-`oa_safe_bound(build)` returns the certified bound of a solved build;
+`oa_safe_bound(build)` returns the safe bound of a solved build;
 `repair_optimizer=HiGHS.Optimizer` (any LP solver) repairs its linear
 multipliers first, also available through `solve_ivr_oa_opf`.
 `OAOptions(minor_basis=:drop)` writes minors of short-line voltage pairs on
@@ -112,7 +136,7 @@ the drop coordinate.
 ## Scope
 
 Quadratic exact models only. Use `oa_safe_bound` for bounds; solver objectives
-are not certified. Voltage-dependent load laws (ZIP, exponential,
+are numerical estimates, not bounds. Voltage-dependent load laws (ZIP, exponential,
 constant current) are refused. The default exact options (no linear
 elimination) are assumed by `:network_rlt`. Rows eliminated by the exact
 compiler are skipped.

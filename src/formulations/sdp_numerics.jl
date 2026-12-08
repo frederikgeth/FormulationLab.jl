@@ -142,7 +142,12 @@ function _sdp_current_bounds(devices,limits,voltage_range)
     function add(v,i,smax,label)
         lo,_=voltage_range(v)
         isfinite(smax) && smax>=0 && lo>0 || return
-        imax=smax/lo*(1+1e-12) # outward padding, not an interval certificate
+        # Upper bound of the exact quotient: the a-priori bound (smax from hypot,
+        # ≤ 2 roundings; rounding model above) is ~1e-15 relative, so the
+        # historical 1e-12 padding dominates and the model stays unchanged
+        # (Clarabel solves are sensitive to it). `lo` comes from the bound
+        # profile (not verified).
+        imax=max(smax/lo*(1+1e-12),_sdp_up(_sdp_up(smax,2)/lo,1))
         isfinite(imax) && push!(bounds,(i,imax,label))
     end
     for (family,id,v,i,d) in devices
@@ -233,16 +238,52 @@ function _sdp_preprocess_affine!(model; split_complex=false)
     count_before-count_after
 end
 
+# --------------------------------------------------------------------------
+# Entry box for the safe bound (`oa_model_safe_bound`): magnitude bounds of
+# AC-feasible states and of their PSD-block entries.
+#
+# Rounding: every computed bound carries an a-priori error bound for IEEE
+# binary64 round-to-nearest (the model of certificates/verified_upper_bound.jl,
+# later in the PR stack):
+# a sum of k products (any order, FMA included) has |fl(Σ) − Σ| ≤ γ_k Σ|terms|,
+# γ_k = k·u/(1 − k·u), u = eps()/2 (Higham 2002, §3.1); complex inner products
+# of length n are taken with γ_{n+4} ≥ the γ̃ of Higham §3.6; `abs` of a complex
+# number (hypot) is assumed accurate to 1 ulp (≤ 2 roundings). Underflow adds
+# at most u·floatmin per operation, absorbed by a floatmin term. BLAS matrix
+# products are assumed to satisfy the classical γ_n bound (no Strassen). No
+# directed rounding is used.
+#
+# Not verified (mapping): that the magnitude rows (voltage limits, current
+# limits, derived current bounds, fixed source phasors, electrical equations
+# with M = 0) are correct consequences of the network data, that every
+# AC-feasible state lies in the range of the floating-point nullspace basis N,
+# and the voltage/current ranges produced by `_sdp_bound_profile`. Only the
+# arithmetic performed on these inputs is bounded.
+# --------------------------------------------------------------------------
+const _SDP_U=eps()/2
+_sdp_γ(k)=k*_SDP_U/(1-k*_SDP_U)
+# Upper bound of the exact value of a non-negative quantity whose computed value
+# v̂ has relative error ≤ γ_k (and ≤ k·u·floatmin from underflow): exact ≤
+# (v̂ + floatmin)/(1 − γ_k). With g = γ_{k+2} ≥ 3u, fl(1 + 4ĝ) ≥ 1 + 3g even with
+# the rounding of ĝ itself, and fl(fl(v̂ + floatmin)·fl(1 + 4ĝ)) ≥
+# (v̂ + floatmin)(1 − u)²(1 + 3g) ≥ (v̂ + floatmin)(1 + 2g) ≥ (v̂ + floatmin)/(1 − γ_k).
+_sdp_up(v,k)=(v+floatmin())*(1+4_sdp_γ(k+2))
+# Lower bound of |c| from the computed hypot ĉ (≥ |c|(1 − 2u)): fl(ĉ(1 − 4u)) ≤
+# ĉ(1 − 4u)(1 + u) ≤ |c|(1 + 2u)(1 − 3u) ≤ |c|. Not used below 1e-300 (underflow).
+_sdp_abs_lo(c)=(a=abs(c);a<1e-300 ? 0.0 : a*(1-4_SDP_U))
+
 """
 Per-coordinate magnitude bounds `m` (|zₖ| ≤ mₖ for every AC-feasible state z,
 per unit) by triangle-inequality propagation over rows |Σ cₖ zₖ| ≤ M:
 mₖ ≤ (M + Σ_{j≠k} |cⱼ| mⱼ)/|cₖ|. `rows` holds (Dict coordinate=>coefficient, M);
 electrical equations have M = 0; fixed coordinates start at their magnitude.
-Derived bounds are widened for rounding. Used only to certify bounds.
+Every computed bound is an upper bound of the exact real value for the given
+(floating-point) rows: a-priori rounding error bounds, see the section header.
+Used only for the safe bound's entry box.
 """
 function _sdp_magnitude_bounds(n::Int,rows,fixed;passes::Int=50)
     m=fill(Inf,n)
-    for (k,v) in fixed;k<=n && (m[k]=abs(v)*(1+1e-9)+1e-12);end
+    for (k,v) in fixed;k<=n && (m[k]=_sdp_up(abs(v),2));end
     # Worklist propagation: a row is revisited only when one of its coordinates
     # tightened (long unreduced chains need many hops; full sweeps were slow).
     # `passes` caps the work at passes × (number of rows) row visits.
@@ -255,18 +296,22 @@ function _sdp_magnitude_bounds(n::Int,rows,fixed;passes::Int=50)
     while head<=length(queue) && visits<passes*length(rows)
         r=queue[head];head+=1;queued[r]=false;visits+=1
         row,M=rows[r];isfinite(M) || continue
-        tot=0.0;ninf=0;kinf=0
+        tot=0.0;ninf=0;kinf=0;nt=0
         for (j,cj) in row
             iszero(cj) && continue
-            isfinite(m[j]) ? (tot+=abs(cj)*m[j]) : (ninf+=1;kinf=j)
+            isfinite(m[j]) ? (tot+=abs(cj)*m[j];nt+=1) : (ninf+=1;kinf=j)
         end
         ninf>1 && continue
+        # Ŝₖ = fl(M + tot − |cₖ|mₖ) is a sum of nt+1 terms, each a product with
+        # ≤ 3 roundings (hypot, multiply), so |Ŝₖ − Sₖ| ≤ γ_K (M + Σ|terms|),
+        # K = nt + 4, independently of k; Σ|terms| ≤ up(M + tot).
+        K=nt+4;E=_sdp_up(_sdp_γ(K)*_sdp_up(M+tot,K),1)
         for (k,ck) in row
-            a=abs(ck);a>0 || continue
+            alo=_sdp_abs_lo(ck);alo>0 || continue
             ninf==1 && k!=kinf && continue
-            rest=M+tot-(isfinite(m[k]) ? a*m[k] : 0.0)
-            cand=(rest/a)*(1+1e-9)+1e-12
-            if cand<m[k]*(1-1e-9)
+            rest=M+tot-(isfinite(m[k]) ? abs(ck)*m[k] : 0.0)
+            cand=_sdp_up(_sdp_up(max(rest,0.0)+E,1)/alo,1)
+            if cand<m[k]*(1-1e-9)          # skip negligible progress (validity unaffected)
                 m[k]=cand
                 for r2 in users[k];queued[r2] || (push!(queue,r2);queued[r2]=true);end
             end
@@ -276,28 +321,40 @@ function _sdp_magnitude_bounds(n::Int,rows,fixed;passes::Int=50)
     m
 end
 
-"""Record a certification box for the variables of a PSD block whose rank-one
-entries satisfy |Hₐ_b| ≤ Mₐ M_b (not imposed on the model)."""
+"""
+Record a safe-bound box for the variables of a PSD block whose entries, at the
+lift of any AC-feasible state, satisfy |H_ab| ≤ M_a M_b (not imposed on the
+model): `M` bounds the block's coordinates. Diagonal real parts get [0, M_a²].
+For the real embedding X (2m×2m) of H the lift is X = wwᵀ + w′w′ᵀ with
+w = [u; v], w′ = [−v; u], y = u + iv, so |X_pq| ≤ |y_a||y_b| and X_pp ≥ 0.
+`M === nothing` or a non-finite `M` records nothing and counts the block in
+`model.ext[:sdp_unboxed_blocks]`.
+"""
 function _sdp_record_block_box!(model,H,M)
-    any(!isfinite,M) && return
+    if M===nothing || any(!isfinite,M)
+        model.ext[:sdp_unboxed_blocks]=get(model.ext,:sdp_unboxed_blocks,0)+1
+        return
+    end
     box=get!(()->Dict{JuMP.VariableRef,NTuple{2,Float64}}(),model.ext,:oa_entry_box)
     put!(v,lo,hi)=(old=get(box,v,(-Inf,Inf));box[v]=(max(old[1],lo),min(old[2],hi)))
     if H isa AbstractMatrix{<:JuMP.VariableRef}       # real embedding X (2m×2m)
         mm=length(M)
         for p in axes(H,1),q in axes(H,2)
-            a=(p-1)%mm+1;b=(q-1)%mm+1;r=M[a]*M[b]*(1+1e-9)
+            a=(p-1)%mm+1;b=(q-1)%mm+1;r=_sdp_up(M[a]*M[b],1)
             p==q ? put!(H[p,q],0.0,r) : put!(H[p,q],-r,r)
         end
-    else                                              # small blocks / Hermitian matrix space
+    else                                # small blocks / HermitianPSDCone / Hermitian matrix space
         for a in axes(H,1),b in axes(H,2)
-            r=M[a]*M[b]*(1+1e-9)
-            for part in (real(H[a,b]),imag(H[a,b]))
+            r=_sdp_up(M[a]*M[b],1);e=H[a,b]
+            e isa Number && continue
+            # Identify the real part of a diagonal entry by position: it is ≥ 0.
+            for (part,isreal) in ((real(e),true),(imag(e),false))
                 f=part isa JuMP.AffExpr ? part : JuMP.AffExpr(0.0)
                 length(f.terms)==1 && iszero(f.constant) || continue
-                (v,c),=f.terms;bd=r/abs(c)
-                a==b && part===real(H[a,b]) ? put!(v,0.0,bd) : put!(v,-bd,bd)
+                (v,c),=f.terms;iszero(c) && continue
+                bd=_sdp_up(r/abs(c),1)
+                a==b && isreal ? put!(v,0.0,bd) : put!(v,-bd,bd)
             end
         end
     end
 end
-

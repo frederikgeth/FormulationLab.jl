@@ -269,18 +269,20 @@ function build_sdp_opf(input, optimizer=default_sdp_optimizer(); options::SDPOpt
     end
     A=zeros(ComplexF64,length(equations),coordinate_count[])
     for (r,row) in enumerate(equations), (c,value) in row;A[r,c]=value;end
-    # Per-coordinate magnitude bounds of AC-feasible states (certification only):
-    # electrical equations, voltage limits, current limits and fixed sources.
+    # Per-coordinate magnitude bounds of AC-feasible states (safe-bound entry box
+    # only): electrical equations, voltage limits, current limits and fixed
+    # sources. Each per-unit limit is rounded upward (`_sdp_up`); that these rows
+    # follow from the network data is not verified.
     magrows=Any[(row,0.0) for row in equations]
     for (bus,_) in net["bus"], rows in values(_sdp_voltage_maps(net,bus,terminal_rows;neutral=get(neutral_map,bus,nothing))), row in rows
         isempty(row) && continue
-        _,hi=voltage_range(row);isfinite(hi) && push!(magrows,(row,hi/vb))
+        _,hi=voltage_range(row);isfinite(hi) && push!(magrows,(row,_sdp_up(hi/vb,1)))
     end
     for (v,i,d) in limits
         imax=values_for(d,"i_max",length(i));imax===nothing && continue
-        for k in eachindex(i);isempty(i[k]) || push!(magrows,(i[k],imax[k]/ib));end
+        for k in eachindex(i);isempty(i[k]) || push!(magrows,(i[k],_sdp_up(imax[k]/ib,1)));end
     end
-    for (i,imax,_) in derived;isempty(i) || push!(magrows,(i,imax/ib));end
+    for (i,imax,_) in derived;isempty(i) || push!(magrows,(i,_sdp_up(imax/ib,1)));end
     # Row equilibration affects neither the nullspace nor the feasible set.
     for r in axes(A,1)
         scale=norm(A[r,:]);iszero(scale) || (A[r,:]./=scale)
@@ -310,7 +312,7 @@ function build_sdp_opf(input, optimizer=default_sdp_optimizer(); options::SDPOpt
         diagnostics[:basis]=options.basis==:auto ? (size(N,2)<=32 ? :physical_sparse : :sparse) : options.basis
         diagnostics[:electrical_residual]=norm(A*N,Inf)
         diagnostics[:reduced_dimension]=size(N,2)
-        H=_sdp_psd(model,size(N,2),options.cone)
+        H=_sdp_psd(model,size(N,2),options.cone;bound=_sdp_reduced_bound(model,N))
     else
         supports=[collect(keys(row)) for row in equations]
         for (_,_,v,i,_) in devices, k in eachindex(v)
@@ -330,6 +332,13 @@ function build_sdp_opf(input, optimizer=default_sdp_optimizer(); options::SDPOpt
             push!(supports,unique([k for row in [line.vf;line.vt] for k in keys(row)]))
         end
         H,N=_sdp_sparse_moment(model,A,supports,options,diagnostics;scales)
+    end
+    # Entry box of the safe bound: :recorded when every PSD block got one,
+    # :missing otherwise (the safe bound then relies on the model's own box).
+    if _soc===nothing
+        unboxed=get(model.ext,:sdp_unboxed_blocks,0)
+        diagnostics[:safe_bound_box]=unboxed==0 ? :recorded : :missing
+        diagnostics[:safe_bound_unboxed_blocks]=unboxed
     end
     lift(a,b)=_lnc_lift(H,N,a,b)
     _soc===nothing || _soc_physical!(model,lift,devices,limits,voltage,_soc)
@@ -511,34 +520,56 @@ solve_diagnostics(r::SDPResult)=(model_kind=:relaxation, rank_ratio=r.rank_ratio
 
 """Solve IVRSDP. The recovered voltage candidate is not an AC certificate.
 
-`solver_objective_bound` is reported as numerical solver evidence only. It is
-not a rigorous, residual-corrected certificate. A feasible AC upper bound is
-required before reporting an OPF optimality gap.
+`solver_objective_bound` is reported as numerical solver evidence only; it is
+not residual-corrected. A feasible AC upper bound is required before reporting
+an OPF optimality gap. See the `SDPBuild` method for the safe bound
+(`safe_bound`, `repair_*` keywords).
 """
 function solve_sdp_opf(input, optimizer=default_sdp_optimizer(); options=SDPOptions(),solver_options=(),
-        repair_optimizer=nothing,repair_solver_options=(),repair_threshold=0.0)
+        safe_bound::Bool=true,repair_optimizer=nothing,repair_solver_options=(),repair_threshold=0.0)
     build=build_sdp_opf(input,optimizer;options)
-    solve_sdp_opf(build;solver_options,repair_optimizer,repair_solver_options,repair_threshold)
+    solve_sdp_opf(build;solver_options,safe_bound,repair_optimizer,repair_solver_options,repair_threshold)
 end
 
 """
+    solve_sdp_opf(build::SDPBuild; solver_options=(), safe_bound=true,
+                  repair_optimizer=nothing, repair_solver_options=(), repair_threshold=0.0)
+
 Solve an already-built SDP without rebuilding its constraints or cuts.
-`numerical_diagnostics[:safe_bound]` holds the certified lower bound (W) for
-any solver status with duals; `repair_optimizer` (an LP solver) repairs its
-linear multipliers (see `oa_model_safe_bound`).
+
+With `safe_bound=true` (default), `numerical_diagnostics[:safe_bound]` holds the
+safe lower bound (W) of `oa_model_safe_bound` for any solver status with duals:
+conic multipliers projected onto their dual cones, Lagrangian minimised over
+the model's box intersected with the entry box `model.ext[:oa_entry_box]`
+(see `numerical_diagnostics[:safe_bound_box]`). Evidence level: the entry box
+comes from network magnitude rows whose arithmetic carries a-priori rounding
+bounds, but the mapping from network data to those rows is not verified, so
+this is a safe bound, not a verified one. `repair_optimizer` (an LP solver)
+repairs the linear multipliers when the bound trails the dual objective by
+more than `repair_threshold`. A failing safe bound never fails the solve: it
+is `nothing` and `numerical_diagnostics[:safe_bound_error]` holds the message.
+`safe_bound=false` skips it (it costs time on every solve).
 """
-function solve_sdp_opf(build::SDPBuild;solver_options=(),repair_optimizer=nothing,repair_solver_options=(),repair_threshold=0.0)
+function solve_sdp_opf(build::SDPBuild;solver_options=(),safe_bound::Bool=true,repair_optimizer=nothing,repair_solver_options=(),repair_threshold=0.0)
     haskey(build.model.ext,:soc_policy) && throw(ArgumentError("use solve_soc_opf for an SOC build; PSD completion is not valid for indefinite moments"))
     options=build.options
     _set_solver_options!(build.model,solver_options)
     export_meta=_result_export_start(build)
     JuMP.optimize!(build.model)
     build.numerical_diagnostics[:result_export]=_result_export_finish!(export_meta,build)
-    # Certified lower bound (W) for any solver status with duals: projected conic
-    # multipliers over a box valid for every AC-feasible lift (oa_model_safe_bound).
-    build.numerical_diagnostics[:safe_bound]=try
-        JuMP.objective_sense(build.model)==JuMP.MOI.MIN_SENSE ? oa_model_safe_bound(build.model;scale=build.objective_scale,repair_optimizer,repair_solver_options,repair_threshold) : nothing
-    catch;nothing end
+    # Safe lower bound (W) for any solver status with duals: projected conic
+    # multipliers over the entry box of the AC lift (oa_model_safe_bound).
+    pop!(build.numerical_diagnostics,:safe_bound_error,nothing)
+    build.numerical_diagnostics[:safe_bound]=if !safe_bound
+        nothing
+    else
+        try
+            JuMP.objective_sense(build.model)==JuMP.MOI.MIN_SENSE ? oa_model_safe_bound(build.model;scale=build.objective_scale,repair_optimizer,repair_solver_options,repair_threshold) : nothing
+        catch e
+            build.numerical_diagnostics[:safe_bound_error]=first(sprint(showerror,e),300)
+            nothing
+        end
+    end
     outcome=_solve_outcome(build.model);status=SolveStatus(outcome)
     if !outcome.optimal
         return SDPResult(NaN,NaN,fill(ComplexF64(NaN),size(build.moment)),

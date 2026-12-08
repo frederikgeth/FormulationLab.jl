@@ -67,6 +67,10 @@ end
     ppi=prepare_network(npi;reduction=ReductionOptions(series_merge_policy=:exact_circuit,allow_drop_bus_constraints=true),warn=false)
     @test haskey(ppi.network["bus"],"middle")
     @test !reduction_report(prepare_network(npi;warn=false))["relaxation_only"]
+    # Whitelist: an unclassified event code is never "relaxation only".
+    p2=prepare_network(n;reduction=ReductionOptions(series_merge_policy=:exact_circuit,allow_drop_bus_constraints=true),warn=false)
+    push!(p2.plan.events,Dict{String,Any}("code"=>"SOME_FUTURE_EVENT"))
+    @test !reduction_report(p2)["relaxation_only"]
 end
 
 @testset "Pruned π branches, switch identity, and orientation" begin
