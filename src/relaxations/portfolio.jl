@@ -42,7 +42,7 @@ function safe_bound_portfolio(input,optimizer;s_base,objective=:source_import,me
                 r=solve_ivr_oa_opf(b;solver_options,repair_optimizer,repair_solver_options,repair_threshold)
                 s=r.diagnostics[:safe_bound]
                 results[method]=(bound=s===nothing ? -Inf : s.bound,seconds=time()-t0,
-                    status=string(r.solve.termination_status),error=nothing)
+                    status=string(r.solve.termination_status),error=get(r.diagnostics,:safe_error,nothing))
             end
         catch e
             msg=first(sprint(showerror,e),300)

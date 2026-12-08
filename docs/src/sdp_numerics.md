@@ -364,8 +364,8 @@ before claiming an optimality gap.
 
 Every `solve_sdp_opf` call (unless `safe_bound=false`) stores a safe lower bound
 of the objective in `numerical_diagnostics[:safe_bound]`, a named tuple
-`(; bound, finite, unboxed, residual, solver_bound, repaired, repair_seconds)`
-from `oa_model_safe_bound` (Neumaier–Shcherbina): the solver's conic multipliers
+`(; bound, finite, unboxed, residual, solver_bound, repaired, repair_seconds, rounding)`
+from `oa_model_safe_bound` (`rounding` is the floating-point error term subtracted, in W) (Neumaier–Shcherbina): the solver's conic multipliers
 are projected onto their dual cones, linear multipliers onto their signs, and
 the Lagrangian is minimised in closed form over a box. It needs no optimal
 status, only duals. `bound` is in objective units (W for source import);
@@ -392,9 +392,8 @@ received an entry box and `:missing` otherwise
 (`:safe_bound_unboxed_blocks` counts them); the bound is then usually
 `-Inf`. Example: delta loads without a line-to-line voltage floor (`vpp_min`)
 leave the delta coil currents without a magnitude bound. With `cone=:hermitian`
-the box is recorded, but `oa_model_safe_bound` does not use
-`HermitianPSDCone` multipliers (they are set to zero, which is valid), so the
-bound is finite but weak.
+the box is recorded and the `HermitianPSDCone` multipliers are projected like
+the real ones, so the bound is as tight as with the real embedding.
 
 Evidence level: this is a *safe bound*, not a verified one. Every arithmetic
 step of the entry box carries an a-priori error bound for IEEE round-to-nearest
@@ -417,8 +416,7 @@ Keywords of `solve_sdp_opf` (both methods):
 
 `safe_bound_portfolio(input, optimizer; s_base, methods=(:ivrsdp, :ivroa), ...)`
 solves IVRSDP and IVROA and returns `(; bound, best, results)` with the larger
-of their safe bounds (same evidence level; the name predates the "safe bound"
-terminology). A method that throws contributes `-Inf`, its message in
+of their safe bounds (same evidence level). A method that throws contributes `-Inf`, its message in
 `results[method].error`, and a one-time warning.
 
 `examples/benchmark_sdp.jl` compares the reference, default, and default-plus-LNC

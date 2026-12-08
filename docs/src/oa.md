@@ -44,11 +44,15 @@ strength at a fraction of its cost?*
 5. **Presolve and numerics before lifting.** Variables whose bound interval
    collapsed exactly (`lo == hi`) are fixed. A narrow interval is not a point:
    behind a stiff ground a neutral voltage is 1e-13, not zero. Variables the
-   equality rows determine exactly are fixed after a strict sparse-QR test,
-   which skips stiff rows. One- and two-term equality rows are eliminated (`aliasing`;
-   `alias_max_terms`/`alias_max_fill` allow deeper sparse elimination). A
-   coefficient counts as zero only when it is round-off of terms that cancelled,
-   never because it is small next to the rest of its row. Moments
+   equality rows determine are fixed only after an exact check in rational
+   arithmetic (a sparse-QR solve proposes the certificate). One- and two-term
+   equality rows are eliminated (`aliasing`; `alias_max_terms`/`alias_max_fill`
+   allow deeper sparse elimination). After substitution, a coefficient is
+   dropped as round-off only when it is below 1e-14 of the magnitudes that
+   cancelled to form it, never because it is small next to the rest of its row.
+   This elimination is floating-point arithmetic and is not verified: it is one
+   of the unverified steps of the IVROA safe bound, with the box provenance and
+   the network-to-model mapping. Moments
    are formed between representatives only. Lifting proportional coordinates
    makes their minors tight at every feasible point. `moment_scaling` (default `:nominal`) lifts
    ``X_{ab}=s_as_bY_{ab}`` with magnitudes from the bound store. Every cone row is
