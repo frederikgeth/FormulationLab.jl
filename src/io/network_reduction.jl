@@ -35,7 +35,7 @@ function prepare_network(input; reduction=ReductionOptions(), warn::Bool=true)
     options = reduction isa Symbol ? ReductionOptions(profile=reduction) : reduction
     options isa ReductionOptions || throw(ArgumentError("reduction must be a Symbol or ReductionOptions"))
     options.profile in (:off,:bmopf) || throw(ArgumentError("reduction profile must be :off or :bmopf"))
-    options.series_merge_policy in (:off,:exact,:allow_approximate) || throw(ArgumentError("invalid series merge policy"))
+    options.series_merge_policy in (:off,:exact,:exact_circuit,:allow_approximate) || throw(ArgumentError("invalid series merge policy"))
     original = _l3f_input(input); net = deepcopy(original)
     # Provenance is kept outside the compile target; existing upstream logs are
     # retained only in the original snapshot, never mistaken for this pass.
@@ -75,6 +75,16 @@ function prepare_network(input; reduction=ReductionOptions(), warn::Bool=true)
     prepared
 end
 
+# Reduction events that keep the circuit exact and at most drop constraints.
+# Blocking events (a merge or collapse that was skipped) change nothing.
+# SWITCH_LIMIT_DROPPED only drops a limit, but stays out until a test covers it;
+# SERIES_MERGE_APPROXIMATE and SHUNT_DROPPED change the circuit; ISOLATED_BUS
+# flags data that may not be modelled as before.
+const _RELAXATION_ONLY_EVENTS=Set(["LINES_MERGED","BUS_CONSTRAINT_RELAXED","LINE_REMOVED","BOUND_DROPPED",
+    "SWITCH_REMOVED","SWITCH_COLLAPSED","LINECODE_MISMATCH","TERMINAL_MISMATCH","SWITCH_IN_CHAIN",
+    "NON_LINE_ON_BUS","GROUNDED_BUS","PARALLEL_LINES","PI_SHUNT_PRESENT","INTERMEDIATE_CONSTRAINT",
+    "INLINE_IMPEDANCE","MERGE_CONFLICT_TERMINALS","MERGE_CONFLICT_SOURCE"])
+
 """Compact counts and structured approximation events for a prepared network."""
 function reduction_report(p::PreparedNetwork)
     approximate=filter(e->e["code"] in ("SERIES_MERGE_APPROXIMATE","SHUNT_DROPPED","BOUND_DROPPED","SWITCH_LIMIT_DROPPED"),p.plan.events)
@@ -84,6 +94,12 @@ function reduction_report(p::PreparedNetwork)
     Dict{String,Any}("buses_before"=>length(p.plan.original["bus"]),"buses_after"=>length(p.network["bus"]),
         "lines_before"=>length(get(p.plan.original,"line",Dict())),"lines_after"=>length(get(p.network,"line",Dict())),
         "approximate"=>!isempty(approximate),"approximation_events"=>length(approximate),
+        # Only constraints dropped, circuit unchanged: the reduced feasible set
+        # contains the projection of the original one, so a lower bound on the
+        # reduced model is valid for the original network (in exact arithmetic:
+        # merged impedances are rebuilt in floating point). A whitelist, so an
+        # event code added later counts as "not a relaxation" until classified.
+        "relaxation_only"=>all(e->e["code"] in _RELAXATION_ONLY_EVENTS,p.plan.events),
         "removed_buses_with_bounds"=>sort(bounded),"events"=>p.plan.events)
 end
 

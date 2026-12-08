@@ -54,6 +54,23 @@ end
     @test !haskey(p.network["bus"],"middle")
     @test reduction_report(p)["approximate"]
     @test_throws ArgumentError prepare_network(n;reduction=:typo)
+    # :exact_circuit: exact series merge with intermediate bounds dropped is a
+    # relaxation (certificates on it are valid for the original); π shunts and
+    # bounds without permission still block the merge.
+    p=prepare_network(n;reduction=ReductionOptions(series_merge_policy=:exact_circuit,allow_drop_bus_constraints=true),warn=false)
+    @test !haskey(p.network["bus"],"middle")
+    @test any(e["code"]=="BUS_CONSTRAINT_RELAXED" for e in p.plan.events)
+    @test !any(e["code"]=="SERIES_MERGE_APPROXIMATE" for e in p.plan.events)
+    @test reduction_report(p)["relaxation_only"]
+    @test haskey(prepare_network(n;reduction=ReductionOptions(series_merge_policy=:exact_circuit),warn=false).network["bus"],"middle")
+    npi=reduction_case(pi=true)
+    ppi=prepare_network(npi;reduction=ReductionOptions(series_merge_policy=:exact_circuit,allow_drop_bus_constraints=true),warn=false)
+    @test haskey(ppi.network["bus"],"middle")
+    @test !reduction_report(prepare_network(npi;warn=false))["relaxation_only"]
+    # Whitelist: an unclassified event code is never "relaxation only".
+    p2=prepare_network(n;reduction=ReductionOptions(series_merge_policy=:exact_circuit,allow_drop_bus_constraints=true),warn=false)
+    push!(p2.plan.events,Dict{String,Any}("code"=>"SOME_FUTURE_EVENT"))
+    @test !reduction_report(p2)["relaxation_only"]
 end
 
 @testset "Pruned π branches, switch identity, and orientation" begin
