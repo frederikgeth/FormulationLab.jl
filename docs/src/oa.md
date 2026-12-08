@@ -1461,6 +1461,31 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
       speed, and where it fails (negative curvature under heavy DER export).
       Read the reported gaps as high-quality numerical estimates.
 
+49. **Bespoke box-product cuts on the negative-curvature case: from useless
+    to 3.0% in 3 s, about IVROA strength, far from the chordal SDP.**
+    (Numerical experiment, not verified; reduced 2_4 under DER ×2.)
+    - **Idea.** Valid redundant cuts gᵢ(x) = (xᵢ − lᵢ)(uᵢ − xᵢ) ≥ 0 on the box
+      enter the Lagrangian with βᵢ ≥ 0. The reduced Hessian becomes
+      M(β) = ZᵀHZ + 2Z_Sᵀdiag(β)Z_S, at a price βᵀg(x₀). When M(β) ≻ 0, the
+      quadratic is minimised exactly over the affine set:
+      LB(β) = L(x₀) − comp − βᵀg − ½r(β)ᵀM(β)⁻¹r(β). That is concave in β, with
+      gradient −gᵢ + dgᵢuᵢ + uᵢ² (u = Z_S M⁻¹r).
+    - **First attempt** (an SDP over 150 cuts via JuMP): the dense 346×346 PSD
+      constraint with about 9M terms never finished (hours). **Second attempt**
+      (projected gradient ascent with Cholesky backtracking, all 3504
+      finite-box variables as candidates, dense k = 346): converges in 3.2 s.
+      Every negative direction is covered by the cuts (‖Z_S v‖ = ‖Z v‖).
+    - **Result:** the gap to the candidate drops from 39% (uniform start) to
+      **3.04%**, with 1895 active cuts. That compares with the plain multiplier
+      bound (24.9%, useless), IVROA line PSD (3.08%) and the chordal IVRSDP
+      (0.179%).
+    - **Reading:** diagonal box-product cuts recover roughly IVROA-level
+      strength and miss the multi-coordinate coupling that the chordal SDP's
+      cliques provide, the same diagnosis as finding 35. Next candidates for
+      bespoke strengthening: off-diagonal bound products
+      (xᵢ − lᵢ)(uⱼ − xⱼ) ≥ 0 on pairs from the negative eigen-directions, or
+      reusing chordal-SDP clique duals as multipliers.
+
 ## Cones and solvers
 
 `cones=:auto` uses rotated cones and PSD blocks with a conic solver (Clarabel).

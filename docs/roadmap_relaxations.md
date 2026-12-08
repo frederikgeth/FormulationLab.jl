@@ -132,6 +132,10 @@ Details: `docs/src/oa.md`, findings 1–40; results in `examples/oa/results/`.
 
 ## Log
 
+- 2026-12-08: Bespoke box-product cuts (finding 49, numerical): on reduced 2_4
+  DER ×2, projected-gradient multipliers for (xᵢ−lᵢ)(uᵢ−xᵢ) ≥ 0 cuts give a 3.04%
+  gap in 3 s (plain multiplier bound useless; IVROA 3.08%; IVRSDP 0.179%). Next:
+  off-diagonal bound products on negative-direction pairs, or chordal clique duals.
 - 2026-12-08: Correction (finding 48): the NLP-multiplier "certificates" are
   rounding-aware lower bounds compared with an unverified candidate objective,
   not certificates of global optimality; `rigorous` replaced by `verified=false`,
