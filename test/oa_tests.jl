@@ -360,18 +360,40 @@ end
     end
 end
 
+@testset "IVRNLP verified lower bound" begin
+    tight=ivr_ipopt_options(tol=1e-10,constr_viol_tol=1e-10)
+    for (net,sb) in ((linivr_case(segments=3),1e4),(linivr_case(segments=2,delta=true,loading=1.5),1e4))
+        ex=build_ivr_nlp_opf(net,Ipopt.Optimizer;options=_oa_ivr(sb))
+        @test_throws ArgumentError verified_lower_bound(ex)               # not solved yet
+        r=_FLOA.solve_ivr_nlp_opf(ex;solver_options=tight);@test r.solve.optimal
+        l=verified_lower_bound(ex)
+        @test l.verified && isfinite(l.lower_bound) && l.unboxed==0 && l.eta>0
+        u=verified_upper_bound(ex)
+        @test l.lower_bound<=u.upper_bound                                # LB ≤ OPT ≤ UB
+        @test 100*(u.upper_bound-l.lower_bound)/abs(u.upper_bound)<1e-3   # tight on these convex-on-affine cases
+    end
+    ex=build_ivr_nlp_opf(linivr_case(),Ipopt.Optimizer;options=_oa_ivr(1e4))
+    _FLOA.solve_ivr_nlp_opf(ex;solver_options=tight)
+    @test_throws ArgumentError verified_lower_bound(ex;box=:bad)
+    @test !verified_lower_bound(ex;rho=Float64[]).verified                # no penalty tried: no certificate
+end
+
 @testset "IVRNLP global optimality bracket" begin
     tight=ivr_ipopt_options(tol=1e-10,constr_viol_tol=1e-10)
     net,sb=linivr_case(segments=2,delta=true,loading=1.5),1e4
-    b=global_optimality_bracket(net,Ipopt.Optimizer;options=_oa_ivr(sb),solver_options=tight)
-    @test b.status==:closed && b.lower_source==:multiplier && b.relaxation===nothing
-    @test b.lower_bound<=b.upper_bound && b.gap_percent<=1e-4
-    @test b.upper_evidence==:verified_model_relative && b.lower_evidence==:rounding_aware
+    b=global_optimality_bracket(net,Ipopt.Optimizer;options=_oa_ivr(sb),solver_options=tight,gap_tolerance=1e-3,lower_methods=(:verified,))
+    @test b.status==:closed && b.lower_source==:verified && b.relaxation===nothing
+    @test b.lower_bound<=b.upper_bound && b.gap_percent<=1e-3
+    @test b.upper_evidence==:verified_model_relative && b.lower_evidence==:verified_model_relative
     @test !b.fully_verified && !isempty(b.unverified)
+    bm=global_optimality_bracket(net,Ipopt.Optimizer;options=_oa_ivr(sb),solver_options=tight)   # default: both
+    @test bm.lower_bound==max(bm.lower[:verified].lower_bound,bm.lower[:multiplier].lower_bound)
+    @test bm.lower_evidence==(bm.lower_source==:verified ? :verified_model_relative : :rounding_aware)
+    @test_throws ArgumentError global_optimality_bracket(net,Ipopt.Optimizer;options=_oa_ivr(sb),lower_methods=())
     # A negative tolerance never closes, which forces the conic lower bound.
     bc=global_optimality_bracket(net,Ipopt.Optimizer;options=_oa_ivr(sb),solver_options=tight,
         relaxation_optimizer=Clarabel.Optimizer,gap_tolerance=-1.0,relaxation_methods=(:ivrsdp,:ivroa))
     @test bc.status==:open && bc.relaxation!==nothing && isfinite(bc.relaxation.bound)   # IVROA's (IVRSDP is −Inf here: unboxed)
-    @test bc.lower_bound==max(bc.multiplier.lower_bound,bc.relaxation.bound) && bc.lower_bound<=bc.upper_bound
+    @test bc.lower_bound==max(maximum(v.lower_bound for v in values(bc.lower)),bc.relaxation.bound) && bc.lower_bound<=bc.upper_bound
     @test bc.relaxation.bound<=bc.upper_bound
 end

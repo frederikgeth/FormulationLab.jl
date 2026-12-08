@@ -132,6 +132,12 @@ Details: `docs/src/oa.md`, findings 1–40; results in `examples/oa/results/`.
 
 ## Log
 
+- 2026-12-08: Verified LB (finding 55): an augmented Lagrangian with a sparse
+  Cholesky certificate (no QR) is verified except for the box. It reaches
+  9e-6 – 2e-4% on 10 base feeders, 10–30× looser than the multiplier bound,
+  and fails on 13_4 and the 907-bus cases (the uniform shift's cost grows with
+  ρ·box²). The bracket evaluates both bounds and reports the winner's evidence.
+  Consolidation of PR #17 next.
 - 2026-12-08: Sparse verified UB (finding 54): the comparison-matrix LU
   Krawczyk diverges (exponential overestimation), but a norm-based contraction
   test works (verified σmin from a sparse Cholesky of J̃ᵀJ̃, quadratic Lipschitz

@@ -1668,6 +1668,48 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
       Values are now captured before the restore. After a fallback the build's
       model has no solution and must be re-solved (documented, tested).
 
+55. **A lower bound with no null-space basis, partly successful: it is verified
+    except for the box, but 10–30× looser than the multiplier bound, and it
+    fails on 13_4 and the 907-bus cases.** (`verified_lower_bound`,
+    `src/certificates/verified_lower_bound.jl`.)
+    - **Construction.** ℓ = f − Σyᵢ(gᵢ − bᵢ) + (ρ/2)‖Ax − b‖² over all rows,
+      including bounds and fixed variables, is ≤ f on the feasible set. With
+      W = diag(d̂) (powers of 4, d̂ ≥ max(|H_ρ,ii|, 1)) and a shift δ̂ on the
+      boxed coordinates, a successful sparse Cholesky of
+      fl(S H_ρ S + δ̂D − (δ̂/2)I) certifies λmin ≥ η > 0. It does so after
+      subtracting Demmel's γ_{k+1}‖|L||Lᵀ|‖∞, the assembly error and the shift
+      rounding. Then OPT ≥ ℓ(x₀) − ½‖S∇ℓ‖²/η − (δ̂/2)Σ d̂ᵢ distᵢ². ℓ and ∇ℓ
+      carry a-priori γ_K enclosures. This removes the QR-coordinate and
+      assembly gaps of finding 48. The box is still IVROA's, which uses network
+      metadata.
+    - **Results** (bracket panel, against the verified UB):
+      | cases | verified LB gap | multiplier LB gap |
+      |---|---|---|
+      | 10 base feeders (23_3 … 2_4) | 9e-6 – 2e-4% | 4e-8 – 1.7e-5% |
+      | 8_2 base | 3.0e-3% | 1.6e-5% |
+      | 13_1, 18_9 DER ×2 | 4–5e-6% | 7–8e-7% |
+      | 13_4 base, DER ×2 | no certificate (ρ ≤ 2⁴⁰, δ̂ ≤ 1e-11) | 6e-6% |
+      | lvtestcase t500 / t1000 | 1.2e4% / 2.8e3% | 1.7e-6% / 1.0e-6% |
+    - **Why.** The rounding margin has to hold in every scaled coordinate, so
+      the shift is uniform after scaling. Its cost
+      ½δ̂Σ d̂ᵢ distᵢ² grows with ρ‖A_col‖²·(box width)². On t1000, ρ ≈ 2e6 is
+      needed, and the shift costs 80 model units against an objective of 2.9.
+      The null-space bound pays for curvature only on the nullity-dimensional
+      subspace, so it does not have this problem. The box matters less than
+      the shift.
+    - **Status.** `global_optimality_bracket` now evaluates both post-solve
+      bounds by default (`lower_methods=(:verified, :multiplier)`) and reports
+      which won and its evidence level. The multiplier bound wins on every case
+      here, so `lower_evidence` stays `:rounding_aware`. Ways to reduce the
+      shift cost, not tried yet: shift only along an approximate null-space
+      directions with verified complement, per-row penalty weights, or verify
+      the multiplier bound's QR residual directly.
+    - **Verified box (also not done).** Interval propagation on the stored rows
+      with outward rounding leaves load currents unboxed (4 on 23_3, 116 on 2_4).
+      Boxing them needs the P/Q-pair rule |I| = |S|/|U|min against a matched
+      voltage-magnitude row, i.e. structure proposed from metadata and checked
+      exactly on the stored coefficients.
+
 ## Cones and solvers
 
 `cones=:auto` uses rotated cones and PSD blocks with a conic solver (Clarabel).
