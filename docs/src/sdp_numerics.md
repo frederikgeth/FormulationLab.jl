@@ -34,7 +34,7 @@ formulation = IVRSDP(decomposition=:chordal, current_bounds=true,
 | `clique_size` | `32` for `:size`, `12` for `:cost` | unused on dense path |
 | `clique_overlap_weight` | `1.0` | unused on dense path |
 | `chordal_ordering` | `:minimum_degree` | unused on dense path |
-| `kcl_split_size` | `12` | unused on dense path |
+| `kcl_split_size` | `6` | unused on dense path |
 | `state_scaling` | `:voltage_region` | `:global` |
 
 These are engineering choices, not a guarantee that Clarabel will solve every
@@ -273,7 +273,9 @@ bounded support. Eliminating all auxiliary coordinates reproduces the original
 KCL equation exactly, so this is a sparse extended formulation, not a relaxation
 or strengthening. It does not aggregate branch ratings or reported currents.
 
-The default maximum support is 12 and must be at least 3. Dense builds retain the
+The default maximum support is 6 (previously 12) and must be at least 3. With
+6, and the heap-based size-policy clique merge, the IVRSDP build of the 13_4
+feeder fell from 206 s to 34 s (PR #20). Dense builds retain the
 original KCL rows. Diagnostics report `max_kcl_support`, `split_kcl_rows`,
 `kcl_auxiliary_coordinates`, and `kcl_split_size`. Auxiliary coordinates are
 internal and are reconstructed from the same homogeneous electrical equations
@@ -326,8 +328,9 @@ voltage maps, prescribed source phasors and conservatively propagated domains. D
 a positive bound on their coil voltage; terminal-to-ground bounds are not
 substituted for line-to-line bounds. Missing positive bounds cause the cut to be
 skipped. Voltage-dependent loads are not assigned constant-power current bounds.
-Declared tighter current ratings are retained. Small outward padding addresses
-ordinary rounding, not rigorous certification. Existing LNCs remain independently
+Declared tighter current ratings are retained. The quotient is rounded upward
+with an a-priori floating-point error bound (see the safe bound below); the
+voltage floor itself comes from the bound profile and is not verified. Existing LNCs remain independently
 selectable; enabling all available cuts is not necessarily numerically beneficial.
 
 ## Objectives, recovery and diagnostics
@@ -356,6 +359,67 @@ residual, current-cut count and objective scale are recorded in
 `solve_diagnostics(result).numerical`. Solver bounds remain uncertified numerical
 reports. Compare physical residuals and an independently feasible AC solution
 before claiming an optimality gap.
+
+## Safe bound
+
+Every `solve_sdp_opf` call (unless `safe_bound=false`) stores a safe lower bound
+of the objective in `numerical_diagnostics[:safe_bound]`, a named tuple
+`(; bound, finite, unboxed, residual, solver_bound, repaired, repair_seconds)`
+from `oa_model_safe_bound` (Neumaier–Shcherbina): the solver's conic multipliers
+are projected onto their dual cones, linear multipliers onto their signs, and
+the Lagrangian is minimised in closed form over a box. It needs no optimal
+status, only duals. `bound` is in objective units (W for source import);
+`finite=false` means some needed variable had no finite box side.
+
+The box is the model's own variable bounds tightened by interval propagation
+(`_oa_model_box`), intersected with an *entry box* that IVRSDP records in
+`build.model.ext[:oa_entry_box]` (not imposed on the model):
+
+1. `_sdp_magnitude_bounds` propagates |zₖ| ≤ mₖ for every AC-feasible state
+   by triangle inequalities over the electrical equations (|row| = 0), voltage
+   and current limits, derived current bounds and fixed source phasors.
+2. On the dense and global-chordal paths, `_sdp_reduced_bound` maps these to
+   the reduced coordinates y of z = N y. With a computed P ≈ N⁺ and R = I − PN,
+   y = Pz + Ry gives |y| ≤ |P|m + |R|·1·‖|P|m‖∞/(1 − ‖|R|‖∞); the box is
+   refused when ‖|R|‖∞ ≥ 1/2. Local chordal cliques use their selected
+   coordinates directly.
+3. `_sdp_record_block_box!` records |H_ab| ≤ M_a M_b for the entries of every
+   PSD block (real embedding, 2×2 rotated-cone blocks, `HermitianPSDCone`, and
+   the shared Hermitian matrix), with [0, M_a²] for diagonal real parts.
+
+`numerical_diagnostics[:safe_bound_box]` is `:recorded` when every PSD block
+received an entry box and `:missing` otherwise
+(`:safe_bound_unboxed_blocks` counts them); the bound is then usually
+`-Inf`. Example: delta loads without a line-to-line voltage floor (`vpp_min`)
+leave the delta coil currents without a magnitude bound. With `cone=:hermitian`
+the box is recorded, but `oa_model_safe_bound` does not use
+`HermitianPSDCone` multipliers (they are set to zero, which is valid), so the
+bound is finite but weak.
+
+Evidence level: this is a *safe bound*, not a verified one. Every arithmetic
+step of the entry box carries an a-priori error bound for IEEE round-to-nearest
+(γ_k = ku/(1 − ku), u = eps()/2, floatmin terms against underflow; classical
+BLAS assumed), but the following are not verified: that the magnitude rows are
+correct consequences of the network data (the mapping), that every AC-feasible
+state lies in the range of the floating-point nullspace basis N, the bound
+profile's voltage ranges, and the rounding of `oa_model_safe_bound` itself
+(addressed separately). A failing safe bound never fails the solve: it is
+`nothing` and `numerical_diagnostics[:safe_bound_error]` holds the message.
+
+Keywords of `solve_sdp_opf` (both methods):
+
+| Keyword | Default | Meaning |
+|:--|:--|:--|
+| `safe_bound` | `true` | compute the safe bound (costs time on every solve) |
+| `repair_optimizer` | `nothing` | LP solver that repairs the linear multipliers (conic multipliers fixed; never worse) |
+| `repair_solver_options` | `()` | options for that LP solver |
+| `repair_threshold` | `0.0` | repair only when the bound trails the dual objective by more than this fraction |
+
+`certified_portfolio(input, optimizer; s_base, methods=(:ivrsdp, :ivroa), ...)`
+solves IVRSDP and IVROA and returns `(; bound, best, results)` with the larger
+of their safe bounds (same evidence level; the name predates the "safe bound"
+terminology). A method that throws contributes `-Inf`, its message in
+`results[method].error`, and a one-time warning.
 
 `examples/benchmark_sdp.jl` compares the reference, default, and default-plus-LNC
 profiles on the same source-import objective. Source-bus generator removal is
