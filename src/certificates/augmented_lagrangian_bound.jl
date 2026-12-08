@@ -1,7 +1,7 @@
 # Rounding-aware lower bound on the IVRNLP optimum from one local solution, with an
 # unverified box (finding 55).
 #
-# Replaces the null-space construction of `nlp_global_certificate` (whose QR
+# Replaces the null-space construction of `nlp_multiplier_lower_bound` (whose QR
 # coordinates and assembly were not verified, finding 48) by an augmented
 # Lagrangian that needs no basis at all. For sign-projected multipliers y (any
 # float values of the right sign are valid) and every feasible x,
@@ -38,7 +38,7 @@ function _vlb_hess!(I,J,W,r,y)
 end
 
 """
-    verified_lower_bound(build::IVRNLPBuild; box=:ivroa, rho=exp2.(0:30),
+    augmented_lagrangian_lower_bound(build::IVRNLPBuild; box=:ivroa, rho=exp2.(0:30),
                          delta=(2e-15,5e-15,1e-14,2e-14,5e-14,1e-13,2e-13,5e-13,1e-12,1e-11)) -> NamedTuple
 
 Lower bound on the global optimum of the stored IVRNLP model from its current
@@ -58,7 +58,7 @@ Fields: `lower_bound` (W, rounded downward), `lower_bound_model`, `verified=fals
 `assumptions`, `seconds`. Call it before anything that re-solves or modifies the
 model (it needs this solve's duals).
 """
-function verified_lower_bound(build::IVRNLPBuild;box::Symbol=:ivroa,rho=exp2.(0:30),
+function augmented_lagrangian_lower_bound(build::IVRNLPBuild;box::Symbol=:ivroa,rho=exp2.(0:30),
         delta=(2e-15,5e-15,1e-14,2e-14,5e-14,1e-13,2e-13,5e-13,1e-12,1e-11))
     box==:ivroa || throw(ArgumentError("box must be :ivroa (a verified box is future work)"))
     t0=time();m=build.model

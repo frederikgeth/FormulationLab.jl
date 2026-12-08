@@ -43,7 +43,7 @@ end
 _nlpc_off(s,y)=s isa JuMP.MOI.Interval ? _oa_set_offset(s,y) : _oa_set_offset(s)
 
 """
-    nlp_global_certificate(build::IVRNLPBuild; method=:sparse) -> NamedTuple
+    nlp_multiplier_lower_bound(build::IVRNLPBuild; method=:sparse) -> NamedTuple
 
 Rounding-aware lower bound on the global optimum of the IVRNLP problem in
 `build`, from its current (locally optimal) solution and constraint duals,
@@ -64,7 +64,7 @@ measured in approximate QR coordinates. `method=:dense` uses an SVD
 (orthonormal Z), practical only for small models. The bound is valid for any multipliers; it is
 useful when ZᵀHZ ⪰ 0, i.e. where the problem is "convex on the affine set".
 """
-function nlp_global_certificate(build::IVRNLPBuild;method::Symbol=:sparse)
+function nlp_multiplier_lower_bound(build::IVRNLPBuild;method::Symbol=:sparse)
     method in (:sparse,:dense) || throw(ArgumentError("method must be :sparse or :dense"))
     t0=time();m=build.model
     JuMP.has_values(m) && JuMP.has_duals(m) || throw(ArgumentError("solve the IVRNLP build first (primal values and duals required)"))
@@ -168,12 +168,12 @@ function nlp_global_certificate(build::IVRNLPBuild;method::Symbol=:sparse)
 end
 
 """
-    certify_global_optimality(input, optimizer; options::IVRNLPOptions, solver_options=(),
+    reduced_multiplier_lower_bound(input, optimizer; options::IVRNLPOptions, solver_options=(),
                               reduction=:exact_circuit, method=:sparse) -> NamedTuple
 
 Solve the IVRNLP problem on `input` with `optimizer` (e.g. Ipopt; tight
 tolerances recommended) and compute a rounding-aware lower bound on its global
-optimum (`nlp_global_certificate`). With `reduction=:exact_circuit` the bound is
+optimum (`nlp_multiplier_lower_bound`). With `reduction=:exact_circuit` the bound is
 computed on a reduced network (series merges, intermediate bus bounds dropped);
 the reduction is intended as a relaxation (`reduction_report(...)["relaxation_only"]`
 is checked), so LB(reduced) ≤ OPT(original) in exact arithmetic. The merged
@@ -184,13 +184,13 @@ a verified upper bound: a small gap is evidence, not a proof of global optimalit
 `reduction=:none` bounds the original model directly.
 
 Returns `(; lower_bound, objective, gap_percent, verified, upper_bound_verified,
-unverified, certificate, reduction)` in SI objective units (W); `certificate` is
-the `nlp_global_certificate` result. `verified=false` and
+unverified, multiplier_bound, reduction)` in SI objective units (W); `multiplier_bound` is
+the `nlp_multiplier_lower_bound` result. `verified=false` and
 `upper_bound_verified=false` always; `unverified` lists the steps that are not
 verified (the reduction transfer when a reduction is used, the box, the
 network→model mapping and the multiplier bound's own gaps).
 """
-function certify_global_optimality(input,optimizer;options::IVRNLPOptions,solver_options=(),
+function reduced_multiplier_lower_bound(input,optimizer;options::IVRNLPOptions,solver_options=(),
         reduction::Symbol=:exact_circuit,method::Symbol=:sparse)
     reduction in (:exact_circuit,:none) || throw(ArgumentError("reduction must be :exact_circuit or :none"))
     ex=build_ivr_nlp_opf(input,optimizer;options)
@@ -202,9 +202,9 @@ function certify_global_optimality(input,optimizer;options::IVRNLPOptions,solver
                 "network→model mapping not verified",
                 "objective is the candidate's, not a verified upper bound"]
     if reduction==:none
-        c=nlp_global_certificate(ex;method)
+        c=nlp_multiplier_lower_bound(ex;method)
         return (lower_bound=c.lower_bound,objective=fstar,gap_percent=100*(fstar-c.lower_bound)/abs(fstar),
-                verified=false,upper_bound_verified=false,unverified,certificate=c,reduction=nothing)
+                verified=false,upper_bound_verified=false,unverified,multiplier_bound=c,reduction=nothing)
     end
     pushfirst!(unverified,"reduction transfer: relaxation-only in exact arithmetic, but merged impedances are rebuilt in floating point (not bit-exact), so LB(reduced) ≤ OPT(original) is not verified")
     p=prepare_network(input;reduction=ReductionOptions(series_merge_policy=:exact_circuit,allow_drop_bus_constraints=true),warn=false)
@@ -213,7 +213,7 @@ function certify_global_optimality(input,optimizer;options::IVRNLPOptions,solver
     exr=build_ivr_nlp_opf(p.network,optimizer;options)
     rr=solve_ivr_nlp_opf(exr;solver_options)
     rr.solve.optimal || throw(ArgumentError("the reduced IVRNLP solve did not converge: $(rr.solve.termination_status)"))
-    c=nlp_global_certificate(exr;method)
+    c=nlp_multiplier_lower_bound(exr;method)
     (lower_bound=c.lower_bound,objective=fstar,gap_percent=100*(fstar-c.lower_bound)/abs(fstar),
-     verified=false,upper_bound_verified=false,unverified,certificate=c,reduction=(buses_before=rep["buses_before"],buses_after=rep["buses_after"],reduced_objective=rr.objective))
+     verified=false,upper_bound_verified=false,unverified,multiplier_bound=c,reduction=(buses_before=rep["buses_before"],buses_after=rep["buses_after"],reduced_objective=rr.objective))
 end

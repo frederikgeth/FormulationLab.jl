@@ -4,13 +4,13 @@
 #
 # UB: `verified_upper_bound` (exactly feasible point next to the candidate,
 #     verified relative to the stored JuMP model, under its listed assumptions).
-# LB: the post-solve bounds in `lower_methods`: `:verified` (`verified_lower_bound`,
+# LB: the post-solve bounds in `lower_methods`: `:augmented_lagrangian` (`augmented_lagrangian_lower_bound`,
 #     augmented Lagrangian with a Cholesky convexity certificate; rounding-aware,
-#     box unverified) and/or `:multiplier` (`nlp_global_certificate`, null-space
+#     box unverified) and/or `:multiplier` (`nlp_multiplier_lower_bound`, null-space
 #     form, rounding-aware with known unverified steps); both are tight when the
 #     reduced Lagrangian Hessian is PSD. If the bracket is still wider than
 #     `gap_tolerance` and a relaxation optimizer is given, the conic lower bound
-#     comes from `certified_portfolio` (to be renamed `safe_bound_portfolio`):
+#     comes from `safe_bound_portfolio`:
 #     a Neumaier–Shcherbina safe bound with a-priori rounding error terms, whose
 #     box provenance and network→model mapping are not verified. The larger LB wins.
 #
@@ -20,14 +20,14 @@
 # finding 48).
 
 const _BRACKET_LB_NOTES=Dict(
-    :verified=>["augmented-Lagrangian LB (verified_lower_bound): rounding-aware relative to the stored JuMP model, but the box comes from IVROA's bound pipeline (network metadata), not re-derived from the stored rows",
+    :augmented_lagrangian=>["augmented-Lagrangian LB (augmented_lagrangian_lower_bound): rounding-aware relative to the stored JuMP model, but the box comes from IVROA's bound pipeline (network metadata), not re-derived from the stored rows",
                 "augmented-Lagrangian LB: network→model mapping not verified"],
     :multiplier=>["multiplier LB: null-space residual in approximate QR coordinates, assembly cancellation and the IVROA box's quadratic-row implications are not verified (finding 48)",
                   "multiplier LB: network→model mapping not verified"],
     :ivrsdp=>["conic LB (IVRSDP): safe bound with a-priori rounding error terms; not verified: box provenance (IVRSDP magnitude rows), network→model mapping"],
     :ivroa=>["conic LB (IVROA): safe bound with a-priori rounding error terms; not verified: box provenance (IVROA bound pipeline), network→model mapping"])
 
-const _BRACKET_LB_EVIDENCE=Dict(:verified=>:rounding_aware_box_unverified,:multiplier=>:rounding_aware,
+const _BRACKET_LB_EVIDENCE=Dict(:augmented_lagrangian=>:rounding_aware_box_unverified,:multiplier=>:rounding_aware,
                                 :ivrsdp=>:safe_conic,:ivroa=>:safe_conic)
 
 # IVRNLPOptions fields that do not change the optimisation problem in SI units:
@@ -61,7 +61,7 @@ end
 
 _bracket_refused(msg)=(bound=-Inf,seconds=0.0,status="refused",error=msg)
 
-# Conic lower bounds on the problem defined by `options`, one `certified_portfolio`
+# Conic lower bounds on the problem defined by `options`, one `safe_bound_portfolio`
 # call per method. Methods that cannot represent `options` are refused (recorded in
 # `results[method].error`), never run on a different problem.
 function _bracket_relaxation(input,optimizer,options::IVRNLPOptions,methods,relaxation_kwargs)
@@ -79,7 +79,7 @@ function _bracket_relaxation(input,optimizer,options::IVRNLPOptions,methods,rela
             elseif !isempty(clash)
                 results[m]=_bracket_refused("sdp_options must not set $(join(clash,", ")): the problem is defined by `options`");continue
             end
-            results[m]=certified_portfolio(input,optimizer;s_base=options.s_base,objective=options.objective,
+            results[m]=safe_bound_portfolio(input,optimizer;s_base=options.s_base,objective=options.objective,
                 methods=(:ivrsdp,),sdp_options=sdp_kw,base...).results[:ivrsdp]
         else
             clash=[k for k in keys(oa_kw) if k==:ivr || k in fieldnames(IVRNLPOptions)]
@@ -93,7 +93,7 @@ function _bracket_relaxation(input,optimizer,options::IVRNLPOptions,methods,rela
                 results[m]=(bound=-Inf,seconds=0.0,status="error",error=sprint(showerror,e)[1:min(end,300)]);continue end
             all(k->isequal(getfield(f.options.ivr,k),getfield(ivr,k)),fieldnames(IVRNLPOptions)) ||
                 (results[m]=_bracket_refused("IVROA options do not reproduce `options`");continue)
-            results[m]=certified_portfolio(input,optimizer;s_base=options.s_base,objective=options.objective,
+            results[m]=safe_bound_portfolio(input,optimizer;s_base=options.s_base,objective=options.objective,
                 methods=(:ivroa,),oa_options=oa,base...).results[:ivroa]
         end
     end
@@ -115,17 +115,17 @@ end
     global_optimality_bracket(input, optimizer; options::IVRNLPOptions, solver_options=(),
                               relaxation_optimizer=nothing, relaxation_methods=(:ivrsdp,),
                               relaxation_kwargs=(;), gap_tolerance=1e-4, upper_kwargs=(;),
-                              lower_methods=(:verified,:multiplier))
+                              lower_methods=(:augmented_lagrangian,:multiplier))
         -> NamedTuple
 
 Solve IVRNLP on `input` with `optimizer` (Ipopt with tight tolerances
 recommended) and bracket its global optimum: `lower_bound ≤ OPT ≤ upper_bound`
 (W). The upper bound comes from `verified_upper_bound`; the lower bound is the
-best of the post-solve bounds in `lower_methods` (default both: `:verified`,
-`verified_lower_bound`; `:multiplier`, `nlp_global_certificate`; the result
+best of the post-solve bounds in `lower_methods` (default both: `:augmented_lagrangian`,
+`augmented_lagrangian_lower_bound`; `:multiplier`, `nlp_multiplier_lower_bound`; the result
 reports which one won and its evidence level) and, when the bracket is wider than
 `gap_tolerance` (percent) and `relaxation_optimizer` is given, also the conic
-safe bounds of `certified_portfolio` for `relaxation_methods` (each method run
+safe bounds of `safe_bound_portfolio` for `relaxation_methods` (each method run
 on its own; `relaxation_kwargs` are passed on: `solver_options`, `repair_*`,
 `sdp_options`, `oa_options`). The larger lower bound is reported.
 
@@ -148,8 +148,8 @@ that the assumptions of one of the bounds fail (also when IVROA's bound stages
 report infeasibility, bound `+Inf`); `:no_upper_bound` when the UB could not be
 verified, `:solve_failed`), `inconsistent_sources` (the lower-bound sources
 above the UB, empty otherwise), `lower_bound`, `upper_bound`, `gap_percent`,
-`lower_source` (`:verified`, `:multiplier`, `:ivrsdp`, `:ivroa`),
-`lower_evidence` (`:rounding_aware_box_unverified` for `verified_lower_bound`,
+`lower_source` (`:augmented_lagrangian`, `:multiplier`, `:ivrsdp`, `:ivroa`),
+`lower_evidence` (`:rounding_aware_box_unverified` for `augmented_lagrangian_lower_bound`,
 `:rounding_aware` for the multiplier bound, `:safe_conic` for the conic bounds),
 `upper_evidence` (`:verified_model_relative` or `:none`), `fully_verified=false`,
 `unverified` (the steps not verified, for both bounds), `candidate` (solver
@@ -158,9 +158,9 @@ objective, W), `lower` (the post-solve results by method), `upper`,
 """
 function global_optimality_bracket(input,optimizer;options::IVRNLPOptions,solver_options=(),
         relaxation_optimizer=nothing,relaxation_methods=(:ivrsdp,),relaxation_kwargs=(;),
-        gap_tolerance::Real=1e-4,upper_kwargs=(;),lower_methods=(:verified,:multiplier))
-    all(in((:verified,:multiplier)),lower_methods) && !isempty(lower_methods) ||
-        throw(ArgumentError("lower_methods must be a non-empty subset of (:verified, :multiplier)"))
+        gap_tolerance::Real=1e-4,upper_kwargs=(;),lower_methods=(:augmented_lagrangian,:multiplier))
+    all(in((:augmented_lagrangian,:multiplier)),lower_methods) && !isempty(lower_methods) ||
+        throw(ArgumentError("lower_methods must be a non-empty subset of (:augmented_lagrangian, :multiplier)"))
     t0=time()
     ex=build_ivr_nlp_opf(input,optimizer;options)
     r=solve_ivr_nlp_opf(ex;solver_options)
@@ -172,8 +172,8 @@ function global_optimality_bracket(input,optimizer;options::IVRNLPOptions,solver
     cand=r.objective
     # post-solve LBs need this solve's duals: compute them before the UB, which may re-solve
     lower=Dict{Symbol,Any}()
-    :verified in lower_methods && (lower[:verified]=verified_lower_bound(ex))
-    :multiplier in lower_methods && (lower[:multiplier]=nlp_global_certificate(ex))
+    :augmented_lagrangian in lower_methods && (lower[:augmented_lagrangian]=augmented_lagrangian_lower_bound(ex))
+    :multiplier in lower_methods && (lower[:multiplier]=nlp_multiplier_lower_bound(ex))
     upper=verified_upper_bound(ex;solver_options,upper_kwargs...)
     ub=upper.verified ? upper.upper_bound : Inf
     src=argmax(k->lower[k].lower_bound,collect(keys(lower)));lb=lower[src].lower_bound

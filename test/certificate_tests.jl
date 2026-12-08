@@ -6,14 +6,14 @@ include("lindist3flow_fixtures.jl")
 const _FLCERT=FormulationLab
 _cert_ivr(sb)=IVRNLPOptions(lifting=:powers,transformer_scaling=:nominal,ground_scaling=:voltage,s_base=sb,objective=:source_import)
 
-@testset "IVRNLP global optimality certificate" begin
+@testset "IVRNLP multiplier lower bound" begin
     tight=ivr_ipopt_options(tol=1e-10,constr_viol_tol=1e-10)
     for (net,sb) in ((linivr_case(segments=3),1e4),(linivr_case(segments=2,delta=true,loading=1.5),1e4))
         ex=build_ivr_nlp_opf(net,Ipopt.Optimizer;options=_cert_ivr(sb))
-        @test_throws ArgumentError nlp_global_certificate(ex)          # not solved yet
+        @test_throws ArgumentError nlp_multiplier_lower_bound(ex)          # not solved yet
         r=_FLCERT.solve_ivr_nlp_opf(ex;solver_options=tight);@test r.solve.optimal
         for method in (:dense,:sparse)
-            c=nlp_global_certificate(ex;method)
+            c=nlp_multiplier_lower_bound(ex;method)
             @test c.unboxed==0 && !c.verified && !c.upper_bound_verified && isfinite(c.inverse_norm_bound)
             @test c.lower_bound<=c.objective+1e-9*abs(c.objective)      # a valid lower bound
             @test c.gap_percent<1e-3                                     # tight on these convex-on-affine cases
@@ -21,11 +21,11 @@ _cert_ivr(sb)=IVRNLPOptions(lifting=:powers,transformer_scaling=:nominal,ground_
         # Valid against an independent certified relaxation bound as well.
         sdp=solve_sdp_opf(build_sdp_opf(net,Clarabel.Optimizer;options=SDPOptions(s_base=sb,objective=:source_import));
             solver_options=(verbose=false,)).numerical_diagnostics[:safe_bound]
-        @test nlp_global_certificate(ex).lower_bound<=r.objective+1e-6 && sdp.bound<=r.objective+1e-6
-        pc=certify_global_optimality(net,Ipopt.Optimizer;options=_cert_ivr(sb),solver_options=tight,reduction=:none)
+        @test nlp_multiplier_lower_bound(ex).lower_bound<=r.objective+1e-6 && sdp.bound<=r.objective+1e-6
+        pc=reduced_multiplier_lower_bound(net,Ipopt.Optimizer;options=_cert_ivr(sb),solver_options=tight,reduction=:none)
         @test pc.lower_bound<=pc.objective+1e-9*abs(pc.objective) && pc.reduction===nothing
     end
-    @test_throws ArgumentError nlp_global_certificate(build_ivr_nlp_opf(linivr_case(),Ipopt.Optimizer;options=_cert_ivr(1e4));method=:bad)
+    @test_throws ArgumentError nlp_multiplier_lower_bound(build_ivr_nlp_opf(linivr_case(),Ipopt.Optimizer;options=_cert_ivr(1e4));method=:bad)
 end
 
 @testset "IVRNLP verified upper bound" begin
@@ -37,7 +37,7 @@ end
         u=verified_upper_bound(ex;solver_options=tight)
         @test u.verified && u.status==:verified && u.min_slack>0 && u.radius<1e-9
         @test isapprox(u.upper_bound,u.candidate;rtol=1e-8)              # a feasible point next to the candidate
-        c=nlp_global_certificate(ex)
+        c=nlp_multiplier_lower_bound(ex)
         @test c.lower_bound<=u.upper_bound                                # LB ≤ OPT ≤ UB
         @test verified_upper_bound(ex;max_dense=10,krawczyk=:dense).status==:too_large
         us=verified_upper_bound(ex;krawczyk=:sparse);ud=verified_upper_bound(ex;krawczyk=:dense)
@@ -71,13 +71,13 @@ end
     @test !ub.verified && ub.status==:inequality_violated
 end
 
-@testset "IVRNLP verified lower bound" begin
+@testset "IVRNLP augmented-Lagrangian lower bound" begin
     tight=ivr_ipopt_options(tol=1e-10,constr_viol_tol=1e-10)
     for (net,sb) in ((linivr_case(segments=3),1e4),(linivr_case(segments=2,delta=true,loading=1.5),1e4))
         ex=build_ivr_nlp_opf(net,Ipopt.Optimizer;options=_cert_ivr(sb))
-        @test_throws ArgumentError verified_lower_bound(ex)               # not solved yet
+        @test_throws ArgumentError augmented_lagrangian_lower_bound(ex)               # not solved yet
         r=_FLCERT.solve_ivr_nlp_opf(ex;solver_options=tight);@test r.solve.optimal
-        l=verified_lower_bound(ex)
+        l=augmented_lagrangian_lower_bound(ex)
         @test !l.verified && l.certificate_found && isfinite(l.lower_bound) && l.unboxed==0 && l.eta>0   # box unverified
         u=verified_upper_bound(ex)
         @test l.lower_bound<=u.upper_bound                                # LB ≤ OPT ≤ UB
@@ -85,23 +85,23 @@ end
     end
     ex=build_ivr_nlp_opf(linivr_case(),Ipopt.Optimizer;options=_cert_ivr(1e4))
     _FLCERT.solve_ivr_nlp_opf(ex;solver_options=tight)
-    @test_throws ArgumentError verified_lower_bound(ex;box=:bad)
-    l0=verified_lower_bound(ex;rho=Float64[])                            # no penalty tried: no certificate
+    @test_throws ArgumentError augmented_lagrangian_lower_bound(ex;box=:bad)
+    l0=augmented_lagrangian_lower_bound(ex;rho=Float64[])                            # no penalty tried: no certificate
     @test !l0.certificate_found && !l0.verified && l0.lower_bound==-Inf
 end
 
 @testset "IVRNLP global optimality bracket" begin
     tight=ivr_ipopt_options(tol=1e-10,constr_viol_tol=1e-10)
     net,sb=linivr_case(segments=2,delta=true,loading=1.5),1e4
-    b=global_optimality_bracket(net,Ipopt.Optimizer;options=_cert_ivr(sb),solver_options=tight,gap_tolerance=1e-3,lower_methods=(:verified,))
-    @test b.status==:closed && b.lower_source==:verified && b.relaxation===nothing
+    b=global_optimality_bracket(net,Ipopt.Optimizer;options=_cert_ivr(sb),solver_options=tight,gap_tolerance=1e-3,lower_methods=(:augmented_lagrangian,))
+    @test b.status==:closed && b.lower_source==:augmented_lagrangian && b.relaxation===nothing
     @test b.lower_bound<=b.upper_bound && b.gap_percent<=1e-3
     @test b.upper_evidence==:verified_model_relative && b.lower_evidence==:rounding_aware_box_unverified
     @test isempty(b.inconsistent_sources)
     @test !b.fully_verified && !isempty(b.unverified)
     bm=global_optimality_bracket(net,Ipopt.Optimizer;options=_cert_ivr(sb),solver_options=tight)   # default: both
-    @test bm.lower_bound==max(bm.lower[:verified].lower_bound,bm.lower[:multiplier].lower_bound)
-    @test bm.lower_evidence==(bm.lower_source==:verified ? :rounding_aware_box_unverified : :rounding_aware)
+    @test bm.lower_bound==max(bm.lower[:augmented_lagrangian].lower_bound,bm.lower[:multiplier].lower_bound)
+    @test bm.lower_evidence==(bm.lower_source==:augmented_lagrangian ? :rounding_aware_box_unverified : :rounding_aware)
     @test_throws ArgumentError global_optimality_bracket(net,Ipopt.Optimizer;options=_cert_ivr(sb),lower_methods=())
     # A negative tolerance never closes, which forces the conic lower bound.
     bc=global_optimality_bracket(net,Ipopt.Optimizer;options=_cert_ivr(sb),solver_options=tight,
@@ -137,7 +137,7 @@ end
     @test bo.relaxation.results[:ivroa].status=="refused"               # IVR fields come from `options` only
 end
 
-@testset "Certificate through a relaxation-only reduction" begin
+@testset "Multiplier lower bound through a relaxation-only reduction" begin
     # Series chain with a feasible intermediate bound that :exact_circuit drops
     # (a relaxation, so the reduced lower bound is valid for the original).
     nf=_l3f_case()
@@ -145,7 +145,7 @@ end
     l=nf["line"]["line"];l["bus_to"]="middle";l["length"]=0.4
     nf["line"]["second"]=merge(deepcopy(l),Dict("bus_from"=>"middle","bus_to"=>"load","length"=>0.6))
     o=IVRNLPOptions(lifting=:powers,s_base=1e4,objective=:source_import)
-    pc=certify_global_optimality(nf,Ipopt.Optimizer;options=o,solver_options=ivr_ipopt_options(tol=1e-10,constr_viol_tol=1e-10))
+    pc=reduced_multiplier_lower_bound(nf,Ipopt.Optimizer;options=o,solver_options=ivr_ipopt_options(tol=1e-10,constr_viol_tol=1e-10))
     @test pc.reduction.buses_after<pc.reduction.buses_before
     @test pc.lower_bound<=pc.objective+1e-9*abs(pc.objective)
     @test pc.reduction.reduced_objective<=pc.objective+1e-7*abs(pc.objective)   # relaxation

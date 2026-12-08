@@ -42,8 +42,8 @@ end
     @test cr.max_constraint_violation<1e-6
     @test all(v->box[v][1]-1e-7<=cr.values[v]<=box[v][2]+1e-7,keys(cr.values))
     @test r.numerical_diagnostics[:safe_bound].bound<=JuMP.value(v->cr.values[v],JuMP.objective_function(b.model))*b.objective_scale+1e-6
-    # Portfolio (certified_portfolio): the larger of the IVRSDP and IVROA safe bounds.
-    pf=certified_portfolio(net,Clarabel.Optimizer;s_base=1e4,solver_options=(verbose=false,))
+    # Portfolio (safe_bound_portfolio): the larger of the IVRSDP and IVROA safe bounds.
+    pf=safe_bound_portfolio(net,Clarabel.Optimizer;s_base=1e4,solver_options=(verbose=false,))
     @test haskey(pf.results,:ivrsdp) && haskey(pf.results,:ivroa)
     @test pf.bound==maximum(x->x.bound,values(pf.results))
     @test isfinite(pf.bound) && pf.bound<=exact_p*(1+1e-7)+1e-6
