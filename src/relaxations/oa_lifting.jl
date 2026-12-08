@@ -32,7 +32,7 @@ _oa_scale(L::_OALift,a::JuMP.VariableRef)=get(L.scale,_oa_key(a),1.0)
 """
 Emit `[a; b; terms] ∈ RSOC` (2ab ≥ ‖terms‖²) and register it. With an interior
 probe margin `t`, the cone is shifted to `[a - t·sa; b - t; terms]`, so `t > 0`
-certifies a strictly feasible point for it (`sa=0` when `a` is a constant).
+exhibits a strictly feasible point for it (`sa=0` when `a` is a constant).
 """
 function _oa_emit_rsoc!(L::_OALift,a,b,terms,family::Symbol,label::String;sa=1.0)
     # Normalize: the cone is invariant under (a,b,v) -> (αa, βb, sqrt(αβ) v).

@@ -208,13 +208,13 @@ end
             b=build_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(;ivr=_oa_ivr(sb),families,kw...))
             @test isempty(oa_containment_report(b,point;atol=1e-6))
         end
-        # PSD blocks get certified multipliers (projected duals): the safe bound
+        # PSD blocks get projected dual multipliers: the safe bound
         # is finite, below the local optimum, and no weaker than without them.
         bp(f)=solve_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(ivr=_oa_ivr(sb),families=f,psd_channels=[:load,:generator,:voltage_source,:line_from,:line_to]),
             solver_options=(verbose=false,)).diagnostics[:safe_bound].bound
         s0=bp([:network_rlt,:minor,:rlt]);s1=bp([:network_rlt,:minor,:rlt,:local_psd])
         @test isfinite(s1) && s1<=ub+1e-6*abs(ub)+1e-3 && s1>=s0-1e-4*abs(ub)
-        # Certified bound: valid for every solver status, so it is tested unconditionally.
+        # Safe bound: valid for every solver status, so it is tested unconditionally.
         for families in ([:network_rlt,:complex_minor],[:network_rlt,:complex_minor,:rlt,:power_cone,:cp_secant,:sector])
             r=solve_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(;ivr=_oa_ivr(sb),families),
                 solver_options=(verbose=false,))
@@ -255,7 +255,7 @@ end
         obbt_cutoff=ub/sb+1e-6,obbt_targets=:voltage,obbt_solver_options=(verbose=false,)))
     @test isempty(oa_containment_report(b,point;atol=1e-6))
     @test any(x->x.stage==:obbt,b.bounds.log)
-    # Feasibility OBBT on a cheaper relaxation (certified subproblem bounds).
+    # Feasibility OBBT on a cheaper relaxation (safe subproblem bounds).
     b=build_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(ivr=_oa_ivr(sb),
         families=[:network_rlt,:minor,:rlt,:sector],obbt_families=[:network_rlt,:minor],
         bounds=[:declared,:propagate,:obbt],obbt_targets=:all,obbt_solver_options=(verbose=false,)))
@@ -287,7 +287,7 @@ end
         obbt_rounds=2,obbt_solver_options=(verbose=false,))).bounds.log)
     @test [x.scope for x in ba(10^7)]==[:global]
     @test [x.scope for x in ba(1)]==[:local,:local]
-    # Dual-ranked OBBT: a ranking solve (certified bound logged), then only the
+    # Dual-ranked OBBT: a ranking solve (safe bound logged), then only the
     # top half of the targets; still contains the exact point.
     br(rerank)=build_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(ivr=_oa_ivr(sb),
         families=[:network_rlt,:minor,:rlt],obbt_families=[:network_rlt,:minor],bounds=[:declared,:propagate,:obbt],
@@ -318,7 +318,7 @@ end
     @test keys(b1.channels)==keys(b2.channels)
     @test all(isapprox(collect(b1.channels[k].u),collect(b2.channels[k].u);atol=1e-6) for k in keys(b1.channels))
     # Fallback portfolio: a second attempt only after a non-OPTIMAL first one,
-    # and the reported certified bound is the best of the attempts.
+    # and the reported safe bound is the best of the attempts.
     r=solve_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(ivr=_oa_ivr(sb)),
         solver_options=(verbose=false,max_iter=3),fallback_solver_options=(max_iter=200,))
     a=r.diagnostics[:attempts]
