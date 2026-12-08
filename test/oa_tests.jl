@@ -131,16 +131,13 @@ end
                 ([:network_rlt,:complex_minor],(;)),
                 ([:network_rlt,:complex_minor,:rlt,:power_cone,:cp_secant,:sector],(;)),
                 ([:network_rlt,:complex_minor,:minor,:rlt,:power_cone,:cp_secant,:sector,:mccormick,:local_psd],(psd_channels=[:load,:generator,:voltage_source,:line_from,:line_to],)),
-                ([:network_rlt,:complex_minor,:rlt,:power_cone,:cp_secant,:sector],(homogenize=true,)),
                 ([:network_rlt,:complex_minor,:rlt,:power_cone,:cp_secant,:sector],(alias_max_terms=8,alias_max_fill=24)),
                 ([:network_rlt,:complex_minor,:rlt,:power_cone,:cp_secant,:sector],(aliasing=false,fix_zero_variables=false)),
-                ([:network_rlt,:minor,:rlt,:power_cone],(merge_duplicate_rows=true,)),
                 ([:network_rlt,:minor,:rlt,:power_cone],(moment_scaling=:nominal,row_conditioning=:clean_equilibrate)),
                 ([:network_rlt,:complex_minor,:rlt,:power_cone,:sector],(row_conditioning=:clean,row_clean_tol=1e-3)),
                 ([:network_rlt,:minor,:rlt,:power_cone],(minor_basis=:drop,)),
                 ([:network_rlt,:minor],(minor_basis=:drop,moment_scaling=:nominal,row_conditioning=:clean_equilibrate)),
-                ([:network_rlt,:minor,:rlt,:power_cone],(minor_basis=:drop,rlt_basis=:combine,moment_scaling=:nominal)),
-                ([:network_rlt,:minor],(moment_scaling=:nominal,small_scale_ratio=0.2)))
+                ([:network_rlt,:minor,:rlt,:power_cone],(minor_basis=:drop,rlt_basis=:combine,moment_scaling=:nominal)))
             b=build_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(;ivr=_oa_ivr(sb),families,kw...))
             @test isempty(oa_containment_report(b,point;atol=1e-6))
         end
@@ -281,19 +278,7 @@ end
     end
 end
 
-@testset "IVROA implicit equalities" begin
-    # x ≥ 1 and x + y ≤ 1 with y ≥ 0 force x = 1, y = 0; z ≤ 2 stays strict.
-    m=Model();@variable(m,x);@variable(m,y>=0);@variable(m,z)
-    c1=@constraint(m,x>=1);c2=@constraint(m,x+y<=1);c3=@constraint(m,z<=2);c4=@constraint(m,z>=-1)
-    r=_FLOA._oa_implicit_equalities(m;optimizer=Clarabel.Optimizer,solver_options=(verbose=false,))
-    found=Set((ref,side) for (ref,side,_) in r.implicit)
-    @test (c1,:lower) in found && (c2,:upper) in found && (y,:lower) in found
-    @test !((c3,:upper) in found) && !((c4,:lower) in found)
-    # A cone held on its boundary: x ≥ ‖(y)‖ with y = 1, x ≤ 1 makes the cone tight.
-    m=Model();@variable(m,x<=1);@variable(m,y);fix(y,1.0)
-    k=@constraint(m,[x,y] in SecondOrderCone())
-    r=_FLOA._oa_implicit_equalities(m;optimizer=Clarabel.Optimizer,solver_options=(verbose=false,),cone_slacks=true)
-    @test any(ref==k && side==:cone for (ref,side,_) in r.implicit)
+@testset "IVROA drop minors, convergence rule, RLT basis" begin
     # Drop-basis minors on a feeder: some pairs found, relaxation stays valid.
     net,sb=linivr_case(segments=3),1e4
     b=build_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(;ivr=_oa_ivr(sb),families=[:network_rlt,:minor],minor_basis=:drop))

@@ -80,8 +80,8 @@ function _oa_channels(build::IVRNLPBuild,options)
             push!(pairs,pair)
             u=_linivr_eval(v[k],z);c=_linivr_eval(i[k],z)
             ur,ui,ir,ii=real(u),imag(u),real(c),imag(c)
-            # With a fixed voltage the power is affine in i, unless homogenized.
-            (_oa_constant(ur) && _oa_constant(ui)) && !(options.homogenize && family==:voltage_source) && continue
+            # With a fixed voltage the power is affine in i.
+            (_oa_constant(ur) && _oa_constant(ui)) && continue
             (_oa_constant(ir) && _oa_constant(ii)) && continue
             s=constant_power && pn!==nothing && qn!==nothing ? complex(pn[k],qn[k])/e.sb : nothing
             sb=box===nothing ? nothing : (box[1][k]/e.sb,box[2][k]/e.sb,box[3][k]/e.sb,box[4][k]/e.sb)

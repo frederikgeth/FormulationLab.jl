@@ -22,8 +22,7 @@ from independent switches:
 - `families`: subset of `OA_FAMILIES`
   - `:network_rlt` lifted circuit consistency (KCL × voltages, rows × own
     currents); `kcl_multipliers` = `:bus` or `:terminal`, `row_multipliers` =
-    `:support` (all row coordinates) or `:currents`; `rlt_presolve=:qr` drops
-    linearly dependent lifted rows (`:none` keeps them)
+    `:support` (all row coordinates) or `:currents`
 - `fix_zero_variables`: fix variables whose bound interval has collapsed
 - `moment_scaling`: lift `X_ab = s_a s_b Y_ab`. `:bounds` (or `true`) takes
   `s` from the current bound store, clamped to `[moment_scale_floor, 100]`;
@@ -36,12 +35,6 @@ from independent switches:
   box of their variable (a valid relaxation of the row); `:clean_equilibrate`
   also scales every linear row by a power of two so its largest coefficient
   lies in `[0.5, 1)`
-- `small_scale_ratio`: with `moment_scaling=:nominal`, a coordinate whose
-  propagated magnitude (taken before OBBT, so it stays fixed under OBBT) is
-  below `small_scale_ratio` times its nominal magnitude is scaled by that
-  magnitude instead (floor `1e-3`). This gives neutral coordinates their own
-  base, the expected neutral-voltage rise instead of the phase voltage. `0`
-  disables it.
 - `rlt_basis`: `:plain` keeps the network RLT rows as products; `:combine`
   replaces one row of each nearly dependent short-line group (circuit row ×
   the other row's drop coordinates) by the group's cancelled combination.
@@ -51,11 +44,6 @@ from independent switches:
   `:drop` writes it on `(a, (a − b)/δ)` when a circuit row gives `a − b` as
   a short voltage drop with box bound `δ` (an equivalent cone, so the same
   relaxation, but with an O(1) interior margin instead of O(δ²))
-- `homogenize`: keep fixed source-voltage coordinates as lifted coordinates
-  with known moments, so source power and Tellegen's balance live in moment
-  space (as in SDP/IVRSOC) instead of coupling linear x to lifted X
-- `merge_duplicate_rows`: merge exactly proportional linear rows into one row
-  with the intersected interval (default off: it did not make Mosek reliable)
 - `aliasing`: lift only representatives after sparse affine elimination of
   equality rows with at most `alias_max_terms` terms (fill capped by
   `alias_max_fill`); removes cones that are tight at every feasible point
@@ -137,11 +125,8 @@ Base.@kwdef struct OAOptions
     cones::Symbol=:auto
     kcl_multipliers::Symbol=:bus
     row_multipliers::Symbol=:support
-    rlt_presolve::Symbol=:none
     fix_zero_variables::Bool=true
     aliasing::Bool=true
-    merge_duplicate_rows::Bool=false
-    homogenize::Bool=false
     moment_scaling::Union{Bool,Symbol}=:nominal
     row_conditioning::Symbol=:clean_equilibrate
     row_clean_tol::Float64=1e-9
@@ -151,7 +136,6 @@ Base.@kwdef struct OAOptions
     cone_smoothing::Float64=1e-6
     power_cone_xlink::Bool=true
     minor_basis::Symbol=:drop
-    small_scale_ratio::Float64=0.0
     rlt_basis::Symbol=:combine
 end
 
@@ -277,11 +261,6 @@ function _oa_assemble(input,optimizer,options::OAOptions,B::OABounds;conic::Bool
         end
     end
     homog=Set{Int}()
-    if options.homogenize
-        for f in values(model.ext[:ivr_source_fixes]),c in f.constraints
-            push!(homog,_oa_key(JuMP.constraint_object(c).func))
-        end
-    end
     determined=0
     if options.fix_zero_variables
         # Nearly collapsed intervals: verify exact determinacy by the linear rows.
@@ -302,13 +281,6 @@ function _oa_assemble(input,optimizer,options::OAOptions,B::OABounds;conic::Bool
         # Per-unit ratings from the declared stage: fixed under OBBT/branching.
         # Small magnitudes are never scaled up (that broke OBBT boxes).
         for (k,m) in B.nominal;scale[k]=clamp(m,1.0,1e2);end
-        if options.small_scale_ratio>0
-            # Coordinates far below their rating (neutrals) get their own base.
-            for (k,(lo,hi)) in something(B.selection,B.variables)
-                m=max(abs(lo),abs(hi));n=get(B.nominal,k,Inf)
-                (isfinite(m) && m<options.small_scale_ratio*n) && (scale[k]=clamp(m,1e-3,1.0))
-            end
-        end
     end
     L=_OALift(model;homog,probe,scale)
     aliasing=options.aliasing ? _oa_aliases!(L;max_terms=options.alias_max_terms,max_fill=options.alias_max_fill) : (fixed=0,aliased=0)
@@ -319,18 +291,17 @@ function _oa_assemble(input,optimizer,options::OAOptions,B::OABounds;conic::Bool
     _oa_tag_rows!(tags,model,:lift)
     ctx=_OAContext(model,exact,L,B,channels,conic,options.margin,Dict{Symbol,Int}(),
         Dict{Symbol,Any}(:kcl_multipliers=>options.kcl_multipliers,:row_multipliers=>options.row_multipliers,
-            :rlt_presolve=>options.rlt_presolve,:power_cone_xlink=>options.power_cone_xlink,:minor_basis=>options.minor_basis,:rlt_basis=>options.rlt_basis,:psd_channels=>options.psd_channels),
+            :power_cone_xlink=>options.power_cone_xlink,:minor_basis=>options.minor_basis,:rlt_basis=>options.rlt_basis,:psd_channels=>options.psd_channels),
         conic ? :conic : options.cones==:auto ? :smooth : options.cones,options.cone_smoothing)
     for f in OA_FAMILIES
         f in options.families && (_OA_FAMILY_FUNCTIONS[f](ctx);_oa_tag_rows!(tags,model,f))
     end
-    duplicates=options.merge_duplicate_rows ? _oa_merge_duplicate_rows!(model) : (groups=0,rows_removed=0)
     conditioning=options.row_conditioning==:none ? (cleaned_terms=0,rows=0) :
         _oa_condition_rows!(model,_oa_safe_box(model,L,B);tol=options.row_clean_tol,
             equilibrate=options.row_conditioning==:clean_equilibrate,tags,owners)
     optimizer===nothing || JuMP.set_optimizer(model,optimizer)
     exact,channels,L,(;lifting=stats,families=copy(ctx.counts),lifted_products=length(L.pairs),
-        fixed_zero_variables=zeros,determined_variables=determined,aliasing,duplicates,conditioning)
+        fixed_zero_variables=zeros,determined_variables=determined,aliasing,conditioning)
 end
 
 """
@@ -548,7 +519,7 @@ function build_ivr_oa_opf(input,optimizer;options::OAOptions=OAOptions(),bounds:
     timings[:assemble]=t
     diagnostics=Dict{Symbol,Any}(:timings=>timings,:conic=>conic,:families=>stats.families,
         :lifting=>stats.lifting,:lifted_products=>stats.lifted_products,:fixed_pinned_variables=>stats.fixed_zero_variables,
-        :aliasing=>stats.aliasing,:determined_variables=>stats.determined_variables,:duplicate_rows=>stats.duplicates,:row_conditioning=>stats.conditioning,
+        :aliasing=>stats.aliasing,:determined_variables=>stats.determined_variables,:row_conditioning=>stats.conditioning,
         :variables=>JuMP.num_variables(exact.model),
         :constraints=>JuMP.num_constraints(exact.model;count_variable_in_set_constraints=false),
         :channels=>(power=count(_oa_is_power,channels),voltage=count(!_oa_is_power,channels)),
@@ -727,40 +698,3 @@ end
 """Exact-model solution point keyed by stable variable index."""
 oa_point(model::JuMP.Model)=Dict(_oa_key(v)=>JuMP.value(v) for v in JuMP.all_variables(model) if !_oa_fixed(v))
 
-"""
-    oa_interior_probe(input, optimizer; options=OAOptions(), bounds=nothing, top=15)
-
-Phase-I diagnostic for Slater failure (conic optimizers only). Every conic row
-is shifted by a common margin `t ≤ 1` and `t` is maximized subject to all
-relaxation rows (objective dropped). `t* > 0` means a point strictly inside
-every cone exists. At `t* ≈ 0`, cones with nonzero duals are the ones forcing
-the relaxation onto a face. Returns `(margin, status, by_family, top)` where
-`top` lists the largest-dual cones as `(family, label, dual_norm)`.
-"""
-function oa_interior_probe(input,optimizer;options::OAOptions=OAOptions(),bounds::Union{Nothing,OABounds}=nothing,top=15,solver_options=())
-    B=bounds===nothing ? OABounds() : bounds
-    exact=build_ivr_nlp_opf(input,nothing;options=options.ivr)
-    channels=_oa_channels(exact,options)
-    :declared in options.bounds && _oa_declared!(B,exact,channels)
-    :propagate in options.bounds && _oa_propagate!(B,exact,channels;passes=options.propagation_passes,sweeps=options.fbbt_sweeps)
-    ex,ch,L,_=_oa_assemble(input,optimizer,options,B;conic=true,probe_margin=true)
-    m=ex.model;JuMP.@objective(m,Max,L.probe)
-    _set_solver_options!(m,solver_options)
-    JuMP.optimize!(m)
-    status=string(JuMP.termination_status(m))
-    margin=JuMP.has_values(m) ? JuMP.value(L.probe) : NaN
-    duals=Tuple{Symbol,String,Float64}[]
-    if JuMP.has_duals(m)
-        for (c,family,label) in L.cones
-            push!(duals,(family,label,norm(JuMP.dual(c))))
-        end
-    end
-    sort!(duals;by=x->-x[3])
-    scale=isempty(duals) ? 0.0 : duals[1][3]
-    by_family=Dict{Symbol,Tuple{Int,Int}}()  # family => (binding, total)
-    for (family,_,d) in duals
-        b,n=get(by_family,family,(0,0))
-        by_family[family]=(b+(d>1e-6*max(scale,1e-12)),n+1)
-    end
-    (;margin,status,by_family,top=duals[1:min(top,end)])
-end

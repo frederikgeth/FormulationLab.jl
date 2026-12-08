@@ -372,9 +372,7 @@ function _oa_family_network_rlt!(ctx)
         end
     end
     get(ctx.settings,:rlt_basis,:plain)==:combine && _oa_combine_short_rlt!(ctx,lifted,index,rowexpr)
-    kept=get(ctx.settings,:rlt_presolve,:qr)==:qr ? _oa_independent_rows(lifted) : eachindex(lifted)
-    ctx.counts[:network_rlt_dependent]=length(lifted)-length(kept)
-    for k in kept
+    for k in eachindex(lifted)
         r=lifted[k];s=maximum(abs,values(r.terms);init=0.0)
         s>1e-14 || continue
         JuMP.@constraint(ctx.model,r/s==0);_oa_count!(ctx,:network_rlt)
@@ -465,22 +463,6 @@ function _oa_clean(f::JuMP.AffExpr,tol)
     g
 end
 
-"""Indices of a maximal linearly independent subset of affine rows (sparse QR)."""
-function _oa_independent_rows(rows::Vector{JuMP.AffExpr};tol=1e-9)
-    isempty(rows) && return Int[]
-    col=Dict{JuMP.VariableRef,Int}();I=Int[];J=Int[];V=Float64[];b=Float64[]
-    for (k,r) in enumerate(rows)
-        s=maximum(abs,values(r.terms);init=0.0);s>0 || continue
-        for (v,c) in r.terms
-            iszero(c) && continue
-            push!(I,get!(col,v,length(col)+1));push!(J,k);push!(V,c/s)
-        end
-    end
-    isempty(col) && return Int[]
-    At=sparse(I,J,V,length(col),length(rows))  # columns = rows of the system
-    F=qr(At;tol)
-    sort!(F.pcol[1:rank(F)])
-end
 
 const _OA_FAMILY_FUNCTIONS=Dict(:network_rlt=>_oa_family_network_rlt!,:complex_minor=>_oa_family_complex_minor!,:rlt=>_oa_family_rlt!,:power_cone=>_oa_family_power_cone!,
     :cp_secant=>_oa_family_cp_secant!,:sector=>_oa_family_sector!,:minor=>_oa_family_minor!,
