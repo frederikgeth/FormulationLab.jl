@@ -4,8 +4,8 @@
 #
 # Thin wrapper around `global_optimality_bracket` (src/certificates/bracket.jl).
 # Evidence levels: the UB is verified relative to the stored JuMP model (mapping
-# from the network not verified); the multiplier LB is rounding-aware, not
-# verified; the augmented-Lagrangian LB (LOWER=augmented_lagrangian) is rounding-aware,
+# from the network not verified); the multiplier LB has partly estimated error
+# terms, not verified; the augmented-Lagrangian LB (LOWER=augmented_lagrangian) is rounding-aware,
 # its box not verified; the conic LB (IVRSDP by default, Clarabel), computed only when the
 # bracket is wider than TOL percent, is a safe bound with a-priori rounding error
 # terms, box provenance and mapping not verified. Nothing here is fully verified.

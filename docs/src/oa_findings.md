@@ -28,12 +28,15 @@ in this log is fully verified.
   level. Every "gap" is against the local Ipopt objective, an unverified
   candidate.
 - **Findings 42–46: "certified globally optimal", "rigorous", "certified gap".**
-  Corrected by finding 48: the NLP-multiplier bound is a rounding-aware lower
-  bound (not verified: QR-coordinate residual, assembly cancellation, box),
+  Corrected by finding 48: the NLP-multiplier bound is a lower bound whose
+  rounding is accounted for but with some error terms only estimated (the
+  2026-12-08 review: eigensolver and formation errors, dense inverse norm,
+  summation term), and not verified (QR-coordinate residual, assembly
+  cancellation, box),
   compared with an unverified candidate, and the `:exact_circuit` reduction
   is not bit-exact. Findings 52–53 later add an upper bound verified relative
-  to the stored JuMP model, which brackets the optimum; the lower bound stays
-  rounding-aware.
+  to the stored JuMP model, which brackets the optimum; the lower bound keeps
+  that evidence level.
 - **Finding 44:** the title "Sparse NLP-multiplier certificate" and the
   "certified gap %" table read as "rounding-aware lower bound vs unverified
   candidate, gap %" (finding 48).
@@ -51,9 +54,15 @@ in this log is fully verified.
   level" bullet says. Its last bullet's "certificate of global optimality" is
   a bracket from a verified-relative upper bound and a rounding-aware lower
   bound, not a certificate.
-- **Finding 55:** "verified LB" (`verified_lower_bound`, to be renamed
-  `augmented_lagrangian_lower_bound`) is verified except for its box, which
-  comes from IVROA's bound pipeline; it is not fully verified.
+- **Finding 55:** "verified LB" (`verified_lower_bound`, now
+  `augmented_lagrangian_lower_bound`) is rounding-aware, but its box comes
+  from IVROA's bound pipeline (not verified); it is not fully verified.
+- **Function names used in the log** were renamed on 2026-12-08:
+  `certified_portfolio` → `safe_bound_portfolio`, `nlp_global_certificate` →
+  `nlp_multiplier_lower_bound`, `certify_global_optimality` →
+  `reduced_multiplier_lower_bound`, `verified_lower_bound` →
+  `augmented_lagrangian_lower_bound` (bracket lower method `:verified` →
+  `:augmented_lagrangian`).
 - **Findings 37 vs 39/41:** "IVRSDP is tighter than IVROA on every case"
   (finding 37) compares solver dual objectives. With safe bounds, IVROA is
   tighter on 13_4 in every scenario and on 8_2 base (findings 39, 41).

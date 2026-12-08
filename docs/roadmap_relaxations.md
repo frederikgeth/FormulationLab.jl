@@ -44,8 +44,8 @@ in order:
     weak under thermal stress (3% on 2_4 / 8_2 DER ×2).
 - **Bracketing the global optimum (findings 52–55; not fully verified)**:
   `global_optimality_bracket` pairs an upper bound verified relative to the
-  stored JuMP model with the NLP-multiplier lower bound (rounding-aware, not
-  verified; finding 48). It closes 15 of 17 reduced ENWL cases to ≤ 1.7e-5 %
+  stored JuMP model with the NLP-multiplier lower bound (some error terms
+  estimated, not verified; finding 48 and the 2026-12-08 review). It closes 15 of 17 reduced ENWL cases to ≤ 1.7e-5 %
   from one Ipopt solve; the two negative-curvature DER ×2 cases fall back to
   IVRSDP's safe bound (0.179% / 0.408%). A fully verified design is
   frederikgeth/BMOPFTools.jl#590.
@@ -146,7 +146,7 @@ them with the scripts in `examples/oa/`.
     remove dead options; presets.
 12. Move panel scripts into a benchmark harness; write up the near-global
     optimality evidence (bracket: UB verified relative to the stored model,
-    rounding-aware LB; not fully verified).
+    multiplier LB with partly estimated error terms; not fully verified).
 
 ## Log
 
