@@ -132,6 +132,12 @@ Details: `docs/src/oa.md`, findings 1–40; results in `examples/oa/results/`.
 
 ## Log
 
+- 2026-12-08: Finding 51 (numerical): findings 49–50 were under-converged. A
+  log-barrier interior point gives the diagonal box-product bound 1.03% on 2_4
+  DER ×2 (not 3.04%), at 4–6 min/node. Curvature-guided midpoint branching on
+  1–3 coordinates leaves the global bound at 1.03–1.07% (widest-box control
+  1.05–1.14%); not monotone, because child multipliers differ. IVRSDP (0.179%,
+  8 s) remains the tool for negative-curvature cases; pair cuts are unresolved.
 - 2026-12-08: Pair cuts (finding 50): no gain over diagonal box-product cuts; the
   first-order bespoke optimum sits on the PSD boundary (λmin(M) ≈ 2e-14), so
   pair steps lower the bound. Going further needs an SDP, which is IVRSDP. The

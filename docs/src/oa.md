@@ -1476,7 +1476,8 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
       finite-box variables as candidates, dense k = 346): converges in 3.2 s.
       Every negative direction is covered by the cuts (‖Z_S v‖ = ‖Z v‖).
     - **Result:** the gap to the candidate drops from 39% (uniform start) to
-      **3.04%**, with 1895 active cuts. That compares with the plain multiplier
+      **3.04%**, with 1895 active cuts (under-converged: the true optimum is
+      1.03%, finding 51). That compares with the plain multiplier
       bound (24.9%, useless), IVROA line PSD (3.08%) and the chordal IVRSDP
       (0.179%).
     - **Reading:** diagonal box-product cuts recover roughly IVROA-level
@@ -1512,6 +1513,45 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
       negative-curvature cases is the chordal SDP (IVRSDP, certified). The
       post-solve multiplier bound covers the cases where ZᵀHZ ⪰ 0, and the
       relaxations the rest, as in BMOPFTools#590's `:bounded` path.
+
+51. **Correction to findings 49–50: the bespoke bound was under-converged; the
+    true diagonal box-product bound on 2_4 DER ×2 is 1.03%, not 3.04%. Branching
+    on the top 1–3 negative-curvature coordinates does not improve it.**
+    (Numerical experiment, not verified; reduced 2_4 under DER ×2; scratch
+    script, not in the repo.)
+    - **Optimiser.** Four first-order/Newton variants of the concave dual
+      max_β LB(β) stopped at four different root values (3.04%, 3.73%, 4.07%,
+      6.8%). A log-barrier interior point on
+      LB(β) + τ(Σ log βᵢ + log det M(β)), with Hessian
+      −DKD − τ(4K∘K + diag(β⁻²)), K = Z_S M⁻¹ Z_Sᵀ, D = diag(dg + 2y), τ from
+      1e-2 to 1e-13, gives **1.03%** on both the raw and the
+      interval-propagated box. The 3.04% of finding 49 sat on the PSD boundary
+      because projected gradient cannot move along it, so finding 50's "pairs
+      add nothing" was measured from a non-optimal point and is unresolved.
+    - **Cost.** Dense K over all ~3500 boxed variables: 4–6 min per node
+      (IVRSDP certifies 0.179% in about 8 s).
+    - **Branching.** Split the boxes of the top m coordinates at their midpoints
+      (m = 1, 2, 3, so 2, 4 and 8 children). In each child: tighten bounds in
+      the NLP and re-solve with tight Ipopt, propagate intervals through the
+      linear equalities, recompute the bound. Global LB = min over children.
+      | m | curvature-ranked | widest boxes |
+      |---|---|---|
+      | 0 | 1.03% | 1.03% |
+      | 1 | 1.05% | 1.05% |
+      | 2 | 1.07% | 1.07% |
+      | 3 | 1.03% (children 0.79–1.03%) | 1.14% (children 0.89–1.14%) |
+      No child was unresolved or pruned. Both rankings pick the same first two
+      variables (state[1519], real and imaginary parts).
+    - **Reading.** (i) The bound is not monotone under branching: each child
+      uses its own NLP solution and multipliers, and those can be worse than
+      the parent's (a child could also take the max with the parent's
+      multipliers). (ii) Negative-curvature energy is spread out (top
+      coordinates 12, 12, 12, 11), so halving 1–3 boxes barely moves the gap;
+      only the best children reach 0.8%. (iii) Diagonal box-product cuts
+      with properly converged multipliers sit between IVROA (3.08%) and IVRSDP
+      (0.179%). At current cost they are not competitive with IVRSDP as a
+      bound, and curvature-guided branching on a few coordinates is not a
+      shortcut to closing the gap.
 
 ## Cones and solvers
 
