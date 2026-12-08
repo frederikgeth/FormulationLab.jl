@@ -299,3 +299,52 @@ end
     @test bo.bounds.selection!==nothing
     @test get(bo.diagnostics[:families],:minor_drop,0)>=get(b.diagnostics[:families],:minor_drop,0)
 end
+
+@testset "IVROA presolve and bound stores keep validity" begin
+    tight=ivr_ipopt_options(tol=1e-10,constr_viol_tol=1e-10)
+    # Stiff earth shunts without ground scaling: neutral voltages are 1e-13 to
+    # 1e-16, not zero. Neither the collapsed-box fix nor aliasing may pin them.
+    ivr=IVRNLPOptions(lifting=:powers,transformer_scaling=:nominal,ground_scaling=:off,s_base=1e4,objective=:source_import)
+    for ground in (1e-11,1e-14)
+        net=linivr_case(segments=2,ground=ground)
+        ex=build_ivr_nlp_opf(net,Ipopt.Optimizer;options=ivr)
+        r=_FLOA.solve_ivr_nlp_opf(ex;solver_options=tight);@test r.solve.optimal
+        point=oa_point(ex.model)
+        for kw in ((;),(families=[:network_rlt,:power_cone],))
+            b=build_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(;ivr,kw...))
+            @test isempty(oa_containment_report(b,point;atol=1e-6))
+            @test all(v->!haskey(point,_FLOA._oa_key(v)) || !_FLOA._oa_fixed(v) || _FLOA._oa_fixval(v)==point[_FLOA._oa_key(v)] ||
+                abs(_FLOA._oa_fixval(v)-point[_FLOA._oa_key(v)])<=1e-9*abs(point[_FLOA._oa_key(v)]),all_variables(b.model))
+            s=solve_ivr_oa_opf(b;solver_options=oa_solver_options(:clarabel)).diagnostics[:safe_bound]
+            @test s.bound<=r.objective*(1+1e-7)
+        end
+    end
+    # Cancellation round-off is removed relative to what cancelled, never relative to the row.
+    m=Model();@variable(m,x[1:4]);L=_FLOA._OALift(m)
+    L.alias[_FLOA._oa_key(x[4])]=(1/3)*x[3]+0.0          # x4 = x3/3
+    g,_=_FLOA._oa_canon_clean(L,1e14x[1]+x[2]+x[3]-3x[4])   # x3 − 3(x3/3) leaves at most round-off
+    @test g.terms[x[1]]==1e14 && g.terms[x[2]]==1.0 && !haskey(g.terms,x[3]) && !haskey(g.terms,x[4])
+    empty!(L.alias)
+    @constraint(m,1e14x[1]+x[2]==0)                         # stiff row: x1 is tiny, not zero
+    @test _FLOA._oa_aliases!(L)==(fixed=0,aliased=0) && !is_fixed(x[1])
+    h=_FLOA._oa_combine_clean(1.0x[1]+2.0x[2],2.0,0.5x[1]+1e-14x[2]+1e-14x[3])
+    @test !haskey(h.terms,x[1]) && h.terms[x[2]]≈2 && h.terms[x[3]]==-2e-14
+    # A one-sided dispatch bound is not a collapsed box.
+    net=linivr_case(segments=3,dispatch=true)
+    for g in values(net["generator"]);delete!(g,"p_min");end
+    @test build_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(ivr=_oa_ivr(1e4))) isa IVROABuild
+    # A store is bound to its model and frames.
+    net=linivr_case(segments=3,dispatch=true)
+    b=build_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(ivr=_oa_ivr(1e4)))
+    @test build_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(ivr=_oa_ivr(1e4)),bounds=deepcopy(b.bounds)) isa IVROABuild
+    @test_throws ArgumentError build_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(ivr=_oa_ivr(1e4),frames=:none),bounds=deepcopy(b.bounds))
+    @test_throws ArgumentError build_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(ivr=_oa_ivr(1e6)),bounds=deepcopy(b.bounds))
+    # An emptied box is reported as infeasibility, not solved as a model.
+    ub,_=_oa_reference(net,1e4)
+    be=build_ivr_oa_opf(net,Clarabel.Optimizer;options=OAOptions(ivr=_oa_ivr(1e4),bounds=[:declared,:propagate,:obbt],
+        obbt_cutoff=0.9ub/1e4,obbt_solver_options=oa_solver_options(:clarabel)))
+    @test be.diagnostics[:empty_boxes]>0 && be.bounds.log[findlast(x->x.stage==:obbt,be.bounds.log)].empty>0
+    re=solve_ivr_oa_opf(be;solver_options=oa_solver_options(:clarabel))
+    @test re.diagnostics[:infeasible_by_bounds] && re.diagnostics[:safe_bound].bound==Inf && !re.solve.optimal
+    @test b.diagnostics[:empty_boxes]==0
+end
