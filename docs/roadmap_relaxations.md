@@ -135,7 +135,7 @@ them with the scripts in `examples/oa/`.
 
 ### D. Integration
 
-8. Safe-bound portfolio (max of IVRSDP and IVROA safe bounds; `certified_portfolio`,
+8. Safe-bound portfolio (max of IVRSDP and IVROA safe bounds; `safe_bound_portfolio`,
    to be renamed `safe_bound_portfolio`).
 9. Node rebuild, `repair_cutoff` and bound tightening for IVRSDP.
 10. A small MINLP with taps or switching.
@@ -150,7 +150,7 @@ them with the scripts in `examples/oa/`.
 
 ## Log
 
-- 2026-12-08: Augmented-Lagrangian LB (finding 55, `verified_lower_bound`): a
+- 2026-12-08: Augmented-Lagrangian LB (finding 55, `augmented_lagrangian_lower_bound`): a
   sparse Cholesky convexity check (no QR) makes it verified except for the box
   (IVROA's, from network metadata). It reaches
   9e-6 – 2e-4% on 10 base feeders, 10–30× looser than the multiplier bound,
@@ -210,8 +210,8 @@ them with the scripts in `examples/oa/`.
   Weyl-based eigenvalue margin. Factors modest (‖R₁₁⁻¹‖ ≤ 1180 on 8_2); gaps
   to the unverified candidate unchanged or smaller (8_2 1.5e-5 %; unreduced
   7023-bus original 1.46e-5 %).
-- 2026-12-08: Multiplier bound packaged: `nlp_global_certificate(build; method)` and
-  `certify_global_optimality(input, optimizer; options, reduction=:exact_circuit)`
+- 2026-12-08: Multiplier bound packaged: `nlp_multiplier_lower_bound(build; method)` (then `nlp_global_certificate`) and
+  `reduced_multiplier_lower_bound(input, optimizer; options, reduction=:exact_circuit)` (then `certify_global_optimality`)
   in `src/certificates/nlp_certificate.jl` (to be renamed
   `nlp_multiplier_lower_bound` / `reduced_multiplier_lower_bound`), with tests
   (IVROA test file: validity vs IVRSDP's safe bound; reduction tests: pipeline
