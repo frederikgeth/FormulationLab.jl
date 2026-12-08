@@ -1,4 +1,5 @@
-# Global optimality certificates from a local IVRNLP solution (findings 42–45).
+# Rounding-aware lower bounds on the global optimum from a local IVRNLP solution
+# (findings 42–45). Neither is a certificate of global optimality.
 #
 # IVRNLP is a QCQP. For sign-projected multipliers y of its quadratic rows,
 # f(x) ≥ L(x,y) = f(x) − Σ yᵢ(gᵢ(x) − bᵢ) for every feasible x. Feasible points
@@ -19,8 +20,8 @@
 # during assembly is not covered); the box relies on IVROA's bound pipeline,
 # whose quadratic-row implications are not proved on the stored coefficients.
 # The candidate objective is *not* a verified upper bound (the candidate may be
-# infeasible within solver tolerance), so a small gap is not a certificate of
-# global optimality.
+# infeasible within solver tolerance), so a small gap is not a proof of global
+# optimality.
 
 function _nlpc_quad(f,idx,n)
     I=Int[];J=Int[];V=Float64[];q=zeros(n);c=0.0
@@ -179,11 +180,15 @@ is checked), so LB(reduced) ≤ OPT(original) in exact arithmetic. The merged
 impedances are rebuilt in floating point (e.g. `fl(0.1·3)` vs the sum of two
 stamped segments), so the transfer is not bit-exact; a verified mapping is
 future work. The gap is against the original candidate objective, which is not
-a verified upper bound: a small gap is evidence, not a certificate.
+a verified upper bound: a small gap is evidence, not a proof of global optimality.
 `reduction=:none` bounds the original model directly.
 
-Returns `(; lower_bound, objective, gap_percent, certificate, reduction)` in SI
-objective units (W); `certificate` is the `nlp_global_certificate` result.
+Returns `(; lower_bound, objective, gap_percent, verified, upper_bound_verified,
+unverified, certificate, reduction)` in SI objective units (W); `certificate` is
+the `nlp_global_certificate` result. `verified=false` and
+`upper_bound_verified=false` always; `unverified` lists the steps that are not
+verified (the reduction transfer when a reduction is used, the box, the
+network→model mapping and the multiplier bound's own gaps).
 """
 function certify_global_optimality(input,optimizer;options::IVRNLPOptions,solver_options=(),
         reduction::Symbol=:exact_circuit,method::Symbol=:sparse)
@@ -192,17 +197,23 @@ function certify_global_optimality(input,optimizer;options::IVRNLPOptions,solver
     r=solve_ivr_nlp_opf(ex;solver_options)
     r.solve.optimal || throw(ArgumentError("the original IVRNLP solve did not converge: $(r.solve.termination_status)"))
     fstar=r.objective
+    unverified=["multiplier LB: null-space residual in approximate QR coordinates and assembly cancellation not covered (finding 48)",
+                "box: IVROA's declared + propagated bounds (network metadata), quadratic-row implications not proved on the stored coefficients",
+                "network→model mapping not verified",
+                "objective is the candidate's, not a verified upper bound"]
     if reduction==:none
         c=nlp_global_certificate(ex;method)
-        return (lower_bound=c.lower_bound,objective=fstar,gap_percent=100*(fstar-c.lower_bound)/abs(fstar),certificate=c,reduction=nothing)
+        return (lower_bound=c.lower_bound,objective=fstar,gap_percent=100*(fstar-c.lower_bound)/abs(fstar),
+                verified=false,upper_bound_verified=false,unverified,certificate=c,reduction=nothing)
     end
+    pushfirst!(unverified,"reduction transfer: relaxation-only in exact arithmetic, but merged impedances are rebuilt in floating point (not bit-exact), so LB(reduced) ≤ OPT(original) is not verified")
     p=prepare_network(input;reduction=ReductionOptions(series_merge_policy=:exact_circuit,allow_drop_bus_constraints=true),warn=false)
     rep=reduction_report(p)
-    rep["relaxation_only"] || error("reduction is not relaxation-only: a certificate on it would not be valid for the original")
+    rep["relaxation_only"] || error("reduction is not relaxation-only: a lower bound on it would not be valid for the original")
     exr=build_ivr_nlp_opf(p.network,optimizer;options)
     rr=solve_ivr_nlp_opf(exr;solver_options)
     rr.solve.optimal || throw(ArgumentError("the reduced IVRNLP solve did not converge: $(rr.solve.termination_status)"))
     c=nlp_global_certificate(exr;method)
-    (lower_bound=c.lower_bound,objective=fstar,gap_percent=100*(fstar-c.lower_bound)/abs(fstar),certificate=c,
-     reduction=(buses_before=rep["buses_before"],buses_after=rep["buses_after"],reduced_objective=rr.objective))
+    (lower_bound=c.lower_bound,objective=fstar,gap_percent=100*(fstar-c.lower_bound)/abs(fstar),
+     verified=false,upper_bound_verified=false,unverified,certificate=c,reduction=(buses_before=rep["buses_before"],buses_after=rep["buses_after"],reduced_objective=rr.objective))
 end
