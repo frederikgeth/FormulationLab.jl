@@ -120,6 +120,56 @@ end
 _oa_isconst(L::_OALift,f)=isempty(_oa_canon(L,f).terms)
 
 """
+Canonical form of `f` with cancellation round-off removed.
+
+Substituting aliases and fixed values makes terms cancel, leaving residue such
+as 1e-17 where the exact coefficient is zero. A coefficient is treated as zero
+only when it is below `rtol` times the sum of the magnitudes that were added to
+form it, never because it is small next to the rest of the row: behind a stiff
+ground a row reads 1e14·Vn + ΣI = 0, and its unit coefficients are real.
+Returns the cleaned form and the magnitude sum of its constant.
+"""
+function _oa_canon_clean(L::_OALift,f;rtol=1e-12)
+    f=f isa Number ? JuMP.AffExpr(float(real(f))) : f isa JuMP.VariableRef ? JuMP.AffExpr(0.0,f=>1.0) : f
+    coef=JuMP.AffExpr(0.0);mag=JuMP.AffExpr(0.0)   # insertion-ordered: the term order must not depend on hashing
+    constant=f.constant;cmag=abs(f.constant)
+    function add!(v,c)
+        if _oa_fixed(v) && !(_oa_key(v) in L.homog)
+            x=c*_oa_fixval(v);constant+=x;cmag+=abs(x)
+        else
+            JuMP.add_to_expression!(coef,c,v);JuMP.add_to_expression!(mag,abs(c),v)
+        end
+    end
+    for (v,c) in f.terms
+        iszero(c) && continue
+        a=_oa_fixed(v) ? nothing : get(L.alias,_oa_key(v),nothing)
+        if a===nothing
+            add!(v,c)
+        else
+            x=c*a.constant;constant+=x;cmag+=abs(x)
+            for (w,d) in a.terms;add!(w,c*d);end
+        end
+    end
+    g=JuMP.AffExpr(abs(constant)<=rtol*cmag ? 0.0 : constant)
+    for (v,c) in coef.terms;abs(c)>rtol*mag.terms[v] && JuMP.add_to_expression!(g,c,v);end
+    g,cmag
+end
+
+"""`a − κ·b` with cancellation round-off removed (see `_oa_canon_clean`)."""
+function _oa_combine_clean(a::JuMP.AffExpr,κ::Float64,b::JuMP.AffExpr;rtol=1e-12)
+    x=a.constant-κ*b.constant
+    g=JuMP.AffExpr(abs(x)<=rtol*(abs(a.constant)+abs(κ*b.constant)) ? 0.0 : x)
+    for (v,ca) in a.terms
+        cb=κ*get(b.terms,v,0.0);c=ca-cb
+        abs(c)>rtol*(abs(ca)+abs(cb)) && JuMP.add_to_expression!(g,c,v)
+    end
+    for (v,cb) in b.terms
+        (haskey(a.terms,v) || iszero(κ*cb)) || JuMP.add_to_expression!(g,-κ*cb,v)
+    end
+    g
+end
+
+"""
 Sparse affine elimination over the exact model's equality rows.
 
 Each row (in canonical form) with at most `max_terms` terms eliminates its
@@ -131,25 +181,26 @@ eliminated variables) and are skipped when any resolved alias would exceed
 function _oa_aliases!(L::_OALift;max_terms=2,max_fill=typemax(Int))
     model=L.model;fixed=0;aliased=0;changed=true
     rows=[JuMP.constraint_object(c) for c in JuMP.all_constraints(model,JuMP.AffExpr,JuMP.MOI.EqualTo{Float64})]
-    # Noise threshold relative to each row's original scale: after substitution a
-    # used row cancels to round-off, which must not be read as a new equation.
     scale=[maximum(abs,values(o.func.terms);init=0.0) for o in rows]
     users=Dict{Int,Vector{Int}}()  # representative => eliminated variables whose alias uses it
     while changed
         changed=false
         for (r,o) in enumerate(rows)
-            g=_oa_canon(L,o.func);s=scale[r]
+            # After substitution a used row cancels to round-off, which must not
+            # be read as a new equation: only cancellation residue is removed.
+            g,cmag=_oa_canon_clean(L,o.func);s=scale[r]
             s>0 || continue
-            t=[(v,c) for (v,c) in g.terms if abs(c)>1e-13s]
+            t=collect(g.terms)
             isempty(t) && continue
-            # Ambiguous small coefficients: keep the row as an ordinary constraint.
+            # A coefficient far below the row's scale is real (a stiff row), but
+            # eliminating through it is ill-conditioned: keep the row as it is.
             any(x->abs(x[2])<=1e-7s,t) && continue
             length(t)<=max_terms || continue
             rhs=o.set.value-g.constant
+            abs(rhs)<=1e-12*(abs(o.set.value)+cmag) && (rhs=0.0)  # cancellation round-off
             if length(t)==1
                 v,c=t[1];_oa_key(v) in L.homog && continue
-                val=rhs/c;abs(rhs)<=1e-12*max(s,abs(o.set.value)) && (val=0.0)  # round-off from substitution
-                JuMP.fix(v,val;force=true);fixed+=1;changed=true;continue
+                JuMP.fix(v,rhs/c;force=true);fixed+=1;changed=true;continue
             end
             cand=[k for (k,(v,c)) in enumerate(t) if !(_oa_key(v) in L.homog)]
             isempty(cand) && continue
