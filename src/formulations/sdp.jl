@@ -40,7 +40,7 @@ Base.@kwdef struct SDPOptions
     clique_size::Int = clique_merge==:cost ? 12 : 32
     clique_overlap_weight::Float64 = 1.0
     chordal_ordering::Symbol = :minimum_degree
-    kcl_split_size::Int = 12
+    kcl_split_size::Int = 6
     state_scaling::Symbol = profile==:clarabel ? :voltage_region : :global
     consistency::Symbol = :auto
     recovery::Symbol = profile==:clarabel ? :anchor : :dominant
@@ -269,6 +269,18 @@ function build_sdp_opf(input, optimizer=default_sdp_optimizer(); options::SDPOpt
     end
     A=zeros(ComplexF64,length(equations),coordinate_count[])
     for (r,row) in enumerate(equations), (c,value) in row;A[r,c]=value;end
+    # Per-coordinate magnitude bounds of AC-feasible states (certification only):
+    # electrical equations, voltage limits, current limits and fixed sources.
+    magrows=Any[(row,0.0) for row in equations]
+    for (bus,_) in net["bus"], rows in values(_sdp_voltage_maps(net,bus,terminal_rows;neutral=get(neutral_map,bus,nothing))), row in rows
+        isempty(row) && continue
+        _,hi=voltage_range(row);isfinite(hi) && push!(magrows,(row,hi/vb))
+    end
+    for (v,i,d) in limits
+        imax=values_for(d,"i_max",length(i));imax===nothing && continue
+        for k in eachindex(i);isempty(i[k]) || push!(magrows,(i[k],imax[k]/ib));end
+    end
+    for (i,imax,_) in derived;isempty(i) || push!(magrows,(i,imax/ib));end
     # Row equilibration affects neither the nullspace nor the feasible set.
     for r in axes(A,1)
         scale=norm(A[r,:]);iszero(scale) || (A[r,:]./=scale)
@@ -284,6 +296,9 @@ function build_sdp_opf(input, optimizer=default_sdp_optimizer(); options::SDPOpt
     diagnostics[:state_scaling]=scaling_info
     model=optimizer===nothing || optimizer isa _SDPDefaultOptimizer ? JuMP.Model() : JuMP.Model(optimizer)
     _soc===nothing || (model.ext[:soc_policy]=_soc)
+    mz=_sdp_magnitude_bounds(size(A,2),magrows,fixed_source_coordinates)
+    model.ext[:sdp_magnitudes]=mz
+    diagnostics[:magnitude_bounded]=count(isfinite,mz)
     model.ext[:state_channels]=devices
     if options.audit
         model.ext[:ac_audit]=(equations=A,devices=deepcopy(devices),limits=deepcopy(limits),
@@ -500,19 +515,30 @@ solve_diagnostics(r::SDPResult)=(model_kind=:relaxation, rank_ratio=r.rank_ratio
 not a rigorous, residual-corrected certificate. A feasible AC upper bound is
 required before reporting an OPF optimality gap.
 """
-function solve_sdp_opf(input, optimizer=default_sdp_optimizer(); options=SDPOptions(),solver_options=())
+function solve_sdp_opf(input, optimizer=default_sdp_optimizer(); options=SDPOptions(),solver_options=(),
+        repair_optimizer=nothing,repair_solver_options=(),repair_threshold=0.0)
     build=build_sdp_opf(input,optimizer;options)
-    solve_sdp_opf(build;solver_options)
+    solve_sdp_opf(build;solver_options,repair_optimizer,repair_solver_options,repair_threshold)
 end
 
-"""Solve an already-built SDP without rebuilding its constraints or cuts."""
-function solve_sdp_opf(build::SDPBuild;solver_options=())
+"""
+Solve an already-built SDP without rebuilding its constraints or cuts.
+`numerical_diagnostics[:safe_bound]` holds the certified lower bound (W) for
+any solver status with duals; `repair_optimizer` (an LP solver) repairs its
+linear multipliers (see `oa_model_safe_bound`).
+"""
+function solve_sdp_opf(build::SDPBuild;solver_options=(),repair_optimizer=nothing,repair_solver_options=(),repair_threshold=0.0)
     haskey(build.model.ext,:soc_policy) && throw(ArgumentError("use solve_soc_opf for an SOC build; PSD completion is not valid for indefinite moments"))
     options=build.options
     _set_solver_options!(build.model,solver_options)
     export_meta=_result_export_start(build)
     JuMP.optimize!(build.model)
     build.numerical_diagnostics[:result_export]=_result_export_finish!(export_meta,build)
+    # Certified lower bound (W) for any solver status with duals: projected conic
+    # multipliers over a box valid for every AC-feasible lift (oa_model_safe_bound).
+    build.numerical_diagnostics[:safe_bound]=try
+        JuMP.objective_sense(build.model)==JuMP.MOI.MIN_SENSE ? oa_model_safe_bound(build.model;scale=build.objective_scale,repair_optimizer,repair_solver_options,repair_threshold) : nothing
+    catch;nothing end
     outcome=_solve_outcome(build.model);status=SolveStatus(outcome)
     if !outcome.optimal
         return SDPResult(NaN,NaN,fill(ComplexF64(NaN),size(build.moment)),

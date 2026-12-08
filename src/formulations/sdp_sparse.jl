@@ -51,7 +51,7 @@ function _sdp_sorted_subset(a, b)
     ia > length(a)
 end
 
-function _sdp_psd(model,m,cone)
+function _sdp_psd(model,m,cone;bound=nothing)
     if haskey(model.ext,:soc_policy)
         H=@variable(model,[1:m,1:m] in HermitianMatrixSpace())
         _soc_block!(model,H)
@@ -60,16 +60,19 @@ function _sdp_psd(model,m,cone)
     m==0 && return zeros(ComplexF64,0,0)
     if m==1
         x=@variable(model,lower_bound=0)
-        return reshape([x+0im],1,1)
+        H1=reshape([x+0im],1,1);bound===nothing || _sdp_record_block_box!(model,H1,bound)
+        return H1
     elseif m==2
         a=@variable(model);b=@variable(model);c=@variable(model);d=@variable(model)
         @constraint(model,[a,b,sqrt(2)*c,sqrt(2)*d] in RotatedSecondOrderCone())
-        return [a+0im c+im*d;c-im*d b+0im]
+        H2=[a+0im c+im*d;c-im*d b+0im];bound===nothing || _sdp_record_block_box!(model,H2,bound)
+        return H2
     elseif cone==:hermitian
         return @variable(model,[1:m,1:m] in HermitianPSDCone())
     end
     X=@variable(model,[1:2m,1:2m],PSD)
     haskey(model.ext,:ac_audit) && push!(model.ext[:ac_audit].real_embeddings,X)
+    bound===nothing || _sdp_record_block_box!(model,X,bound)
     [(X[i,j]+X[m+i,m+j]+im*(X[m+i,j]-X[i,m+j]))/2 for i in 1:m,j in 1:m]
 end
 
@@ -293,6 +296,59 @@ function _sdp_chordal_psd(model,n,supports,cone;
     SDPSparseMoment(n,cliques,grams,parents,entries)
 end
 
+# Size of the union of two sorted, duplicate-free vectors.
+function _sdp_union_size(a::Vector{Int},b::Vector{Int})
+    i=j=1;n=0
+    while i<=length(a) && j<=length(b)
+        if a[i]==b[j];i+=1;j+=1 elseif a[i]<b[j];i+=1 else j+=1 end
+        n+=1
+    end
+    n+(length(a)-i+1)+(length(b)-j+1)
+end
+
+# Minimal binary min-heap on tuples (no external dependency).
+function _sdp_heap_push!(h,x)
+    push!(h,x);k=length(h)
+    while k>1
+        p=k÷2;h[p]<=h[k] && break
+        h[p],h[k]=h[k],h[p];k=p
+    end
+end
+function _sdp_heap_pop!(h)
+    top=h[1];last=pop!(h)
+    if !isempty(h)
+        h[1]=last;k=1;n=length(h)
+        while true
+            l=2k;r=l+1;m=k
+            l<=n && h[l]<h[m] && (m=l);r<=n && h[r]<h[m] && (m=r)
+            m==k && break
+            h[m],h[k]=h[k],h[m];k=m
+        end
+    end
+    top
+end
+
+function _sdp_merge_by_size!(bags,neighbors,active,limit)
+    for i in eachindex(bags);bags[i]=sort!(unique(bags[i]));end
+    ver=zeros(Int,length(bags));heap=NTuple{5,Int}[]
+    add!(i,j)=begin
+        a,b=minmax(i,j);sz=_sdp_union_size(bags[a],bags[b])
+        sz<=limit && _sdp_heap_push!(heap,(sz,a,b,ver[a],ver[b]))
+    end
+    for i in eachindex(bags),j in neighbors[i];i<j && add!(i,j);end
+    while !isempty(heap)
+        _,i,j,vi,vj=_sdp_heap_pop!(heap)
+        (active[i] && active[j] && ver[i]==vi && ver[j]==vj && j in neighbors[i]) || continue
+        bags[i]=sort!(union(bags[i],bags[j]));ver[i]+=1
+        for k in neighbors[j]
+            delete!(neighbors[k],j)
+            if k!=i;push!(neighbors[k],i);push!(neighbors[i],k);end
+        end
+        delete!(neighbors[i],j);empty!(neighbors[j]);active[j]=false
+        for k in neighbors[i];add!(i,k);end
+    end
+end
+
 # Amalgamate adjacent tree bags. This adds fill products, preserves running
 # intersection and PSD-completion equivalence, and avoids hundreds of tiny cones.
 function _sdp_merge_cliques(cliques,parents,limit;N=nothing,weight=1.0)
@@ -310,14 +366,19 @@ function _sdp_merge_cliques(cliques,parents,limit;N=nothing,weight=1.0)
         p==0 && continue
         push!(neighbors[i],p);push!(neighbors[p],i)
     end
-    while true
-        best=(N===nothing ? Float64(limit+1) : 0.0,0,0)
+    if N===nothing
+        # Size policy: always merge the adjacent pair with the smallest union
+        # (≤ limit). A priority queue with lazily invalidated entries makes this
+        # O(E log E) instead of rescanning every edge per merge (quadratic; 67%
+        # of the build time on 1500+ bus feeders). Ties break by (size, i, j).
+        _sdp_merge_by_size!(bags,neighbors,active,limit)
+    end
+    while N!==nothing
+        best=(0.0,0,0)
         for i in findall(active),j in neighbors[i]
             i<j || continue
             merged=union(bags[i],bags[j])
-            if N===nothing
-                score=Float64(length(merged))
-            else
+            begin
                 r=reduced(merged);r<=limit || continue
                 score=cone_cost(r)-cone_cost(reduced(bags[i]))-cone_cost(reduced(bags[j]))-
                     overlap_cost(intersect(bags[i],bags[j]))
@@ -351,7 +412,7 @@ function _sdp_sparse_moment(model,A,supports,options,diagnostics;scales=ones(siz
     if options.decomposition==:auto && m<=32
         diagnostics[:decomposition]=:dense
         diagnostics[:electrical_residual]=norm(A*N,Inf);diagnostics[:reduced_dimension]=m
-        return _sdp_psd(model,m,options.cone),N
+        return _sdp_psd(model,m,options.cone;bound=_sdp_reduced_bound(model,N)),N
     end
     diagnostics[:decomposition]=:chordal
     cliques,parents=_sdp_cliques(n,supports;
@@ -380,7 +441,7 @@ function _sdp_sparse_moment(model,A,supports,options,diagnostics;scales=ones(siz
         diagnostics[:decomposition]=:dense
         diagnostics[:electrical_residual]=norm(A*N,Inf)
         diagnostics[:reduced_dimension]=m
-        return _sdp_psd(model,m,options.cone),N
+        return _sdp_psd(model,m,options.cone;bound=_sdp_reduced_bound(model,N)),N
     end
     consistency=options.consistency==:auto ? (m<=32 ? :shared : :local) : options.consistency
     diagnostics[:consistency]=consistency
@@ -392,6 +453,7 @@ function _sdp_sparse_moment(model,A,supports,options,diagnostics;scales=ones(siz
     # construction. Only clique restrictions must be PSD. PSD completion gives
     # an equivalent global feasible moment, possibly with different free entries.
     H=@variable(model,[1:m,1:m] in HermitianMatrixSpace())
+    (Mb=_sdp_reduced_bound(model,N))===nothing || _sdp_record_block_box!(model,H,Mb)
     function entry(i,j)
         out=JuMP.GenericAffExpr{ComplexF64,JuMP.VariableRef}(0im)
         for a in 1:m,b in 1:m
@@ -422,6 +484,17 @@ function _sdp_sparse_moment(model,A,supports,options,diagnostics;scales=ones(siz
     diagnostics[:electrical_residual]=norm(A*N,Inf)
     diagnostics[:reduced_dimension]=m
     SDPSparseMoment(n,cliques,grams,parents,entries),Matrix{ComplexF64}(I,n,n)
+end
+
+# |y| bounds from the coordinate magnitudes for z = N y (y = N⁺ z): certification only.
+function _sdp_reduced_bound(model,N)
+    mz=get(model.ext,:sdp_magnitudes,nothing);mz===nothing && return nothing
+    P=pinv(N)
+    [begin
+        t=0.0
+        for k in axes(P,2);c=abs(P[a,k]);c>0 && (t+=c*mz[k]);end
+        t
+     end for a in axes(P,1)]
 end
 
 function _sdp_local_cliques(model,A,N,cliques,parents,selections,supports,
@@ -457,7 +530,8 @@ function _sdp_local_cliques(model,A,N,cliques,parents,selections,supports,
         # of a phase voltage. Normalize local coordinates BEFORE imposing PSD.
         scales=[norm(N[i,:]) for i in selected]
         T=T*Diagonal(scales)
-        H=_sdp_psd(model,r,options.cone)
+        mz=get(model.ext,:sdp_magnitudes,nothing)
+        H=_sdp_psd(model,r,options.cone;bound=mz===nothing ? nothing : [mz[i]/scales[k] for (k,i) in enumerate(selected)])
         # Associate the symbolic congruence as (T*H)*Tᴴ. Expanding every
         # G[i,j] independently costs O(|C|²r²); the factored construction is
         # O(|C|r² + |C|²r) and is algebraically identical.

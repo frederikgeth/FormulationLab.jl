@@ -232,3 +232,72 @@ function _sdp_preprocess_affine!(model; split_complex=false)
     end
     count_before-count_after
 end
+
+"""
+Per-coordinate magnitude bounds `m` (|zₖ| ≤ mₖ for every AC-feasible state z,
+per unit) by triangle-inequality propagation over rows |Σ cₖ zₖ| ≤ M:
+mₖ ≤ (M + Σ_{j≠k} |cⱼ| mⱼ)/|cₖ|. `rows` holds (Dict coordinate=>coefficient, M);
+electrical equations have M = 0; fixed coordinates start at their magnitude.
+Derived bounds are widened for rounding. Used only to certify bounds.
+"""
+function _sdp_magnitude_bounds(n::Int,rows,fixed;passes::Int=50)
+    m=fill(Inf,n)
+    for (k,v) in fixed;k<=n && (m[k]=abs(v)*(1+1e-9)+1e-12);end
+    # Worklist propagation: a row is revisited only when one of its coordinates
+    # tightened (long unreduced chains need many hops; full sweeps were slow).
+    # `passes` caps the work at passes × (number of rows) row visits.
+    users=[Int[] for _ in 1:n]
+    for (r,(row,M)) in enumerate(rows)
+        isfinite(M) || continue
+        for (k,c) in row;(k<=n && !iszero(c)) && push!(users[k],r);end
+    end
+    queue=collect(eachindex(rows));queued=trues(length(rows));head=1;visits=0
+    while head<=length(queue) && visits<passes*length(rows)
+        r=queue[head];head+=1;queued[r]=false;visits+=1
+        row,M=rows[r];isfinite(M) || continue
+        tot=0.0;ninf=0;kinf=0
+        for (j,cj) in row
+            iszero(cj) && continue
+            isfinite(m[j]) ? (tot+=abs(cj)*m[j]) : (ninf+=1;kinf=j)
+        end
+        ninf>1 && continue
+        for (k,ck) in row
+            a=abs(ck);a>0 || continue
+            ninf==1 && k!=kinf && continue
+            rest=M+tot-(isfinite(m[k]) ? a*m[k] : 0.0)
+            cand=(rest/a)*(1+1e-9)+1e-12
+            if cand<m[k]*(1-1e-9)
+                m[k]=cand
+                for r2 in users[k];queued[r2] || (push!(queue,r2);queued[r2]=true);end
+            end
+        end
+        head>4length(rows) && (queue=queue[head:end];head=1)   # bound memory
+    end
+    m
+end
+
+"""Record a certification box for the variables of a PSD block whose rank-one
+entries satisfy |Hₐ_b| ≤ Mₐ M_b (not imposed on the model)."""
+function _sdp_record_block_box!(model,H,M)
+    any(!isfinite,M) && return
+    box=get!(()->Dict{JuMP.VariableRef,NTuple{2,Float64}}(),model.ext,:oa_entry_box)
+    put!(v,lo,hi)=(old=get(box,v,(-Inf,Inf));box[v]=(max(old[1],lo),min(old[2],hi)))
+    if H isa AbstractMatrix{<:JuMP.VariableRef}       # real embedding X (2m×2m)
+        mm=length(M)
+        for p in axes(H,1),q in axes(H,2)
+            a=(p-1)%mm+1;b=(q-1)%mm+1;r=M[a]*M[b]*(1+1e-9)
+            p==q ? put!(H[p,q],0.0,r) : put!(H[p,q],-r,r)
+        end
+    else                                              # small blocks / Hermitian matrix space
+        for a in axes(H,1),b in axes(H,2)
+            r=M[a]*M[b]*(1+1e-9)
+            for part in (real(H[a,b]),imag(H[a,b]))
+                f=part isa JuMP.AffExpr ? part : JuMP.AffExpr(0.0)
+                length(f.terms)==1 && iszero(f.constant) || continue
+                (v,c),=f.terms;bd=r/abs(c)
+                a==b && part===real(H[a,b]) ? put!(v,0.0,bd) : put!(v,-bd,bd)
+            end
+        end
+    end
+end
+
