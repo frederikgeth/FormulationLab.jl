@@ -8,14 +8,19 @@
 
 const _OAINF=(-Inf,Inf)
 
-"""Rotated boxes and magnitude intervals of one channel's voltage and current."""
+"""
+Rotated boxes and magnitude intervals of one channel's voltage and current.
+`θu`, `θi` are the frame the boxes are expressed in (NaN until bound to a build).
+"""
 mutable struct _OAChannelBounds
     u::NTuple{4,Float64}   # (Re lo, Re hi, Im lo, Im hi) of e^{-jθu} u
     i::NTuple{4,Float64}   # same for e^{-jθi} i
     umag::NTuple{2,Float64}
     imag::NTuple{2,Float64}
+    θu::Float64
+    θi::Float64
 end
-_OAChannelBounds()=_OAChannelBounds((-Inf,Inf,-Inf,Inf),(-Inf,Inf,-Inf,Inf),(0.0,Inf),(0.0,Inf))
+_OAChannelBounds()=_OAChannelBounds((-Inf,Inf,-Inf,Inf),(-Inf,Inf,-Inf,Inf),(0.0,Inf),(0.0,Inf),NaN,NaN)
 
 """
     OABounds
@@ -28,6 +33,14 @@ the moment scales of `moment_scaling=:nominal`. `selection` snapshots the
 variable boxes before OBBT; structural choices that depend on the boxes (the
 short-drop pairs of `minor_basis=:drop`) are made on it as well, so OBBT only
 ever adds to the relaxation.
+
+A store is bound to the first build that uses it: `signature` fingerprints the
+exact model's variables and `ivr` options (the meaning of every index), and
+each channel keeps the frame angles its boxes are expressed in. A later build
+with another model or other frames is refused instead of reading the boxes in
+the wrong coordinates. The network data itself is not fingerprinted: reuse a
+store only for the same input. Bounds from OBBT with `obbt_cutoff` hold only
+for points below that cutoff (logged per OBBT stage).
 """
 mutable struct OABounds
     variables::Dict{Int,NTuple{2,Float64}}
@@ -35,10 +48,55 @@ mutable struct OABounds
     log::Vector{NamedTuple}
     nominal::Dict{Int,Float64}
     selection::Union{Nothing,Dict{Int,NTuple{2,Float64}}}
+    signature::Union{Nothing,UInt}
 end
-OABounds()=OABounds(Dict{Int,NTuple{2,Float64}}(),Dict{String,_OAChannelBounds}(),NamedTuple[],Dict{Int,Float64}(),nothing)
+OABounds()=OABounds(Dict{Int,NTuple{2,Float64}}(),Dict{String,_OAChannelBounds}(),NamedTuple[],Dict{Int,Float64}(),nothing,nothing)
 
 _oa_cb(B::OABounds,c::_OAChannel)=get!(_OAChannelBounds,B.channels,c.label)
+
+_oa_sigval(x::Union{Number,Symbol,AbstractString,Nothing})=x
+_oa_sigval(x::AbstractDict)=sort!([string(k)=>_oa_sigval(v) for (k,v) in x];by=first)
+_oa_sigval(x)=repr(x)
+
+"""
+Bind a store to a build, or check that it belongs to it: same variables and
+`ivr` options, and every stored channel box in the frame the build uses.
+"""
+function _oa_bind!(B::OABounds,exact,channels,options)
+    o=options.ivr
+    sig=hash((Any[_oa_sigval(getfield(o,f)) for f in fieldnames(typeof(o))],[JuMP.name(v) for v in JuMP.all_variables(exact.model)]))
+    B.signature===nothing && (B.signature=sig)
+    B.signature==sig || throw(ArgumentError("this OABounds store belongs to a different exact model (other variables or ivr options): its boxes do not apply here"))
+    for c in channels
+        cb=_oa_cb(B,c)
+        isnan(cb.θu) && (cb.θu=c.θu;cb.θi=c.θi)
+        (cb.θu==c.θu && cb.θi==c.θi) || throw(ArgumentError("OABounds channel $(c.label) was boxed in another frame (frames/frame_point changed): its rotated box does not apply here"))
+    end
+    B
+end
+
+"""Channels re-expressed in the frames of the store's boxes (presolve fixes must not move a frame)."""
+function _oa_reframe(channels,B::OABounds)
+    map(channels) do c
+        cb=get(B.channels,c.label,nothing)
+        (cb===nothing || isnan(cb.θu) || (cb.θu==c.θu && cb.θi==c.θi)) && return c
+        _OAChannel(c.label,c.family,c.id,c.k,c.ur,c.ui,c.ir,c.ii,c.s_nom,c.s_box,c.vkey,cb.θu,cb.θi)
+    end
+end
+
+"""
+Number of stored intervals that are empty beyond round-off (`lo > hi`). A
+positive count proves that no AC-feasible point exists (none below the OBBT
+cutoff, if one was used).
+"""
+function _oa_empty(B::OABounds;tol=1e-9)
+    e(lo,hi)=lo>hi+tol*(1+max(abs(lo),abs(hi)))
+    n=count(x->e(x[1],x[2]),values(B.variables))
+    for cb in values(B.channels)
+        n+=e(cb.u[1],cb.u[2])+e(cb.u[3],cb.u[4])+e(cb.i[1],cb.i[2])+e(cb.i[3],cb.i[4])+e(cb.umag...)+e(cb.imag...)
+    end
+    n
+end
 _oa_meet(a::NTuple{2,Float64},b::NTuple{2,Float64})=(max(a[1],b[1]),min(a[2],b[2]))
 _oa_meet(a::NTuple{4,Float64},b::NTuple{4,Float64})=(max(a[1],b[1]),min(a[2],b[2]),max(a[3],b[3]),min(a[4],b[4]))
 

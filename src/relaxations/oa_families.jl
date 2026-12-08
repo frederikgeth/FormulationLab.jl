@@ -360,7 +360,7 @@ function _oa_family_network_rlt!(ctx)
             o=JuMP.constraint_object(c);lo,hi=_oa_set_bounds(o.set)
             lo==hi || continue
             g0=_oa_free(o.func-lo);s0=maximum(abs,values(g0.terms);init=0.0)
-            g=_oa_clean(_oa_canon(L,g0),1e-12s0)
+            g,_=_oa_canon_clean(L,o.func-lo)
             # A row used by the elimination cancels identically: nothing to lift.
             (isempty(g.terms) && abs(g.constant)<=1e-12max(s0,1.0)) && continue
             rowexpr[c]=g
@@ -445,7 +445,7 @@ function _oa_combine_short_rlt!(ctx,lifted,index,rowexpr;lead=0.1)
             v=nothing;av=0.0
             for (u,c) in a.terms;(abs(c)>abs(av) && haskey(b.terms,u)) && (v=u;av=c);end
             v===nothing && continue
-            best=_oa_clean(a-(av/b.terms[v])*b,1e-12*mx(a));bm=mx(best)
+            best=_oa_combine_clean(a,av/b.terms[v],b);bm=mx(best)
             # Only re-basis when the combination really cancels.
             (bm<0.1*mx(a) && bm>0) || continue
             # best = c·lifted[r] + (other rows), c ≠ 0: an elementary row operation.
@@ -454,13 +454,6 @@ function _oa_combine_short_rlt!(ctx,lifted,index,rowexpr;lead=0.1)
     end
     ctx.counts[:network_rlt_combined]=n
     n
-end
-
-"""Drop coefficients at or below `tol` (cancellation round-off)."""
-function _oa_clean(f::JuMP.AffExpr,tol)
-    g=JuMP.AffExpr(abs(f.constant)<=tol ? 0.0 : f.constant)
-    for (v,c) in f.terms;abs(c)>tol && JuMP.add_to_expression!(g,c,v);end
-    g
 end
 
 

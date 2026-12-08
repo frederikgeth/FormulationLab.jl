@@ -37,10 +37,13 @@ strength at a fraction of its cost?*
    (optimization over the current relaxation; optional objective cutoff).
    Each stage only intersects intervals.
 5. **Presolve and numerics before lifting.** Variables whose bound interval
-   collapsed are fixed (snapped to exact zero up to round-off). Variables the
+   collapsed exactly (`lo == hi`) are fixed. A narrow interval is not a point:
+   behind a stiff ground a neutral voltage is 1e-13, not zero. Variables the
    equality rows determine exactly are fixed after a strict sparse-QR test,
    which skips stiff rows. One- and two-term equality rows are eliminated (`aliasing`;
-   `alias_max_terms`/`alias_max_fill` allow deeper sparse elimination). Moments
+   `alias_max_terms`/`alias_max_fill` allow deeper sparse elimination). A
+   coefficient counts as zero only when it is round-off of terms that cancelled,
+   never because it is small next to the rest of its row. Moments
    are formed between representatives only. Lifting proportional coordinates
    makes their minors tight at every feasible point. `moment_scaling` (default `:nominal`) lifts
    ``X_{ab}=s_as_bY_{ab}`` with magnitudes from the bound store. Every cone row is
