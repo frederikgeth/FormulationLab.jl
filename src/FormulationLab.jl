@@ -113,7 +113,7 @@ export IVRNLP, IVRNLPOptions, IVRNLPBuild, IVRNLPResult, IVRNLPInapplicableError
        IVR_PROFILES, ivr_ipopt_options
 export nlp_global_certificate, certify_global_optimality, verified_upper_bound, verified_lower_bound, global_optimality_bracket
 export IVROA, OAOptions, OABounds, IVROABuild, IVROAResult, OA_FAMILIES,
-       build_ivr_oa_opf, solve_ivr_oa_opf, oa_containment_report, oa_safe_bound, oa_model_safe_bound, certified_portfolio, oa_solver_options, oa_exact_grounds, oa_point, oa_bound_summary
+       build_ivr_oa_opf, solve_ivr_oa_opf, oa_containment_report, oa_safe_bound, oa_model_safe_bound, safe_bound_portfolio, oa_solver_options, oa_exact_grounds, oa_point, oa_bound_summary
 export SDPOptions, SDPBuild, SDPResult, SDPInapplicableError, build_sdp_opf, solve_sdp_opf
 export BMOPFInput, read_bmopf, SolveStatus, solve_status, solve_diagnostics
 export kron_reduce_bmopf, reduce_bmopf_neutrals, kron_reduce_neutrals

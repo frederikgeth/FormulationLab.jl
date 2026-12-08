@@ -415,7 +415,7 @@ Keywords of `solve_sdp_opf` (both methods):
 | `repair_solver_options` | `()` | options for that LP solver |
 | `repair_threshold` | `0.0` | repair only when the bound trails the dual objective by more than this fraction |
 
-`certified_portfolio(input, optimizer; s_base, methods=(:ivrsdp, :ivroa), ...)`
+`safe_bound_portfolio(input, optimizer; s_base, methods=(:ivrsdp, :ivroa), ...)`
 solves IVRSDP and IVROA and returns `(; bound, best, results)` with the larger
 of their safe bounds (same evidence level; the name predates the "safe bound"
 terminology). A method that throws contributes `-Inf`, its message in
