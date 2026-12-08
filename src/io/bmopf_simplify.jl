@@ -215,8 +215,8 @@ end
 
 function _merge_series_lines!(net; series_merge_policy=:allow_approximate,
                               allow_drop_bus_constraints=false)
-    series_merge_policy in (:exact, :allow_approximate, :off) ||
-        throw(ArgumentError("series_merge_policy must be :exact, :allow_approximate, or :off"))
+    series_merge_policy in (:exact, :exact_circuit, :allow_approximate, :off) ||
+        throw(ArgumentError("series_merge_policy must be :exact, :exact_circuit, :allow_approximate, or :off"))
     series_merge_policy == :off && return net
     warned_buses = Set{String}()  # suppress duplicate warnings across iterations
     changed = true
@@ -295,7 +295,10 @@ function _merge_series_lines!(net; series_merge_policy=:allow_approximate,
                 haskey(get(lcs, get(l, "linecode", ""), Dict()), "s_max")
             has_pi = _line_has_shunt(net, l1) || _line_has_shunt(net, l2)
             drop_bounds = !isempty(constrained_fields)
-            reason = if has_pi && series_merge_policy == :exact
+            # :exact_circuit keeps the circuit exact (no π shunts) but, with
+            # allow_drop_bus_constraints, drops intermediate bus bounds: a
+            # relaxation, so lower bounds on the reduced model remain valid.
+            reason = if has_pi && series_merge_policy in (:exact, :exact_circuit)
                 "PI_SHUNT_PRESENT"
             elseif (drop_bounds && (!allow_drop_bus_constraints || series_merge_policy == :exact)) ||
                    has_power_or_angle_limit(l1) || has_power_or_angle_limit(l2)
@@ -431,7 +434,14 @@ function _merge_series_lines!(net; series_merge_policy=:allow_approximate,
                     "bus", bus_id, "Series merge skipped: inline shunt overrides are unsupported.")
                 continue
             end
-            if has_pi || drop_bounds
+            if series_merge_policy == :exact_circuit && drop_bounds && !has_pi
+                _simlog!(net, "merge_series_lines", "BUS_CONSTRAINT_RELAXED", "info",
+                    "bus", bus_id,
+                    "Exact series merge; intermediate bus constraints dropped (relaxation).",
+                    detail=Dict("lines" => [l1_id, l2_id], "removed_bus" => bus_id, "surviving_line" => l1_id,
+                        "exact_circuit" => true,
+                        "dropped_bus_constraints" => Dict(k => deepcopy(bus_obj[k]) for k in constrained_fields)))
+            elseif has_pi || drop_bounds
                 _simlog!(net, "merge_series_lines", "SERIES_MERGE_APPROXIMATE", "warning",
                     "bus", bus_id,
                     "Approximate series merge: terminal equations or intermediate constraints change; error is not quantified.",
