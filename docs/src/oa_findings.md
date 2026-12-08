@@ -1,21 +1,100 @@
-# IVROA and certificates: findings log (December 2026)
+# IVROA and safe bounds: findings log (December 2026)
 
-Dated record of the experiments behind the IVROA defaults, the certified
-IVRSDP bounds and the post-solve bracket (findings 1–55). Read the method
-pages first (`oa.md`, `certificates.md`). This log is kept verbatim, so it
-mentions options that were later removed (`homogenize`,
-`merge_duplicate_rows`, `small_scale_ratio`, `rlt_presolve`,
-`oa_interior_probe`, `oa_implicit_equalities`), and scripts that were
-consolidated into `examples/oa/global_bracket.jl` (`nlp_safe_certificate.jl`,
-`reduced_certificate.jl`, `verified_upper_bound.jl`). Their code is in the
-history of frederikgeth/FormulationLab.jl#17. The panel result JSON files cited
-by name are kept in that history too, not in the repository. Evidence levels
-follow the convention of `certificates.md`: no result here is fully verified.
+Dated record of the experiments behind the IVROA defaults, the IVRSDP safe
+bounds and the post-solve bracket (findings 1–55). Read the method pages first
+(`oa.md`, `certificates.md`). The finding bodies are kept as written, with a few
+later cross-references marked in findings 42, 43, 45, 46 and 49 (e.g. "see
+finding 48", "under-converged: … finding 51"). They therefore use words the
+project no longer uses: read them through the errata below.
 
+## Errata and reading guide (added 2026-12-08)
+
+**Terminology.** The log says "certified", "certificate", "rigorous" and
+"verified" where the evidence is weaker. The project now uses three levels:
+*numerical* (plain floating point); *rounding-aware* (a-priori rounding error
+terms, with named unverified steps); *fully verified* (the whole chain:
+rounding, box, network-to-model mapping and a verified upper bound). No result
+in this log is fully verified.
+
+- **Conic bounds, findings 7–41.** Every "certified bound", "certified gap",
+  "certifies x%", "certification loss" and "certified portfolio" for IVROA or
+  IVRSDP means the *safe bound* (`oa_safe_bound` / `oa_model_safe_bound`,
+  weak duality with projected multipliers over a box). At the time it was
+  numerical: plain floating point, no rounding control, and boxes from the
+  bound pipeline that were not verified. Today it is a safe bound with
+  a-priori rounding error terms; box provenance and mapping are still not
+  verified. "Certified OBBT" (e.g. findings 13, 25) means each
+  tightened box comes from a safe bound of the OBBT subproblem, at the same
+  level. Every "gap" is against the local Ipopt objective, an unverified
+  candidate.
+- **Findings 42–46: "certified globally optimal", "rigorous", "certified gap".**
+  Corrected by finding 48: the NLP-multiplier bound is a rounding-aware lower
+  bound (not verified: QR-coordinate residual, assembly cancellation, box),
+  compared with an unverified candidate, and the `:exact_circuit` reduction
+  is not bit-exact. Findings 52–53 later add an upper bound verified relative
+  to the stored JuMP model, which brackets the optimum; the lower bound stays
+  rounding-aware.
+- **Finding 44:** the title "Sparse NLP-multiplier certificate" and the
+  "certified gap %" table read as "rounding-aware lower bound vs unverified
+  candidate, gap %" (finding 48).
+- **Finding 47:** the candidate contribution "a rounding-safe certified lower
+  bound with verified margins" is not supported: by finding 48 the margins are
+  rounding-aware, not verified (finding 48 names findings 42–46; it applies
+  to 47 as well). The other candidate contributions stand as stated, pending a
+  literature review.
+- **Finding 50:** "pair cuts add nothing" is withdrawn. Finding 51 shows the
+  3.04% starting point was under-converged (true diagonal optimum 1.03%), so
+  the effect of pair cuts is unresolved.
+- **Finding 52:** the heading's "rigorous objective bound" means an objective
+  bound verified relative to the stored JuMP model (a-priori IEEE error
+  bounds; mapping and implementation not verified), as its own "Evidence
+  level" bullet says. Its last bullet's "certificate of global optimality" is
+  a bracket from a verified-relative upper bound and a rounding-aware lower
+  bound, not a certificate.
+- **Finding 55:** "verified LB" (`verified_lower_bound`, to be renamed
+  `augmented_lagrangian_lower_bound`) is verified except for its box, which
+  comes from IVROA's bound pipeline; it is not fully verified.
+- **Findings 37 vs 39/41:** "IVRSDP is tighter than IVROA on every case"
+  (finding 37) compares solver dual objectives. With safe bounds, IVROA is
+  tighter on 13_4 in every scenario and on 8_2 base (findings 39, 41).
+  IVRSDP wins 45 of 54 comparisons in finding 39 and 46 of 54 in finding 41
+  (the later count).
+
+**Stale settings.**
+
+- Findings 1–29 used ENWL data with unlimited DER reactive power. EN 50549-1
+  limits (pf 0.9, `BENCH_Q_PF=0.9`) apply from finding 30 on; finding 30's
+  table shows both.
+- Panels before finding 40 used Ipopt's default tolerances, so their upper
+  bounds are optimistic by up to about 1e-5 relative; the small negative
+  safe-bound gaps of finding 39 came from this (finding 40).
+- Findings 44–46 also report unreduced ENWL originals (309–7023 buses). Those
+  files carry data artefacts and are no longer benchmarked; benchmarks use the
+  reduced feeders only.
+- Configuration names refer to `examples/oa/oa_configs.jl`. The OAOptions
+  defaults changed on 2026-12-07 (commit acba080); the file now pins each
+  name's knobs to their values at the time (see its header).
+
+**Removed code.** The log mentions options that were later removed
+(`homogenize`, `merge_duplicate_rows`, `small_scale_ratio`, `rlt_presolve`,
+`cone_slacks` of `oa_implicit_equalities` (finding 19), and the
+interior / facial-reduction diagnostics `oa_interior_probe` and
+`oa_implicit_equalities`)
+and scripts that were removed or consolidated into
+`examples/oa/global_bracket.jl`: `nlp_lagrangian_certificate.jl` (finding 42),
+`nlp_safe_certificate.jl` (findings 43–44), `reduced_certificate.jl` (finding
+45), `verified_upper_bound.jl` (the script; the function remains), and
+`facial_probe.jl`, `compare_row_merging.jl`, `obbt_probe.jl`. Their code, and
+the panel result files cited by name (`oa_panel_*`, `sdp_panel_*`), are in the
+history of branch `local-oa-relaxation` (frederikgeth/FormulationLab.jl#17),
+not in the repository.
+
+## Log
 
 Measured on small ENWL feeders (5–140 buses, minimum source import, DER at
 zero cost) and the four-wire `linivr_case` fixtures, against the local
-`IVRNLP` optimum. See the panel results in `examples/oa/results/`.
+`IVRNLP` optimum. The panel result files are in the history of branch
+`local-oa-relaxation` (see above).
 
 1. **Device-local relaxation on an exact linear network does not work on its
    own.** With the circuit exact in ``x`` and only device products lifted,
