@@ -144,3 +144,39 @@ are numerical estimates, not bounds. Voltage-dependent load laws (ZIP, exponenti
 constant current) are refused. The default exact options (no linear
 elimination) are assumed by `:network_rlt`. Rows eliminated by the exact
 compiler are skipped.
+
+## Experiments
+
+`examples/oa/oa_configs.jl` names configurations, each with the option knobs
+of its date pinned explicitly (the file header lists the knob history);
+`examples/oa/run_oa_panel.jl` and `examples/oa/run_sdp_panel.jl` run a manifest
+of cases (reduced ENWL feeders, the 907-bus lvtestcase) against the local
+`IVRNLP` solution (Ipopt, not verified); `examples/oa/global_bracket.jl` runs
+the post-solve bracket. Manifest paths are written as `${BMOPF_DATA}/...`
+(default `~/Documents/GitHub/BMOPFDraftData`) and `${DTC_DATA}/...` (default
+`~/Documents/GitHub/DistributionTestCases.jl/src/data`); set these variables to
+your checkouts. MosekTools is loaded only for `/mosek` configurations.
+
+Stress scenarios come from `prepare_case` in `examples/benchmark_nlp_soc.jl`:
+`BENCH_LOAD_SCALE`, `BENCH_DER_SCALE` (generator `p_min`/`p_max` only),
+`BENCH_IMAX_SCALE`, and `BENCH_Q_PF` (default 0.9: EN 50549-1 reactive limits
+on DERs without Q limits; `0` = unlimited Q). Results committed under
+`examples/results/` before December 2026, and findings 1–29 of the
+[findings log](oa_findings.md), used unlimited DER Q: reproduce them with
+`BENCH_Q_PF=0`. See `examples/README_nlp_soc_experiments.md`.
+
+```sh
+export BMOPF_DATA=~/Documents/GitHub/BMOPFDraftData
+# The current default configuration (line PSD, regularised Clarabel):
+julia --project=test/integration examples/oa/run_oa_panel.jl \
+    examples/oa/manifest_enwl_small.json /tmp/panel.json \
+    default+linecone+psd/nominal/drop/rltcomb/clarreg 150
+julia --project=test/integration examples/oa/run_sdp_panel.jl \
+    examples/oa/manifest_enwl_small.json /tmp/sdp.json 150
+# Safe-bound gaps, failed/skipped cases, and wins (largest safe bound per case):
+python3 examples/oa/summarize_oa_panel.py /tmp/panel.json /tmp/sdp.json /tmp/panel.md
+DS=2 julia --project=test/integration examples/oa/global_bracket.jl network_2_Feeder_4
+```
+
+An empty configuration argument (`""`) runs `OA_DEFAULT_PANEL`, the
+ablation panel of findings 1–6 (mostly Mosek configurations).

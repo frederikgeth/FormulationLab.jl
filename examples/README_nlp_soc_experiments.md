@@ -9,6 +9,28 @@ adjusted to your checkout locations.
 julia --project=test/integration examples/benchmark_nlp_soc.jl examples/results/nlp_soc_panel_manifest.json examples/results/nlp_soc_panel_2026-09-11.json
 ```
 
+## Case preparation knobs (`prepare_case`)
+
+`prepare_case` in `examples/benchmark_nlp_soc.jl` (also used by the IVROA,
+IVRSDP and bracket runners in `examples/oa/`) reads these environment variables:
+
+- `BENCH_Q_PF` (default `0.9`): DERs without `q_min`/`q_max`/`s_max` get
+  `|q| ≤ p_max·tan(acos pf)` (EN 50549-1, as BMOPFTools' `augment_case`).
+  Must lie in `[0, 1]`; `0` disables the rule (unlimited DER reactive power).
+  **The default changed in December 2026.** Results committed under
+  `examples/results/` before then, and IVROA findings 1–29, used unlimited DER
+  Q. Reproduce them with `BENCH_Q_PF=0`.
+- `BENCH_LOAD_SCALE` (default `1`): scales load `p_nom` and `q_nom`.
+- `BENCH_DER_SCALE` (default `1`): scales `generator` `p_min` and `p_max` only.
+  It does not scale `s_max` or explicit `q_min`/`q_max`, and does not touch
+  `ibr` devices. The `BENCH_Q_PF` rule is applied afterwards, so the derived Q
+  limits follow the scaled `p_max`.
+- `BENCH_IMAX_SCALE` (default `1`): scales every line and linecode `i_max`.
+
+The returned `s_base` is a third of the larger of total load `|S|` and total
+generator `p_max` (at least 1000 VA), computed after the scaling, so it also
+changes with `BENCH_LOAD_SCALE` and `BENCH_DER_SCALE`.
+
 This broad runner checkpoints each completed stage and applies **solver**
 time limits. It now routes SOC cases above 140 buses to the bounded runner
 instead of attempting unbounded construction. The recorded run was interrupted during the 178-bus SOC build once
