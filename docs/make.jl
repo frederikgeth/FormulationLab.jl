@@ -5,7 +5,10 @@ makedocs(;
     sitename="FormulationLab.jl",
     authors="Frederik Geth",
     format=Documenter.HTML(prettyurls=get(ENV,"CI","false")=="true",
-                           edit_link="main", size_threshold_warn=150*1024),
+                           edit_link="main", size_threshold_warn=150*1024,
+                           # Each nav entry is rendered on every page; tutorial_exact_ivr
+                           # is ~200 KiB, so the default 200 KiB hard limit left no headroom.
+                           size_threshold=250*1024),
     checkdocs=:none, # The public API is growing; referenced docs and links stay strict.
     pages=[
         "Home"=>"index.md",
