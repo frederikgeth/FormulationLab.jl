@@ -12,6 +12,8 @@
 #  3. Krawczyk test on X = x̃_D ± r: with C ≈ J_D(x̃)⁻¹,
 #     K(X) = x̃ − C F(x̃) + (I − C J(X))(X − x̃) ⊂ int X  ⇒  F has a unique zero in X.
 #     F is quadratic, so J(X) is enclosed by J(x̃) plus Σ|aᵢⱼ| rⱼ per entry.
+#     C is the dense inverse; for large models a norm-based contraction test
+#     (verified σmin from a sparse Cholesky of J̃ᵀJ̃) replaces it.
 #  4. Every quadratic inequality and the objective are bounded over X by
 #     f(x̃) + |∇f(x̃)|ᵀr + Σ|aᵢⱼ| rᵢ rⱼ, which is exact for quadratics.
 #  5. If an inequality fails (an active limit with no slack), the inequalities
@@ -92,7 +94,7 @@ end
 
 """
     verified_upper_bound(build::IVRNLPBuild; solver_options=(), margins=(0.0,1e-9,1e-8,1e-7,1e-6),
-                         max_dense=12000, newton_iterations=10) -> NamedTuple
+                         max_dense=12000, newton_iterations=10, krawczyk=:auto) -> NamedTuple
 
 Prove that an exactly feasible point of the stored IVRNLP model exists next to
 the current (solved) candidate, and return a rigorous upper bound on its
@@ -104,8 +106,14 @@ candidate, clamped into their bounds; Newton-refine the dependent variables;
 run a Krawczyk existence test with a-priori rounding-error bounds; bound every
 quadratic inequality and the objective over the resulting box. If an inequality
 has no slack, re-solve with the inequalities shifted inward by each `margins`
-value δ (relative to max(1,|rhs|)) and retry. The dense Krawczyk matrix limits
-the dependent dimension to `max_dense`.
+value δ (relative to max(1,|rhs|)) and retry.
+
+`krawczyk=:sparse` uses a norm-based contraction test: a verified lower bound
+on σmin of the (power-of-two scaled) Jacobian from a sparse Cholesky of J̃ᵀJ̃, and
+the Lipschitz constant of the quadratic Jacobian (no dense matrix);
+`:dense` uses an explicit inverse (O(n³), limited to `max_dense` dependent
+variables); `:auto` (default) tries sparse, then dense if it fails and fits.
+The result's `krawczyk` field says which one succeeded.
 
 Fields: `verified` (true only if every step succeeded), `status`
 (`:verified`, `:not_square`, `:too_large`, `:krawczyk_failed`,
@@ -116,10 +124,13 @@ inequalities and the box), `margin` (δ used), `newton_residual`,
 `n_dependent`, `assumptions`, `seconds`.
 
 `verified=true` is relative to the JuMP model as stored (see `assumptions`):
-the network-to-model mapping is not verified.
+the network-to-model mapping is not verified. If the inward-shift fallback runs,
+the build's model is modified and restored, so its solution is dropped:
+re-solve it before reading values or duals.
 """
 function verified_upper_bound(build::IVRNLPBuild;solver_options=(),margins=(0.0,1e-9,1e-8,1e-7,1e-6),
-        max_dense::Int=12000,newton_iterations::Int=10)
+        max_dense::Int=12000,newton_iterations::Int=10,krawczyk::Symbol=:auto)
+    krawczyk in (:auto,:sparse,:dense) || throw(ArgumentError("krawczyk must be :auto, :sparse or :dense"))
     t0=time();m=build.model
     JuMP.has_values(m) || throw(ArgumentError("solve the IVRNLP build first"))
     JuMP.objective_sense(m)==JuMP.MOI.MIN_SENSE || throw(ArgumentError("expected a minimisation objective"))
@@ -147,33 +158,34 @@ function verified_upper_bound(build::IVRNLPBuild;solver_options=(),margins=(0.0,
                  "implementation not independently audited"]
     base=(candidate=cand,n_dependent=nD,assumptions)
     fail(st;kw...)=merge(base,(verified=false,status=st,upper_bound=Inf,upper_bound_model=Inf,radius=NaN,min_slack=NaN,
-        margin=NaN,newton_residual=NaN,seconds=time()-t0),(;kw...))
+        margin=NaN,newton_residual=NaN,krawczyk=:none,seconds=time()-t0),(;kw...))
     nD==length(eqs) || return fail(:not_square)
-    nD<=max_dense || return fail(:too_large)
-    last=fail(:solve_failed)
+    krawczyk==:dense && nD>max_dense && return fail(:too_large)
+    last=fail(:solve_failed);xs=[JuMP.value(v) for v in allv]
     for δ in margins
         if δ>0
             for r in ineqs
                 JuMP.constraint_object(r.ref).set isa JuMP.MOI.Interval && continue
                 JuMP.set_normalized_rhs(r.ref,r.rhs-r.sense*δ*max(1.0,abs(r.rhs)))
             end
-            for v in allv;JuMP.is_fixed(v) || JuMP.set_start_value(v,JuMP.value(v));end
+            for (i,v) in enumerate(allv);JuMP.is_fixed(v) || JuMP.set_start_value(v,xs[i]);end   # warm start from the last solution read
             ok=try solve_ivr_nlp_opf(build;solver_options).solve.optimal catch;false end
+            ok && (xs=[JuMP.value(v) for v in allv])   # read before restoring: modifying the model drops its solution
             for r in ineqs   # restore the original limits exactly
                 JuMP.constraint_object(r.ref).set isa JuMP.MOI.Interval || JuMP.set_normalized_rhs(r.ref,r.rhs)
             end
             ok || continue
         end
-        res=_vub_attempt(m,allv,ctrl,D,posD,eqs,ineqs,obj,newton_iterations)
+        res=_vub_attempt(xs,allv,ctrl,D,posD,eqs,ineqs,obj,newton_iterations,krawczyk,max_dense)
         last=merge(base,res,(margin=δ,upper_bound=res.verified ? _vroundup(res.upper_bound_model*scale,0.0) : Inf,seconds=time()-t0))
         last.verified && return last
     end
     last
 end
 
-function _vub_attempt(m,allv,ctrl,D,posD,eqs,ineqs,obj,iters)
+function _vub_attempt(xs,allv,ctrl,D,posD,eqs,ineqs,obj,iters,krawczyk,max_dense)
     N=length(allv);nD=length(D)
-    x=[JuMP.value(v) for v in allv]
+    x=copy(xs)
     for i in ctrl
         v=allv[i]
         if JuMP.is_fixed(v);x[i]=JuMP.fix_value(v);continue;end
@@ -198,29 +210,112 @@ function _vub_attempt(m,allv,ctrl,D,posD,eqs,ineqs,obj,iters)
     end
     Fe=[_vvalue(r,x)[2] for r in eqs]
     Js,Jerr=jac(x);Jerr=_vup.(Jerr,8)
-    Jm=Matrix(Js);C=try inv(Jm) catch;return (verified=false,status=:krawczyk_failed,upper_bound_model=Inf,radius=NaN,min_slack=NaN,newton_residual=best) end
-    aC=abs.(C)
-    B=I-C*Jm;Bub=abs.(B).+_vγ(nD+2).*(aC*abs.(Jm));for i in 1:nD;Bub[i,i]+=_vγ(nD+2);end
-    Bub=_vup.(Bub,nD+4)
-    CF=_vup.(abs.(C*Fv).+_vγ(nD+2).*(aC*abs.(Fv)).+aC*Fe,2nD+4)
     rad=zeros(N)
-    function Rr(r)
-        rad[D]=r
-        jr=Jerr*r.+[2*_vquadrad(e,rad) for e in eqs]          # (|J(X) − J(x̃)| + rounding) r
-        _vup.(Bub*r.+aC*_vup.(jr,nD+4),2nD+4)
+    jvar(r)=(rad[D]=r;[2*_vquadrad(e,rad) for e in eqs])   # Σ_j |J(X) − J(x̃)|_kj r_j
+    ok,r,used=false,fill(NaN,nD),:none
+    if krawczyk in (:sparse,:auto)
+        ok,r=_vub_krawczyk_sparse(Js,Jerr,Fv,Fe,eqs,posD);used=:sparse
     end
-    r=10 .*CF.+floatmin();ok=false
-    for _ in 1:20
-        s=CF.+Rr(r)
-        if all(s.<r);ok=true;break end
-        r=2 .*s.+1e-300
+    if !ok && (krawczyk==:dense || (krawczyk==:auto && nD<=max_dense))
+        ok,r=_vub_krawczyk_dense(Js,Jerr,Fv,Fe,jvar);used=:dense
     end
-    ok || return (verified=false,status=:krawczyk_failed,upper_bound_model=Inf,radius=maximum(r),min_slack=NaN,newton_residual=best)
+    ok || return (verified=false,status=:krawczyk_failed,upper_bound_model=Inf,radius=maximum(r),min_slack=NaN,newton_residual=best,krawczyk=used)
     rad.=0;rad[D]=r
     worst=-Inf
     for e in ineqs;worst=max(worst,_vsup(e,x,rad;sgn=Float64(e.sense)));end
     # D-variable bounds: none by construction (bounded variables are controls).
     ub=_vsup(obj,x,rad)
     worst<=0 || return (verified=false,status=:inequality_violated,upper_bound_model=Inf,radius=maximum(r),min_slack=-worst,newton_residual=best)
-    (verified=true,status=:verified,upper_bound_model=ub,radius=maximum(r),min_slack=-worst,newton_residual=best)
+    (verified=true,status=:verified,upper_bound_model=ub,radius=maximum(r),min_slack=-worst,newton_residual=best,krawczyk=used)
+end
+
+# Krawczyk iteration: find r with CF + R(r) < r componentwise (ε-inflation).
+function _vub_krawczyk_iterate(CF,R)
+    r=10 .*CF.+floatmin()
+    for _ in 1:20
+        s=CF.+R(r)
+        all(isfinite,s) || return false,s
+        all(s.<r) && return true,r
+        r=2 .*s.+1e-300
+    end
+    false,r
+end
+
+# Dense: C = fl(J⁻¹), |I − CJ| via γ_n|C||J|.
+function _vub_krawczyk_dense(Js,Jerr,Fv,Fe,jvar)
+    nD=size(Js,1);Jm=Matrix(Js)
+    C=try inv(Jm) catch;return false,fill(Inf,nD) end
+    aC=abs.(C)
+    B=I-C*Jm;Bub=abs.(B).+_vγ(nD+2).*(aC*abs.(Jm));for i in 1:nD;Bub[i,i]+=_vγ(nD+2);end
+    Bub=_vup.(Bub,nD+4)
+    CF=_vup.(abs.(C*Fv).+_vγ(nD+2).*(aC*abs.(Fv)).+aC*Fe,2nD+4)
+    R(r)=_vup.(Bub*r.+aC*_vup.(Jerr*r.+jvar(r),nD+4),2nD+4)
+    _vub_krawczyk_iterate(CF,R)
+end
+
+# Sparse: norm-based contraction (Newton–Kantorovich type) without forming any inverse.
+# Scale exactly by powers of two, z = Dc⁻¹x_D, F̃ = Dr·F, J̃ = Dr·J·Dc. With β ≥ ‖J̃(x̃)⁻¹‖₂
+# and L ≥ the Lipschitz constant of J̃ (F quadratic: J̃(z) − J̃(z') = [Dr_k Dc Q_k Dc (z − z')]_k,
+# so L = √Σ_k Dr_k²‖Dc Q_k Dc‖_F²), the map z ↦ z − J̃(z̃)⁻¹F̃(z) sends the ball B(z̃, ρ)
+# into itself and contracts if β‖F̃(z̃)‖ + βLρ² < ρ (Banach fixed point): F has a unique
+# zero with |x_i − x̃_i| ≤ Dc_i ρ. β comes from a verified lower bound on λmin(J̃ᵀJ̃):
+# a floating-point Cholesky of fl(J̃ᵀJ̃) − cI that succeeds gives
+# λmin ≥ c − γ_{k+1}‖L‖_F² − (error of forming J̃ᵀJ̃) − (shift rounding)
+# (Demmel's backward error bound; cf. Rump, BIT 46 (2006) 433–452), and
+# σmin(J̃ exact) ≥ σmin(J̃ float) − ‖J̃err‖₂.
+_vnorm2ub(M)=sqrt(_vup(opnorm(M,1),1)*_vup(opnorm(M,Inf),1))*(1+4_VU)    # ‖M‖₂ ≤ √(‖M‖₁‖M‖∞)
+function _vub_krawczyk_sparse(Js,Jerr,Fv,Fe,eqs,posD)
+    nD=size(Js,1);bad=(false,fill(Inf,nD))
+    rowmax=zeros(nD);for (i,j,v) in zip(SparseArrays.findnz(Js)...);rowmax[i]=max(rowmax[i],abs(v));end
+    any(iszero,rowmax) && return bad
+    dr=[exp2(-exponent(v)) for v in rowmax]
+    Jr=SparseArrays.Diagonal(dr)*Js
+    colmax=zeros(nD);for (i,j,v) in zip(SparseArrays.findnz(Jr)...);colmax[j]=max(colmax[j],abs(v));end
+    any(iszero,colmax) && return bad
+    dc=[exp2(-exponent(v)) for v in colmax]
+    Jt=Jr*SparseArrays.Diagonal(dc);Jte=SparseArrays.Diagonal(dr)*Jerr*SparseArrays.Diagonal(dc)   # exact (powers of two)
+    # λmin estimate of J̃ᵀJ̃ by inverse iteration with the sparse LU
+    Fl=try lu(Jt;check=false) catch;return bad end
+    issuccess(Fl) || return bad
+    v=ones(nD)./sqrt(nD);μ=0.0
+    for _ in 1:30
+        w=Fl\(transpose(Fl)\v);nw=norm(w);nw>0 && isfinite(nw) || return bad
+        μ=1/nw;v=w./nw
+    end
+    A=SparseArrays.sparse(transpose(Jt)*Jt)
+    aJ=abs.(Jt)
+    errA=_vγ(nD+2)*_vnorm2ub(SparseArrays.sparse(transpose(aJ)*aJ))
+    dmax=maximum(abs,SparseArrays.diag(A))
+    c=0.5*μ;λlb=-Inf
+    for _ in 1:12
+        As=A-c*I
+        C=try cholesky(Symmetric(As);check=false) catch;nothing end
+        if C!==nothing && issuccess(C)
+            Lf=SparseArrays.sparse(C.L);k=maximum(diff(SparseArrays.getcolptr(SparseArrays.sparse(transpose(Lf)))))
+            fro2=_vup(sum(abs2,SparseArrays.nonzeros(Lf)),SparseArrays.nnz(Lf))
+            λlb=c-_vup(_vγ(k+1)*fro2+errA+4_VU*(dmax+c),4)
+            λlb>0 && break
+        end
+        c/=4
+    end
+    λlb>0 || return bad
+    σ=sqrt(λlb)*(1-4_VU)-_vnorm2ub(Jte)
+    σ>0 || return bad
+    β=(1/σ)*(1+4_VU)
+    nF=sqrt(_vup(sum(abs2,dr.*_vup.(abs.(Fv).+Fe,2)),nD))*(1+4_VU)
+    L2=0.0
+    for (k,e) in enumerate(eqs)
+        s2=0.0
+        for t in eachindex(e.qa)
+            i,j=posD[e.qi[t]],posD[e.qj[t]];(i==0 || j==0) && continue
+            a=e.qa[t]*dc[i]*dc[j]
+            s2+=i==j ? 4a^2 : 2a^2
+        end
+        L2+=dr[k]^2*s2
+    end
+    Lc=sqrt(_vup(L2,sum(e->length(e.qa),eqs)+1))*(1+4_VU)
+    ρ=2*β*nF*(1+4_VU)
+    lhs=_vup(β*nF+β*Lc*ρ^2,3)
+    lhs<ρ || return bad
+    true,_vup.(dc.*ρ,1)
 end

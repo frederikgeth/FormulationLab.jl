@@ -348,7 +348,15 @@ end
         @test isapprox(u.upper_bound,u.candidate;rtol=1e-8)              # a feasible point next to the candidate
         c=nlp_global_certificate(ex)
         @test c.lower_bound<=u.upper_bound                                # LB ≤ OPT ≤ UB
-        @test verified_upper_bound(ex;max_dense=10).status==:too_large
+        @test verified_upper_bound(ex;max_dense=10,krawczyk=:dense).status==:too_large
+        us=verified_upper_bound(ex;krawczyk=:sparse);ud=verified_upper_bound(ex;krawczyk=:dense)
+        @test us.verified && us.krawczyk==:sparse && ud.verified && ud.krawczyk==:dense
+        @test isapprox(us.upper_bound,ud.upper_bound;rtol=1e-10)         # sparse LU preconditioner, same point
+        @test_throws ArgumentError verified_upper_bound(ex;krawczyk=:bad)
+        # Inward-shift fallback path (re-solve with limits shifted, then restore exactly).
+        uf=verified_upper_bound(ex;solver_options=tight,margins=(1e-7,))
+        @test uf.verified && uf.margin==1e-7 && uf.upper_bound>=ud.upper_bound-1e-6*abs(ud.upper_bound)
+        @test !JuMP.has_values(ex.model)                                  # model was modified and restored
     end
 end
 

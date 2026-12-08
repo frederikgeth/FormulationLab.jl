@@ -1632,6 +1632,42 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
       (dense Krawczyk, 93 s on 8_2), so a sparse Krawczyk is now the main
       speed item.
 
+54. **Sparse existence test: the verified UB now takes ≤ 1.1 s on every reduced
+    ENWL feeder and on the 907-bus lvtestcase (10,994 dependent variables).
+    8_2 drops from 95 s to 0.8 s.** (`verified_upper_bound(...; krawczyk=:sparse)`,
+    the first choice under the default `:auto`.)
+    - **First attempt: failed.** Use the sparse LU implicitly as the Krawczyk
+      preconditioner and bound |(LU)⁻¹| by comparison matrices M(U)⁻¹M(L)⁻¹
+      (Higham Thm 8.12). UMFPACK's fill and cancellation make that bound grow
+      exponentially: on 5_6 the bound on |CF| is already 0.05 (dense: 1e-13), and the
+      iteration diverges to Inf.
+    - **Norm-based contraction (works).** Scale exactly by powers of two,
+      J̃ = Dr J Dc. A sparse Cholesky of fl(J̃ᵀJ̃) − cI that succeeds gives
+      λmin(J̃ᵀJ̃) ≥ c − γ_{k+1}‖L‖_F² − (error of forming J̃ᵀJ̃) − (shift
+      rounding) (Demmel's backward error; cf. Rump, BIT 2006). Hence
+      β ≥ ‖J̃⁻¹‖₂, after subtracting ‖J̃err‖₂. F is quadratic, so the Jacobian
+      is Lipschitz with L = √Σ_k Dr_k²‖Dc Q_k Dc‖_F². If 4β²L‖F̃‖ < 1, the
+      simplified Newton map contracts the ball of radius ρ = 2β‖F̃‖ (Banach), so
+      a unique zero has |x_i − x̃_i| ≤ Dc_i ρ. c comes from 30 steps of inverse
+      iteration with the LU. No dense matrix is formed.
+    - **Results** (sparse only):
+      | case | n_dep | radius | time (dense) |
+      |---|---|---|---|
+      | 12 reduced base feeders | 76–9358 | 1e-12 – 1.1e-10 | ≤ 0.8 s (≤ 95 s) |
+      | lvtestcase t500 / t1000 | 10994 | 1.2e-10 / 1.3e-10 | 1.1 / 0.4 s (–) |
+      | 2_4 DER ×2 | 4134 | 6.4e-11 | 1.5 s, fallback δ = 1e-9 |
+      | 8_2 DER ×2 | 9358 | 1.9e-10 | 5.8 s, fallback δ = 1e-8 |
+      The norm bound gives radii 10–400× larger than dense Krawczyk, still far
+      below the slack of inactive limits. On the stress cases it exceeds the
+      thin slack of the active limits (7e-12 – 7e-11), so the inward-shift
+      fallback runs. That costs a warm re-solve and raises the UB by about
+      1e-9 – 6e-9 relative. The [LB, UB] gaps of findings 52–53 are unchanged
+      to 3 digits.
+    - **Bug found and fixed.** The fallback re-read `JuMP.value` after
+      restoring the limits, which drops the solution (`OptimizeNotCalled`).
+      Values are now captured before the restore. After a fallback the build's
+      model has no solution and must be re-solved (documented, tested).
+
 ## Cones and solvers
 
 `cones=:auto` uses rotated cones and PSD blocks with a conic solver (Clarabel).

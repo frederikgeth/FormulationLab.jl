@@ -132,6 +132,13 @@ Details: `docs/src/oa.md`, findings 1–40; results in `examples/oa/results/`.
 
 ## Log
 
+- 2026-12-08: Sparse verified UB (finding 54): the comparison-matrix LU
+  Krawczyk diverges (exponential overestimation), but a norm-based contraction
+  test works (verified σmin from a sparse Cholesky of J̃ᵀJ̃, quadratic Lipschitz
+  constant). The UB takes ≤ 1.1 s on all reduced ENWL feeders and the 907-bus
+  lvtestcase (8_2: 95 s → 0.8 s). On DER ×2 the inward-shift fallback runs
+  (δ 1e-9 / 1e-8); a fallback bug was found and fixed. Next: verify the
+  network-to-model mapping; a tighter LB on negative-curvature cases.
 - 2026-12-08: `global_optimality_bracket` (finding 53): verified UB plus
   multiplier LB, escalating to IVRSDP's safe LB only when needed. It closes
   15/17 reduced ENWL cases (base and DER ×2) to ≤ 1.7e-5%. 2_4 / 8_2 DER ×2
