@@ -1,0 +1,395 @@
+# Bound store and bound pipeline for the outer approximation.
+#
+# Bounds are keyed by stable identities (variable index, channel label), so a
+# store survives rebuilding the model and can be reused across experiments.
+# Every stage only intersects intervals: each is valid for every AC-feasible
+# point of the exact model (OBBT with a cutoff is valid for every point whose
+# objective does not exceed that cutoff).
+
+const _OAINF=(-Inf,Inf)
+
+"""Rotated boxes and magnitude intervals of one channel's voltage and current."""
+mutable struct _OAChannelBounds
+    u::NTuple{4,Float64}   # (Re lo, Re hi, Im lo, Im hi) of e^{-jθu} u
+    i::NTuple{4,Float64}   # same for e^{-jθi} i
+    umag::NTuple{2,Float64}
+    imag::NTuple{2,Float64}
+end
+_OAChannelBounds()=_OAChannelBounds((-Inf,Inf,-Inf,Inf),(-Inf,Inf,-Inf,Inf),(0.0,Inf),(0.0,Inf))
+
+"""
+    OABounds
+
+Reusable bound store: free-variable intervals (by JuMP index) and per-channel
+rotated boxes/magnitudes (by channel label). `log` records each stage.
+`nominal` holds each variable's magnitude after the declared stage (equipment
+ratings and voltage limits in per-unit); it never changes afterwards and sets
+the moment scales of `moment_scaling=:nominal`. `selection` snapshots the
+variable boxes before OBBT; structural choices that depend on the boxes (the
+short-drop pairs of `minor_basis=:drop`) are made on it as well, so OBBT only
+ever adds to the relaxation.
+"""
+mutable struct OABounds
+    variables::Dict{Int,NTuple{2,Float64}}
+    channels::Dict{String,_OAChannelBounds}
+    log::Vector{NamedTuple}
+    nominal::Dict{Int,Float64}
+    selection::Union{Nothing,Dict{Int,NTuple{2,Float64}}}
+end
+OABounds()=OABounds(Dict{Int,NTuple{2,Float64}}(),Dict{String,_OAChannelBounds}(),NamedTuple[],Dict{Int,Float64}(),nothing)
+
+_oa_cb(B::OABounds,c::_OAChannel)=get!(_OAChannelBounds,B.channels,c.label)
+_oa_meet(a::NTuple{2,Float64},b::NTuple{2,Float64})=(max(a[1],b[1]),min(a[2],b[2]))
+_oa_meet(a::NTuple{4,Float64},b::NTuple{4,Float64})=(max(a[1],b[1]),min(a[2],b[2]),max(a[3],b[3]),min(a[4],b[4]))
+
+function _oa_varbound(B::OABounds,v::JuMP.VariableRef)
+    _oa_fixed(v) && return (_oa_fixval(v),_oa_fixval(v))
+    get(B.variables,_oa_key(v),_OAINF)
+end
+function _oa_setvar!(B::OABounds,v::JuMP.VariableRef,lo,hi)
+    _oa_fixed(v) && return false
+    old=get(B.variables,_oa_key(v),_OAINF)
+    new=(max(old[1],lo),min(old[2],hi))
+    tol=1e-9
+    better(n,o,dir)=isfinite(n) && (!isfinite(o) || dir*(n-o)>tol*(1+abs(o)))
+    changed=better(new[1],old[1],1) || better(new[2],old[2],-1)
+    changed && (B.variables[_oa_key(v)]=new)
+    changed
+end
+
+"""Interval of a real affine form under the variable boxes."""
+function _oa_interval(f::JuMP.AffExpr,B::OABounds)
+    lo=hi=f.constant
+    for (v,c) in f.terms
+        iszero(c) && continue
+        l,u=_oa_varbound(B,v)
+        if c>0;lo+=c*l;hi+=c*u else lo+=c*u;hi+=c*l end
+    end
+    (lo,hi)
+end
+
+"""Polar sector (mlo,mhi,αlo,αhi) of a rotated box intersected with a magnitude interval."""
+function _oa_polar(box::NTuple{4,Float64},mag::NTuple{2,Float64})
+    a,b,c,d=box
+    (a>0 && isfinite(b) && isfinite(c) && isfinite(d)) || return nothing
+    αlo=atan(c,c<0 ? a : b);αhi=atan(d,d>0 ? a : b)
+    mlo=max(mag[1],hypot(a,min(abs(c),abs(d))*(c*d>0)))
+    mhi=min(mag[2],hypot(b,max(abs(c),abs(d))))
+    mlo<=mhi || return nothing
+    (mlo,mhi,αlo,αhi)
+end
+
+"""Bounding box of an annular sector with |α| < π/2."""
+function _oa_sector_box(mlo,mhi,αlo,αhi)
+    rlo=mlo*min(cos(αlo),cos(αhi))
+    rhi=mhi*(αlo<=0<=αhi ? 1.0 : max(cos(αlo),cos(αhi)))
+    ilo=min(mlo*sin(αlo),mhi*sin(αlo))
+    ihi=max(mlo*sin(αhi),mhi*sin(αhi))
+    (rlo,rhi,ilo,ihi)
+end
+
+# --------------------------------------------------------------------------
+# Declared bounds
+# --------------------------------------------------------------------------
+
+function _oa_quadratic_constraints(model)
+    out=Any[]
+    for (F,S) in JuMP.list_of_constraint_types(model)
+        F==JuMP.QuadExpr || continue
+        for c in JuMP.all_constraints(model,F,S)
+            push!(out,(c,JuMP.constraint_object(c)))
+        end
+    end
+    out
+end
+_oa_set_bounds(s::JuMP.MOI.LessThan)=(-Inf,s.upper)
+_oa_set_bounds(s::JuMP.MOI.GreaterThan)=(s.lower,Inf)
+_oa_set_bounds(s::JuMP.MOI.EqualTo)=(s.value,s.value)
+_oa_set_bounds(s::JuMP.MOI.Interval)=(s.lower,s.upper)
+
+function _oa_magnitude_quad(re,im)
+    q=JuMP.QuadExpr();fr=_oa_free(re);fi=_oa_free(im)
+    (isempty(fr.terms) && isempty(fi.terms)) && return nothing
+    # Only homogeneous forms match a declared |map|^2 row directly.
+    (iszero(fr.constant) && iszero(fi.constant)) || return nothing
+    for f in (fr,fi),(a,ca) in f.terms,(b,cb) in f.terms
+        JuMP.add_to_expression!(q,ca*cb,a,b)
+    end
+    q
+end
+
+"""Model variable boxes, diagonal convex quadratics and matched magnitude rows."""
+function _oa_declared!(B::OABounds,build::IVRNLPBuild,channels)
+    model=build.model;n=0
+    for v in JuMP.all_variables(model)
+        _oa_fixed(v) && continue
+        lo=JuMP.has_lower_bound(v) ? JuMP.lower_bound(v) : -Inf
+        hi=JuMP.has_upper_bound(v) ? JuMP.upper_bound(v) : Inf
+        n+=_oa_setvar!(B,v,lo,hi)
+    end
+    magnitudes=Dict{Any,Vector{Tuple{NTuple{2,Float64},Float64}}}()
+    for (_,obj) in _oa_quadratic_constraints(model)
+        quad,aff=_oa_split_quad(obj.func)
+        isempty(aff.terms) || continue
+        lo,hi=_oa_set_bounds(obj.set);lo-=aff.constant;hi-=aff.constant
+        key,lead=_oa_quad_key(quad)
+        key===nothing && continue
+        push!(get!(magnitudes,key,Tuple{NTuple{2,Float64},Float64}[]),((lo,hi),lead))
+        # Diagonal positive quadratic with upper bound: per-variable box.
+        if isfinite(hi) && all(p->p.a==p.b,keys(quad.terms)) && all(>(0),values(quad.terms))
+            for (p,c) in quad.terms
+                r=sqrt(max(hi,0.0)/c);n+=_oa_setvar!(B,p.a,-r,r)
+            end
+        end
+    end
+    matched=0
+    for c in channels
+        cb=_oa_cb(B,c)
+        for (re,im,field) in ((c.ur,c.ui,:umag),(c.ir,c.ii,:imag))
+            re===nothing && continue
+            q=_oa_magnitude_quad(re,im);q===nothing && continue
+            key,lead=_oa_quad_key(q)
+            for ((lo,hi),lc) in get(magnitudes,key,())
+                s=lead/lc;l,h=s>0 ? (lo*s,hi*s) : (hi*s,lo*s)
+                m=(sqrt(max(l,0.0)),h<0 ? 0.0 : sqrt(h))
+                setfield!(cb,field,_oa_meet(getfield(cb,field),m));matched+=1
+            end
+        end
+    end
+    # Nominal magnitudes: recorded once, from the first declared stage.
+    if isempty(B.nominal)
+        for (k,(lo,hi)) in B.variables
+            m=max(abs(lo),abs(hi));isfinite(m) && (B.nominal[k]=m)
+        end
+    end
+    push!(B.log,(;stage=:declared,variable_tightenings=n,matched_magnitudes=matched))
+    B
+end
+
+# --------------------------------------------------------------------------
+# Feasibility-based propagation: linear rows, channel boxes, device laws
+# --------------------------------------------------------------------------
+
+struct _OARow
+    terms::Vector{Tuple{JuMP.VariableRef,Float64}}
+    lo::Float64
+    hi::Float64
+end
+
+function _oa_row(f::JuMP.AffExpr,lo,hi)
+    g=_oa_free(f)
+    _OARow([(v,c) for (v,c) in g.terms if !iszero(c)],lo-g.constant,hi-g.constant)
+end
+
+"""Affine model rows (equalities and inequalities) over original variables."""
+function _oa_linear_rows(model)
+    rows=_OARow[]
+    for (F,S) in JuMP.list_of_constraint_types(model)
+        F==JuMP.AffExpr || continue
+        for c in JuMP.all_constraints(model,F,S)
+            o=JuMP.constraint_object(c);lo,hi=_oa_set_bounds(o.set)
+            r=_oa_row(o.func,lo,hi);isempty(r.terms) || push!(rows,r)
+        end
+    end
+    rows
+end
+
+"""One FBBT sweep over `rows`; returns the number of tightened variable bounds."""
+function _oa_fbbt_sweep!(B::OABounds,rows)
+    count=0
+    for r in rows
+        smin=smax=0.0;ninf_min=ninf_max=0
+        mins=Vector{Float64}(undef,length(r.terms));maxs=similar(mins)
+        for (k,(v,a)) in enumerate(r.terms)
+            l,u=_oa_varbound(B,v)
+            mn,mx=a>0 ? (a*l,a*u) : (a*u,a*l)
+            mins[k]=mn;maxs[k]=mx
+            isfinite(mn) ? (smin+=mn) : (ninf_min+=1)
+            isfinite(mx) ? (smax+=mx) : (ninf_max+=1)
+        end
+        (ninf_min>1 && ninf_max>1) && continue
+        for (k,(v,a)) in enumerate(r.terms)
+            # Bounds on the sum of all other terms.
+            omin=isfinite(mins[k]) ? (ninf_min==0 ? smin-mins[k] : -Inf) : (ninf_min==1 ? smin : -Inf)
+            omax=isfinite(maxs[k]) ? (ninf_max==0 ? smax-maxs[k] : Inf) : (ninf_max==1 ? smax : Inf)
+            # a x in [lo - omax, hi - omin]
+            tlo=r.lo-omax;thi=r.hi-omin
+            lo,hi=a>0 ? (tlo/a,thi/a) : (thi/a,tlo/a)
+            (isfinite(lo) || isfinite(hi)) || continue
+            count+=_oa_setvar!(B,v,lo,hi)
+        end
+    end
+    count
+end
+
+"""Rows bounding each channel's rotated coordinates by its stored box."""
+function _oa_channel_rows(B::OABounds,channels)
+    rows=_OARow[]
+    for c in channels
+        cb=_oa_cb(B,c)
+        forms=_oa_is_power(c) ? ((_oa_rotated_u(c),cb.u),(_oa_rotated_i(c),cb.i)) : ((_oa_rotated_u(c),cb.u),)
+        for ((re,im),box) in forms
+            isfinite(box[1]) || isfinite(box[2]) ? push!(rows,_oa_row(re,box[1],box[2])) : nothing
+            isfinite(box[3]) || isfinite(box[4]) ? push!(rows,_oa_row(im,box[3],box[4])) : nothing
+        end
+    end
+    filter(r->!isempty(r.terms),rows)
+end
+
+"""Intersect each channel's boxes with interval images and magnitude caps."""
+function _oa_channel_intervals!(B::OABounds,channels)
+    for c in channels
+        cb=_oa_cb(B,c)
+        re,im=_oa_rotated_u(c)
+        cb.u=_oa_meet(cb.u,(_oa_interval(re,B)...,_oa_interval(im,B)...))
+        m=cb.umag[2];cb.u=_oa_meet(cb.u,(-m,m,-m,m))
+        cb.u[1]>0 && (cb.umag=(max(cb.umag[1],cb.u[1]),cb.umag[2]))
+        _oa_is_power(c) || continue
+        re,im=_oa_rotated_i(c)
+        cb.i=_oa_meet(cb.i,(_oa_interval(re,B)...,_oa_interval(im,B)...))
+        m=cb.imag[2];cb.i=_oa_meet(cb.i,(-m,m,-m,m))
+    end
+end
+
+"""Share voltage boxes between channels with the same voltage map and frame."""
+function _oa_unify!(B::OABounds,channels)
+    groups=Dict{Any,Vector{_OAChannel}}()
+    for c in channels;push!(get!(groups,(c.vkey,round(c.θu;digits=12)),_OAChannel[]),c);end
+    for g in values(groups)
+        length(g)>1 || continue
+        u=(-Inf,Inf,-Inf,Inf);m=(0.0,Inf)
+        for c in g;cb=_oa_cb(B,c);u=_oa_meet(u,cb.u);m=_oa_meet(m,cb.umag);end
+        for c in g;cb=_oa_cb(B,c);cb.u=u;cb.umag=m;end
+    end
+end
+
+"""Device laws: constant power fixes |i|=|s|/|u| and ∠i=∠u-∠s; boxes cap |i|."""
+function _oa_device_laws!(B::OABounds,channels)
+    n=0
+    for c in channels
+        _oa_is_power(c) || continue
+        cb=_oa_cb(B,c)
+        pol=_oa_polar(cb.u,cb.umag)
+        if c.s_nom!==nothing && abs(c.s_nom)>0
+            s=abs(c.s_nom)
+            if pol!==nothing
+                mlo,mhi,αlo,αhi=pol
+                # θi = θu - ∠s, so the relative current angle equals the relative voltage angle.
+                δ=rem2pi(c.θu-angle(c.s_nom)-c.θi,RoundNearest)
+                if -π/2<αlo+δ && αhi+δ<π/2
+                    cb.i=_oa_meet(cb.i,_oa_sector_box(s/mhi,s/mlo,αlo+δ,αhi+δ))
+                end
+                cb.imag=_oa_meet(cb.imag,(s/mhi,s/mlo));n+=1
+            elseif cb.umag[1]>0
+                cb.imag=_oa_meet(cb.imag,(s/cb.umag[2],s/cb.umag[1]));n+=1
+            end
+        elseif c.s_nom!==nothing
+            cb.i=(0.0,0.0,0.0,0.0);cb.imag=(0.0,0.0);n+=1
+        elseif c.s_box!==nothing && cb.umag[1]>0
+            p1,p2,q1,q2=c.s_box
+            smax=hypot(max(abs(p1),abs(p2)),max(abs(q1),abs(q2)))
+            isfinite(smax) && (cb.imag=_oa_meet(cb.imag,(0.0,smax/cb.umag[1]));n+=1)
+            # Rotated current box from the P/Q box and the voltage sector:
+            # e^{-jθi} i = conj(s) e^{jβ}/|u|, β = α + θu − θi (α the voltage angle
+            # in its rotated frame), so Re = (p cosβ + q sinβ)/|u| and
+            # Im = (p sinβ − q cosβ)/|u|, enclosed by interval arithmetic.
+            if pol!==nothing && all(isfinite,c.s_box)
+                mlo,mhi,αlo,αhi=pol
+                δ=rem2pi(c.θu-c.θi,RoundNearest);βlo,βhi=αlo+δ,αhi+δ
+                if -π/2<βlo && βhi<π/2 && mlo>0
+                    co=(min(cos(βlo),cos(βhi)),βlo<=0<=βhi ? 1.0 : max(cos(βlo),cos(βhi)))
+                    si=(sin(βlo),sin(βhi))
+                    re=_oa_iadd(_oa_imul((p1,p2),co),_oa_imul((q1,q2),si))
+                    im=_oa_iadd(_oa_imul((p1,p2),si),_oa_imul((-q2,-q1),co))
+                    re=_oa_imul(re,(1/mhi,1/mlo));im=_oa_imul(im,(1/mhi,1/mlo))
+                    w(x)=(x[1]-1e-9*(1+abs(x[1])),x[2]+1e-9*(1+abs(x[2])))  # rounding
+                    re,im=w(re),w(im)
+                    cb.i=_oa_meet(cb.i,(re[1],re[2],im[1],im[2]))
+                end
+            end
+        end
+        m=cb.imag[2];cb.i=_oa_meet(cb.i,(-m,m,-m,m))
+    end
+    n
+end
+
+_oa_imul(a::NTuple{2,Float64},b::NTuple{2,Float64})=extrema((a[1]*b[1],a[1]*b[2],a[2]*b[1],a[2]*b[2]))
+_oa_iadd(a::NTuple{2,Float64},b::NTuple{2,Float64})=(a[1]+b[1],a[2]+b[2])
+
+"""Single-variable term of an affine form, if it has exactly one and no constant."""
+function _oa_single(f)
+    f===nothing && return nothing
+    g=_oa_free(f);t=[(v,c) for (v,c) in g.terms if !iszero(c)]
+    (length(t)==1 && iszero(g.constant)) ? t[1] : nothing
+end
+
+"""
+Magnitude caps on channels that are single complex coordinates: |u| ≤ m gives
+|Re u|, |Im u| ≤ m directly. (A rotated box row has two unbounded terms, so FBBT
+alone cannot transfer it to the raw coordinates.)
+"""
+function _oa_channel_coordinate_caps!(B::OABounds,channels)
+    n=0
+    for c in channels
+        cb=_oa_cb(B,c)
+        for (re,im,m) in ((c.ur,c.ui,cb.umag[2]),(c.ir,c.ii,cb.imag[2]))
+            (re===nothing || !isfinite(m)) && continue
+            for f in (re,im)
+                t=_oa_single(f);t===nothing && continue
+                v,a=t;n+=_oa_setvar!(B,v,-m/abs(a),m/abs(a))
+            end
+        end
+    end
+    n
+end
+
+"""Box generator dispatch variables by |p|, |q| ≤ |u||i| from channel magnitudes."""
+function _oa_generator_caps!(B::OABounds,build::IVRNLPBuild,channels)
+    n=0
+    for c in channels
+        c.family==:generator || continue
+        cb=_oa_cb(B,c);smax=cb.umag[2]*cb.imag[2]
+        isfinite(smax) || continue
+        g=get(build.generator_variables,c.id,nothing);g===nothing && continue
+        r=g.power_base/build.electrical.sb
+        n+=_oa_setvar!(B,g.p[c.k],-smax/r,smax/r);n+=_oa_setvar!(B,g.q[c.k],-smax/r,smax/r)
+    end
+    n
+end
+
+"""Alternate channel images, device laws and FBBT for `passes` rounds."""
+function _oa_propagate!(B::OABounds,build::IVRNLPBuild,channels;passes=3,sweeps=30)
+    rows=_oa_linear_rows(build.model);total=0;laws=0
+    for _ in 1:passes
+        _oa_channel_intervals!(B,channels);_oa_unify!(B,channels)
+        laws+=_oa_device_laws!(B,channels)
+        caps=_oa_channel_coordinate_caps!(B,channels)
+        all_rows=vcat(rows,_oa_channel_rows(B,channels))
+        changed=0
+        for _ in 1:sweeps
+            k=_oa_fbbt_sweep!(B,all_rows);changed+=k
+            k==0 && break
+        end
+        total+=changed+caps
+        changed+caps==0 && break
+    end
+    _oa_channel_intervals!(B,channels);_oa_unify!(B,channels)
+    total+=_oa_generator_caps!(B,build,channels)
+    push!(B.log,(;stage=:propagate,variable_tightenings=total,law_updates=laws,rows=length(rows)))
+    B
+end
+
+"""Summary widths of the channel boxes (diagnostic)."""
+function oa_bound_summary(B::OABounds,channels)
+    angle_widths=Float64[];current_widths=Float64[];voltage_widths=Float64[];unbounded=0
+    for c in channels
+        cb=_oa_cb(B,c);pol=_oa_polar(cb.u,cb.umag)
+        if pol===nothing;unbounded+=1 else push!(angle_widths,rad2deg(pol[4]-pol[3]));push!(voltage_widths,pol[2]-pol[1]) end
+        _oa_is_power(c) && push!(current_widths,max(cb.i[2]-cb.i[1],cb.i[4]-cb.i[3]))
+    end
+    med(x)=isempty(x) ? NaN : sort(x)[cld(length(x),2)]
+    (;channels=length(channels),sectorless=unbounded,
+      median_angle_width_deg=med(angle_widths),max_angle_width_deg=isempty(angle_widths) ? NaN : maximum(angle_widths),
+      median_magnitude_width=med(voltage_widths),median_current_box_width=med(filter(isfinite,current_widths)),
+      unbounded_current_boxes=count(!isfinite,current_widths))
+end
