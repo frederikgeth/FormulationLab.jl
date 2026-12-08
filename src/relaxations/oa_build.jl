@@ -7,11 +7,12 @@ Configuration of the exact-network outer approximation (`IVROA`).
 
 The defaults are the best tested setup (findings 19–32): network RLT, drop-basis
 minors, rotated McCormick, power cones on every power channel including line
-terminals, and certified 5×5 PSD blocks on line terminals; nominal moment scales,
-row conditioning and re-based RLT rows. Solve it with Clarabel and
-`oa_solver_options(:clarabel)` (tighter regularisation), which certifies far better
-than Mosek once PSD blocks are present. With a solver without PSD support
-`:local_psd` is skipped.
+terminals, and 5×5 PSD blocks on line terminals (with projected multipliers in
+the safe bound); nominal moment scales, row conditioning and re-based RLT rows.
+Solve it with Clarabel and `oa_solver_options(:clarabel)` (tighter
+regularisation), whose safe bounds are far tighter than Mosek's once PSD blocks
+are present. With an optimizer that does not support PSD constraints
+`:local_psd` is skipped (counted as `families[:local_psd_skipped_nopsd]`).
 
 The exact IVR model (`ivr`, an `IVRNLPOptions`) supplies variables, linear
 circuit rows, objective and physical limits unchanged. Every nonconvex
@@ -23,6 +24,19 @@ from independent switches:
   - `:network_rlt` lifted circuit consistency (KCL × voltages, rows × own
     currents); `kcl_multipliers` = `:bus` or `:terminal`, `row_multipliers` =
     `:support` (all row coordinates) or `:currents`
+  - `:rlt` factor McCormick/RLT on rotated channel coordinates
+  - `:power_cone` per-channel `|s|² ≤ |u|²|i|²`; with `power_cone_xlink`
+    (default `true`) also `w ≥ |u(x)|²` and `l ≥ |i(x)|²`, coupling the
+    lifted magnitudes to the coordinates
+  - `:cp_secant` constant-power chord `l ≤ |s|²/w`
+  - `:sector` annular-sector hull cuts (chord, wedge, lifted magnitude secant)
+  - `:complex_minor` complex 2×2 minors over complex coordinate pairs
+  - `:minor` real pairwise minors over lifted products (weaker, larger)
+  - `:local_psd` per-channel 5×5 moment PSD (optimizers with PSD support only)
+  - `:mccormick` monomial McCormick on every lifted product
+- `margin` (≥ 0): relative widening `margin·(1 + |b|)` of every box bound `b`
+  that a family turns into a row (McCormick, secants, sectors) and of every
+  OBBT bound (default `1e-7`)
 - `fix_zero_variables`: fix variables whose bound interval has collapsed exactly
   (`lo == hi`), and those the equality rows determine
 - `moment_scaling`: lift `X_ab = s_a s_b Y_ab`. `:bounds` (or `true`) takes
@@ -46,41 +60,50 @@ from independent switches:
   a short voltage drop with box bound `δ` (an equivalent cone, so the same
   relaxation, but with an O(1) interior margin instead of O(δ²))
 - `aliasing`: lift only representatives after sparse affine elimination of
-  equality rows with at most `alias_max_terms` terms (fill capped by
-  `alias_max_fill`); removes cones that are tight at every feasible point
-  - `:rlt` factor McCormick/RLT on rotated channel coordinates
-  - `:power_cone` per-channel `|s|² ≤ |u|²|i|²`
-  - `:cp_secant` constant-power chord `l ≤ |s|²/w`
-  - `:sector` annular-sector hull cuts (chord, wedge, lifted magnitude secant)
-  - `:complex_minor` complex 2×2 minors over complex coordinate pairs
-  - `:minor` real pairwise minors over lifted products (weaker, larger)
-  - `:local_psd` per-channel 5×5 moment PSD (conic solvers only)
-  - `:mccormick` monomial McCormick on every lifted product
-- `bounds`: ordered stages from `(:declared, :propagate, :obbt)`
+  equality rows with at most `alias_max_terms` (≥ 1) terms (fill capped by
+  `alias_max_fill` ≥ 1); removes cones that are tight at every feasible point
+- `bounds`: the set of bound stages to run, from `(:declared, :propagate,
+  :obbt)`. The order given is ignored: stages always run declared → propagate
+  → obbt (with propagation again after each OBBT round when `:propagate` is in
+  the set)
+- `propagation_passes`, `fbbt_sweeps`: rounds of the propagation stage (channel
+  images, device laws, coordinate caps, then up to `fbbt_sweeps` FBBT sweeps
+  over the linear rows per pass); it stops early at a fixed point. Derived
+  endpoints are widened by a-priori rounding-error terms (see `oa_bounds.jl`)
 - `frames`: channel reference angles, `:start` (exact model start point),
-  `:point` (`frame_point`, variable index => value), or `:none`
-- `power_channels`: device families whose products are treated as channels;
-  add `:limits` for lifted equipment-power limits
+  `:point` (`frame_point`, variable index => value, must be non-empty), or `:none`
+- `power_channels`: device families whose products are treated as channels
+  (`:load`, `:generator`, `:voltage_source`, `:ibr`, `:ibr_internal`,
+  `:line_from`, `:line_to`, and transformer/switch port families whose names
+  start with `transformer_` or `switch_`); add `:limits` for lifted
+  equipment-power limits
 - `obbt_targets`: `:voltage`, `:current`, or `:all` channel coordinates
 - `obbt_cutoff`: objective upper bound (model units) for optimality-based
-  tightening; `nothing` gives feasibility-based OBBT only. Every OBBT bound is
-  certified (safe bound of the subproblem), but with Mosek a cutoff row left
-  the subproblem duals so inaccurate that no bound improved on ENWL feeders
-- `obbt_threads`: Julia threads solving OBBT subproblems in parallel (each
-  with its own model; start Julia with `-t N`)
+  tightening; `nothing` gives feasibility-based OBBT only. Requires
+  `obbt_scope=:global`: a local submodel does not contain the objective's
+  variables, so the cutoff row cannot be posed there (the combination is
+  rejected rather than silently ignored). Every OBBT bound is the safe bound
+  of its subproblem, but with Mosek a cutoff row left the subproblem duals so
+  inaccurate that no bound improved on ENWL feeders
+- `obbt_time_limit` (> 0): wall-clock seconds per OBBT round (default `Inf`);
+  subproblems not started within it are skipped and keep their old bounds
+- `obbt_threads` (≥ 1): Julia threads solving OBBT subproblems in parallel
+  (each with its own model; start Julia with `-t N`)
+- `obbt_rounds` (≥ 0): OBBT rounds (each followed by propagation)
 - `obbt_families`: families of the relaxation solved by OBBT (`nothing`: the
   same as `families`); a cheaper relaxation can tighten boxes for a stronger one
 - `obbt_scope`: `:global` solves every OBBT subproblem over the whole
   relaxation; `:local` over the rows within `obbt_depth` hops of the target in
   the variable–row graph (at most `obbt_max_rows`), with the current boxes of
-  the variables they touch. Still certified; far cheaper on large feeders,
+  the variables they touch. Still valid (dropping rows only relaxes; each bound
+  is the submodel's safe bound); far cheaper on large feeders,
   and meant to be iterated (`obbt_rounds`). `:auto` picks `:global` (one
   round) when the OBBT relaxation has at most `obbt_auto_rows` rows, else
   `:local` (`obbt_rounds` rounds)
 - `obbt_rank`: target order. `:width` (widest box first) or `:dual`: before
   each OBBT round the full relaxation is solved once (`obbt_solver_options`),
   and each target is ranked by the duals of the McCormick rows built from its
-  box (Σ |y|·max|coefficient|, times the box width). That solve's certified
+  box (Σ |y|·max|coefficient|, times the box width). That solve's safe
   bound is logged (`stage=:rank`, `bound` in model units).
 - `obbt_fraction`: the share of targets (highest rank first) that OBBT
   bounds in each round; with `obbt_rank=:dual`, targets whose box rows carry
@@ -89,12 +112,14 @@ from independent switches:
   `obbt_solver_options`)
 - `psd_channels`: channel families that get a `:local_psd` block (default
   line terminals: they carry the strength; load blocks made the solve
-  ill-posed on lightly loaded cases, finding 32)
+  ill-posed on lightly loaded cases, finding 32); names as in
+  `power_channels`, with `:limit` for limit channels
 - `obbt_rerank`: re-solve and re-rank before every round (`false`: rank once,
   before the first round)
 - `cones`: `:auto` (conic if the optimizer supports cones, else `:smooth`),
-  `:conic`, `:smooth` (ε-smoothed convex rows, `cone_smoothing`, still an
+  `:conic`, `:smooth` (ε-smoothed convex rows, `cone_smoothing` ≥ 0, still an
   outer approximation) or `:quadratic` (Σt² ≤ wl rows, degenerate at apexes)
+- `moment_scale_floor` must be positive and `row_clean_tol` lie in (0, 1)
 """
 Base.@kwdef struct OAOptions
     ivr::IVRNLPOptions=IVRNLPOptions(lifting=:powers,ground_scaling=:voltage)
@@ -155,8 +180,31 @@ function _oa_check(o::OAOptions)
     o.rlt_basis in (:plain,:combine) || throw(ArgumentError("unknown rlt_basis :$(o.rlt_basis)"))
     o.row_conditioning in (:none,:clean,:clean_equilibrate) || throw(ArgumentError("unknown row_conditioning :$(o.row_conditioning)"))
     o.ivr.lifting==:off && throw(ArgumentError("IVROA requires power lifting (ivr lifting != :off) to keep limits quadratic"))
+    o.margin>=0 || throw(ArgumentError("margin must be nonnegative"))
+    o.moment_scale_floor>0 || throw(ArgumentError("moment_scale_floor must be positive"))
+    0<o.row_clean_tol<1 || throw(ArgumentError("row_clean_tol must lie in (0, 1)"))
+    o.obbt_rounds>=0 || throw(ArgumentError("obbt_rounds must be nonnegative"))
+    o.obbt_threads>=1 || throw(ArgumentError("obbt_threads must be at least 1"))
+    o.obbt_time_limit>0 || throw(ArgumentError("obbt_time_limit must be positive"))
+    (o.alias_max_terms>=1 && o.alias_max_fill>=1) || throw(ArgumentError("alias_max_terms and alias_max_fill must be at least 1"))
+    o.cone_smoothing>=0 || throw(ArgumentError("cone_smoothing must be nonnegative"))
+    (o.propagation_passes>=0 && o.fbbt_sweeps>=0) || throw(ArgumentError("propagation_passes and fbbt_sweeps must be nonnegative"))
+    for f in o.power_channels;_oa_valid_channel_family(f) || throw(ArgumentError("unknown power channel family :$f"));end
+    for f in o.psd_channels;(f==:limit || _oa_valid_channel_family(f)) || throw(ArgumentError("unknown PSD channel family :$f"));end
+    o.kcl_multipliers in (:bus,:terminal) || throw(ArgumentError("unknown kcl_multipliers :$(o.kcl_multipliers)"))
+    o.row_multipliers in (:support,:currents) || throw(ArgumentError("unknown row_multipliers :$(o.row_multipliers)"))
+    (o.frames==:point && isempty(o.frame_point)) && throw(ArgumentError("frames=:point requires a non-empty frame_point"))
+    # The cutoff row lives in the global relaxation; a local submodel lacks the
+    # objective's variables (`obbt_scope=:auto` may choose local).
+    (o.obbt_cutoff!==nothing && o.obbt_scope!=:global) &&
+        throw(ArgumentError("obbt_cutoff requires obbt_scope=:global (local OBBT submodels cannot carry the objective cutoff)"))
     o
 end
+
+const _OA_CHANNEL_FAMILIES=(:load,:generator,:voltage_source,:ibr,:ibr_internal,:line_from,:line_to,:limits)
+# Transformer and switch port families are named by the electrical stamps
+# (e.g. :transformer_from, :transformer_coil_to, :switch_from).
+_oa_valid_channel_family(f::Symbol)=f in _OA_CHANNEL_FAMILIES || startswith(string(f),"transformer_") || startswith(string(f),"switch_")
 
 """
     IVROA(; families, bounds, frames, ..., ivr_kwargs...)
@@ -205,6 +253,18 @@ function _oa_conic(cones,optimizer)
     optimizer===nothing && return false
     opt=JuMP.MOI.instantiate(optimizer;with_bridge_type=Float64)
     JuMP.MOI.supports_constraint(opt,JuMP.MOI.VectorAffineFunction{Float64},JuMP.MOI.RotatedSecondOrderCone)
+end
+
+"""
+Whether `:local_psd` blocks can be posed: a conic model whose optimizer
+supports PSD constraints (with bridges). Without an optimizer (`cones=:conic`
+model built for later use) the blocks are kept.
+"""
+function _oa_psd(conic::Bool,optimizer)
+    conic || return false
+    optimizer===nothing && return true
+    opt=JuMP.MOI.instantiate(optimizer;with_bridge_type=Float64)
+    JuMP.MOI.supports_constraint(opt,JuMP.MOI.VectorAffineFunction{Float64},JuMP.MOI.PositiveSemidefiniteConeTriangle)
 end
 
 """Replace nonconvex quadratic rows of `model` by lifted linear rows."""
@@ -269,7 +329,8 @@ function _oa_assemble(input,optimizer,options::OAOptions,B::OABounds;conic::Bool
         # Nearly collapsed intervals: verify exact determinacy by the linear rows.
         cand=[JuMP.VariableRef(model,JuMP.MOI.VariableIndex(k)) for (k,(lo,hi)) in B.variables
               if isfinite(lo) && isfinite(hi) && 0<=hi-lo<=1e-6*(1+max(abs(lo),abs(hi)))]
-        determined=_oa_fix_determined!(model,filter(v->JuMP.is_valid(model,v),cand))
+        box=Dict(JuMP.VariableRef(model,JuMP.MOI.VariableIndex(k))=>lh for (k,lh) in B.variables)
+        determined=_oa_fix_determined!(model,filter(v->JuMP.is_valid(model,v),cand);box)
     end
     channels=_oa_reframe(_oa_channels(exact,options),B)
     probe=probe_margin ? JuMP.@variable(model,base_name="oa_probe",upper_bound=1.0) : nothing
@@ -294,7 +355,8 @@ function _oa_assemble(input,optimizer,options::OAOptions,B::OABounds;conic::Bool
     _oa_tag_rows!(tags,model,:lift)
     ctx=_OAContext(model,exact,L,B,channels,conic,options.margin,Dict{Symbol,Int}(),
         Dict{Symbol,Any}(:kcl_multipliers=>options.kcl_multipliers,:row_multipliers=>options.row_multipliers,
-            :power_cone_xlink=>options.power_cone_xlink,:minor_basis=>options.minor_basis,:rlt_basis=>options.rlt_basis,:psd_channels=>options.psd_channels),
+            :power_cone_xlink=>options.power_cone_xlink,:minor_basis=>options.minor_basis,:rlt_basis=>options.rlt_basis,:psd_channels=>options.psd_channels,
+            :psd=>(:local_psd in options.families && _oa_psd(conic,optimizer))),
         conic ? :conic : options.cones==:auto ? :smooth : options.cones,options.cone_smoothing)
     for f in OA_FAMILIES
         f in options.families && (_OA_FAMILY_FUNCTIONS[f](ctx);_oa_tag_rows!(tags,model,f))
@@ -307,19 +369,25 @@ function _oa_assemble(input,optimizer,options::OAOptions,B::OABounds;conic::Bool
         fixed_zero_variables=zeros,determined_variables=determined,aliasing,conditioning)
 end
 
+"""Per-job completion flags of OBBT: one byte each, safe for concurrent writes to distinct entries."""
+_oa_flags(n::Integer)=fill(false,n)
+
 """
 Optimization-based bound tightening of channel coordinates over the relaxation.
 
-Every new bound is certified: each subproblem is posed as a minimization
+Every new bound is a safe bound: each subproblem is posed as a minimization
 (of ±coordinate) and its value is the safe bound of its multipliers
-(`_oa_safe_min`), independent of the solver status. A subproblem without
-usable duals leaves its bound unchanged.
+(`_oa_safe_min`), independent of the solver status, then widened by `margin`.
+A subproblem without usable duals, or one that throws, leaves its bound
+unchanged and is counted as failed (`failed`; thrown errors also in `errors`).
 
 `assemble()` returns a fresh `(exact, channels, lift, stats)` relaxation. With
 `obbt_threads > 1` every worker thread assembles its own model and takes
 subproblems from a shared queue. All subproblems of a round use the boxes from
-the start of the round, so the result does not depend on the thread count
-(up to the time limit).
+the start of the round, so without a time limit the result does not depend on
+the thread count. With a finite `obbt_time_limit`, which subproblems start
+before the limit depends on the thread count and on scheduling, and so do the
+resulting boxes.
 """
 function _oa_obbt!(B::OABounds,assemble,options;optimizer=nothing,weights=nothing)
     t0=time()
@@ -356,7 +424,21 @@ function _oa_obbt!(B::OABounds,assemble,options;optimizer=nothing,weights=nothin
     end
     order=order[1:min(end,ceil(Int,options.obbt_fraction*length(targets)))]
     jobs=[(t,k) for t in order for k in 1:4]
-    values=fill(NaN,length(jobs));done=falses(length(jobs))
+    # One byte per flag: worker threads write distinct entries concurrently, which
+    # a BitVector (shared 64-bit chunks, read-modify-write) would race on.
+    values=fill(NaN,length(jobs));done=_oa_flags(length(jobs))
+    errors=Threads.Atomic{Int}(0);lasterr=Ref("");errlock=ReentrantLock()
+    # A failing subproblem leaves its bound (NaN) instead of aborting the build.
+    function guarded(f)
+        try
+            f()
+        catch err
+            err isa InterruptException && rethrow()
+            Threads.atomic_add!(errors,1);msg=sprint(showerror,err)
+            lock(()->(lasterr[]=msg),errlock)
+            NaN
+        end
+    end
     next=Threads.Atomic{Int}(0)
     function worker(model,chs,Lw,Bw)
         JuMP.set_silent(model)
@@ -373,8 +455,11 @@ function _oa_obbt!(B::OABounds,assemble,options;optimizer=nothing,weights=nothin
             local c=bl[label]
             local (re,im)=part==:u ? _oa_rotated_u(c) : _oa_rotated_i(c)
             local f=k<=2 ? re : im;local sg=isodd(k) ? 1.0 : -1.0
-            JuMP.set_objective(model,JuMP.MOI.MIN_SENSE,sg*f);JuMP.optimize!(model)
-            values[j]=sg*_oa_safe_min(model,Lw,Bw);done[j]=true
+            values[j]=guarded() do
+                JuMP.set_objective(model,JuMP.MOI.MIN_SENSE,sg*f);JuMP.optimize!(model)
+                sg*_oa_safe_min(model,Lw,Bw)
+            end
+            done[j]=true
         end
     end
     nt=max(1,options.obbt_threads)
@@ -395,13 +480,20 @@ function _oa_obbt!(B::OABounds,assemble,options;optimizer=nothing,weights=nothin
                 local (cr,ci)=comps[p]
                 local rows=_oa_local_rows(D,unique([cr[1];ci[1]]),options.obbt_depth,options.obbt_max_rows)
                 Threads.atomic_add!(rc,length(rows))
-                local (sm,x,expr)=_oa_local_model(D,rows,optimizer,options.obbt_solver_options)
-                local fr,fi=expr(cr),expr(ci)
+                local sub=guarded(()->_oa_local_model(D,rows,optimizer,options.obbt_solver_options))
                 for k in 1:4
-                    local f=k<=2 ? fr : fi;local sg=isodd(k) ? 1.0 : -1.0
-                    JuMP.set_objective(sm,JuMP.MOI.MIN_SENSE,sg*f);JuMP.optimize!(sm)
                     local j=4(p-1)+k
-                    values[j]=sg*_oa_local_safe_min(sm,x,D);done[j]=true
+                    if sub isa Float64   # the submodel could not be built
+                        values[j]=NaN;done[j]=true;continue
+                    end
+                    local (sm,x,expr)=sub
+                    local sg=isodd(k) ? 1.0 : -1.0
+                    values[j]=guarded() do
+                        local f=expr(k<=2 ? cr : ci)
+                        JuMP.set_objective(sm,JuMP.MOI.MIN_SENSE,sg*f);JuMP.optimize!(sm)
+                        sg*_oa_local_safe_min(sm,x,D)
+                    end
+                    done[j]=true
                 end
             end
         end
@@ -443,7 +535,7 @@ function _oa_obbt!(B::OABounds,assemble,options;optimizer=nothing,weights=nothin
         part==:u && cb.u[1]>0 && (cb.umag=(max(cb.umag[1],cb.u[1]),cb.umag[2]))
     end
     _oa_unify!(B,channels)
-    push!(B.log,(;stage=:obbt,targets=length(targets),solves,improved,failed,empty=_oa_empty(B),
+    push!(B.log,(;stage=:obbt,targets=length(targets),solves,improved,failed,errors=errors[],last_error=lasterr[],empty=_oa_empty(B),
         cutoff=options.obbt_cutoff,threads=nt,seconds=time()-t0,scope,model_rows,mean_rows=scope==:local ? rowcount/max(1,count(done)÷4) : 0.0))
     B
 end
@@ -451,7 +543,7 @@ end
 """
 Solve the full relaxation once and weight every box owner (channel label plus
 "/u" or "/i") by the duals of the McCormick rows built from its box:
-Σ |y|·max|coefficient| (invariant under row scaling). The solve's certified
+Σ |y|·max|coefficient| (invariant under row scaling). The solve's safe
 bound is logged as `stage=:rank`.
 """
 function _oa_rank!(B::OABounds,assemble,options)
@@ -545,18 +637,24 @@ function _oa_attempt(build::IVROABuild,solver_options;repair=(;),repair_threshol
     conic=build.diagnostics[:conic]
     dual=conic ? (try JuMP.dual_objective_value(build.model)*scale catch;nothing end) : nothing
     failed=(bound=-Inf,finite=false,unboxed=-1,residual=NaN,solver_bound=-Inf,repaired=false,repair_seconds=0.0)
-    safe=nothing
+    safe=nothing;safe_error=nothing
+    # A failing safe-bound evaluation gives bound −Inf (always valid), but the
+    # error is kept in the result (`safe_error`) instead of being hidden.
+    guarded(f,fallback)=try f() catch err
+        err isa InterruptException && rethrow()
+        safe_error=sprint(showerror,err);fallback
+    end
     if conic
-        # Repair only when the certified bound trails the dual objective by more
+        # Repair only when the safe bound trails the dual objective by more
         # than `repair_threshold` (relative): the repair LP can be expensive.
-        safe=try oa_safe_bound(build) catch;failed end
+        safe=guarded(()->oa_safe_bound(build),failed)
         want=get(repair,:repair_optimizer,nothing)!==nothing &&
             (repair_threshold<=0 || (dual!==nothing && isfinite(dual) &&
              (dual-safe.bound)>repair_threshold*max(abs(dual),eps()))) &&
             # With a cutoff (a B&B incumbent), repair only when it can decide
             # pruning: the dual objective reaches the cutoff, the bound does not.
             (repair_cutoff===nothing || (dual!==nothing && dual>=repair_cutoff && safe.bound<repair_cutoff))
-        want && (safe=try oa_safe_bound(build;repair...) catch;safe end)
+        want && (safe=guarded(()->oa_safe_bound(build;repair...),safe))
     end
     (;outcome,seconds=t,
       objective=outcome.optimal ? JuMP.objective_value(build.model)*scale : NaN,
@@ -564,7 +662,7 @@ function _oa_attempt(build::IVROABuild,solver_options;repair=(;),repair_threshol
       dual,
       # Diagnostic only: the candidate objective of a non-optimal (e.g. ALMOST_OPTIMAL) solve.
       raw=outcome.has_primal ? JuMP.objective_value(build.model)*scale : nothing,
-      safe)
+      safe,safe_error)
 end
 
 """
@@ -578,22 +676,24 @@ valid independently of the solver status.
 
 If `fallback_solver_options` is given and the first solve has not converged,
 the model is solved again with those options (e.g. another interior-point form),
-and the attempt with the larger certified bound is reported. Taking the best
-of several certified bounds is itself certified. `:attempts` records both.
+and the attempt with the larger safe bound is reported. The best of several
+safe bounds is a safe bound as well. `:attempts` records both.
 `repair_optimizer` (an LP solver) repairs the linear multipliers before the
-certified bound is computed (see `oa_safe_bound`). With `repair_threshold > 0`
-it runs only when the certified bound trails the conic dual objective by more
+safe bound is computed (see `oa_safe_bound`). With `repair_threshold > 0`
+it runs only when the safe bound trails the conic dual objective by more
 than that fraction of it (e.g. `5e-4`), so cheap, already-tight bounds skip
 the LP. With `repair_cutoff` (SI objective units, e.g. a branch-and-bound
 incumbent) it runs only when it can decide pruning: the conic dual objective
-is at least the cutoff and the certified bound is below it.
+is at least the cutoff and the safe bound is below it.
+If the safe-bound evaluation throws, the bound is `-Inf` and the error message
+is reported as `:safe_error` (also per attempt).
 
 A solve counts as converged when it is OPTIMAL, or when its primal and dual
 objectives agree to `converged_gap` (relative). Interior-point solvers often
 stop at SLOW_PROGRESS with a duality gap of 1e-6 because feasibility cannot
 reach 1e-8; a second form then rarely helps. `converged_gap=0` restores
 "fallback on anything but OPTIMAL". Convergence only decides whether to try
-again: the reported bound is always the certified one.
+again: the reported bound is always the safe one.
 """
 function solve_ivr_oa_opf(build::IVROABuild;solver_options=(),fallback_solver_options=nothing,
         repair_optimizer=nothing,repair_solver_options=(),repair_threshold=0.0,repair_cutoff=nothing,converged_gap=1e-5)
@@ -603,7 +703,7 @@ function solve_ivr_oa_opf(build::IVROABuild;solver_options=(),fallback_solver_op
         # meaningless then, so it is not solved; the bound is +Inf.
         d=copy(build.diagnostics)
         d[:solve_seconds]=0.0;d[:dual_objective]=nothing;d[:raw_objective]=nothing;d[:attempts]=NamedTuple[]
-        d[:infeasible_by_bounds]=true
+        d[:infeasible_by_bounds]=true;d[:safe_error]=nothing
         d[:safe_bound]=(bound=Inf,finite=false,unboxed=0,residual=0.0,solver_bound=Inf,repaired=false,repair_seconds=0.0)
         return IVROAResult(NaN,SolveStatus("INFEASIBLE","NO_SOLUTION",false,false,false,false),d)
     end
@@ -617,8 +717,9 @@ function solve_ivr_oa_opf(build::IVROABuild;solver_options=(),fallback_solver_op
     d=copy(build.diagnostics)
     d[:solve_seconds]=sum(a.seconds for a in attempts)
     d[:dual_objective]=best.dual;d[:raw_objective]=best.raw;d[:safe_bound]=best.safe
+    d[:safe_error]=best.safe_error
     d[:attempts]=[(;status=string(a.outcome.termination_status),seconds=a.seconds,relative_gap=_oa_relgap(a),
-        safe_bound=a.safe===nothing ? nothing : a.safe.bound,
+        safe_bound=a.safe===nothing ? nothing : a.safe.bound,safe_error=a.safe_error,
         solver_safe_bound=a.safe===nothing ? nothing : a.safe.solver_bound) for a in attempts]
     IVROAResult(best.objective,SolveStatus(best.outcome),d)
 end
@@ -636,8 +737,8 @@ Recommended solver options for IVROA (findings 27–32).
   refinement to 1e-14 (up to 50 steps) and up to 50 equilibration iterations.
   Default Clarabel settings fail on about half of the larger feeders.
 - `:mosek`: the dual form (`MSK_IPAR_INTPNT_SOLVE_FORM=2`) and `threads`
-  (default 4), which beats one thread in both speed and certified bound.
-  Mosek certifies much worse than Clarabel once PSD blocks are present.
+  (default 4), which beats one thread in both speed and safe bound.
+  Mosek's safe bounds are much weaker than Clarabel's once PSD blocks are present.
 
 `time_limit` is in seconds.
 """

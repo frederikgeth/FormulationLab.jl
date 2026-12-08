@@ -8,6 +8,45 @@
 
 const _OAINF=(-Inf,Inf)
 
+# --------------------------------------------------------------------------
+# Floating-point error model of the derived bounds (a-priori error terms)
+#
+# Every interval endpoint a stage derives by arithmetic is widened outward by an
+# a-priori bound on its rounding error, so that it encloses the value the same
+# formula has in exact arithmetic. With u = eps()/2 (round to nearest) and
+# γ_k = k·u/(1 − k·u), the standard bounds are used:
+# - a sum or dot product of k terms s_1..s_k: |error| ≤ γ_k·Σ|s_j|;
+# - one +, −, ×, ÷ or sqrt: relative error ≤ u;
+# - sin, cos, atan, hypot are ASSUMED to be accurate to 1 ulp (relative 2u);
+#   Julia's implementations are designed to be, but this is not proven here;
+# - gradual underflow adds at most nextfloat(0.0) per operation.
+# Each error term is formed with a few extra units of slack (γ_{k+2} instead of
+# γ_k), and the widened endpoint takes one more ulp step (prevfloat/nextfloat),
+# which covers the rounding of the widening itself.
+#
+# Not covered: the network-to-model mapping (the exact JuMP model is taken as
+# the problem; its coefficients are not checked against the network data);
+# the channel forms (rotations e^{-jθ}u with rounded cos/sin coefficients) are
+# treated as the stored affine forms, while the polar and magnitude arguments
+# treat the stored rotation as orthogonal (an O(u) relative effect); matched
+# magnitude rows are identified by coefficient ratios rounded to 10 significant
+# digits (`_oa_quad_key`); OBBT bounds come from `_oa_safe_min` and the OBBT
+# `margin`. Infinite endpoints are left unchanged.
+# --------------------------------------------------------------------------
+
+const _OA_U=eps(Float64)/2
+const _OA_ETA=nextfloat(0.0)
+_oa_γ(k)=k*_OA_U/(1-k*_OA_U)
+"""`x` lowered by the error bound `e` (and one ulp); infinite `x` unchanged."""
+_oa_dn(x::Real,e::Real=0.0)=(x=Float64(x);isfinite(x) ? prevfloat(x-e) : x)
+"""`x` raised by the error bound `e` (and one ulp); infinite `x` unchanged."""
+_oa_up(x::Real,e::Real=0.0)=(x=Float64(x);isfinite(x) ? nextfloat(x+e) : x)
+# Endpoints of results of `k` correctly rounded (or 1-ulp) operations.
+_oa_dnk(x::Real,k::Int)=_oa_dn(x,_oa_γ(k+2)*abs(x)+k*_OA_ETA)
+_oa_upk(x::Real,k::Int)=_oa_up(x,_oa_γ(k+2)*abs(x)+k*_OA_ETA)
+_oa_wk(x::NTuple{2,Float64},k::Int)=(_oa_dnk(x[1],k),_oa_upk(x[2],k))
+_oa_wk(x::NTuple{4,Float64},k::Int)=(_oa_dnk(x[1],k),_oa_upk(x[2],k),_oa_dnk(x[3],k),_oa_upk(x[4],k))
+
 """
 Rotated boxes and magnitude intervals of one channel's voltage and current.
 `θu`, `θi` are the frame the boxes are expressed in (NaN until bound to a build).
@@ -117,32 +156,36 @@ end
 
 """Interval of a real affine form under the variable boxes."""
 function _oa_interval(f::JuMP.AffExpr,B::OABounds)
-    lo=hi=f.constant
+    lo=hi=Float64(f.constant);alo=ahi=abs(lo);k=1
     for (v,c) in f.terms
         iszero(c) && continue
         l,u=_oa_varbound(B,v)
-        if c>0;lo+=c*l;hi+=c*u else lo+=c*u;hi+=c*l end
+        a,b=c>0 ? (c*l,c*u) : (c*u,c*l)
+        lo+=a;hi+=b;alo+=abs(a);ahi+=abs(b);k+=1
     end
-    (lo,hi)
+    # k products and k−1 additions: |error| ≤ γ_k Σ|terms| (see the error model).
+    (_oa_dn(lo,_oa_γ(k+2)*alo+k*_OA_ETA),_oa_up(hi,_oa_γ(k+2)*ahi+k*_OA_ETA))
 end
 
 """Polar sector (mlo,mhi,αlo,αhi) of a rotated box intersected with a magnitude interval."""
 function _oa_polar(box::NTuple{4,Float64},mag::NTuple{2,Float64})
     a,b,c,d=box
     (a>0 && isfinite(b) && isfinite(c) && isfinite(d)) || return nothing
-    αlo=atan(c,c<0 ? a : b);αhi=atan(d,d>0 ? a : b)
-    mlo=max(mag[1],hypot(a,min(abs(c),abs(d))*(c*d>0)))
-    mhi=min(mag[2],hypot(b,max(abs(c),abs(d))))
+    # atan and hypot: assumed accurate to 1 ulp (see the error model).
+    αlo=_oa_dnk(atan(c,c<0 ? a : b),1);αhi=_oa_upk(atan(d,d>0 ? a : b),1)
+    mlo=max(mag[1],_oa_dnk(hypot(a,min(abs(c),abs(d))*(c*d>0)),1))
+    mhi=min(mag[2],_oa_upk(hypot(b,max(abs(c),abs(d))),1))
     mlo<=mhi || return nothing
     (mlo,mhi,αlo,αhi)
 end
 
-"""Bounding box of an annular sector with |α| < π/2."""
+"""Bounding box of an annular sector with |α| < π/2 (endpoints widened for rounding)."""
 function _oa_sector_box(mlo,mhi,αlo,αhi)
-    rlo=mlo*min(cos(αlo),cos(αhi))
-    rhi=mhi*(αlo<=0<=αhi ? 1.0 : max(cos(αlo),cos(αhi)))
-    ilo=min(mlo*sin(αlo),mhi*sin(αlo))
-    ihi=max(mlo*sin(αhi),mhi*sin(αhi))
+    # cos/sin (1 ulp) then one product: 2 operations per endpoint.
+    rlo=_oa_dnk(mlo*min(cos(αlo),cos(αhi)),2)
+    rhi=_oa_upk(mhi*(αlo<=0<=αhi ? 1.0 : max(cos(αlo),cos(αhi))),2)
+    ilo=_oa_dnk(min(mlo*sin(αlo),mhi*sin(αlo)),2)
+    ihi=_oa_upk(max(mlo*sin(αhi),mhi*sin(αhi)),2)
     (rlo,rhi,ilo,ihi)
 end
 
@@ -196,7 +239,7 @@ function _oa_declared!(B::OABounds,build::IVRNLPBuild,channels)
         # Diagonal positive quadratic with upper bound: per-variable box.
         if isfinite(hi) && all(p->p.a==p.b,keys(quad.terms)) && all(>(0),values(quad.terms))
             for (p,c) in quad.terms
-                r=sqrt(max(hi,0.0)/c);n+=_oa_setvar!(B,p.a,-r,r)
+                r=_oa_upk(sqrt(max(hi,0.0)/c),3);n+=_oa_setvar!(B,p.a,-r,r)  # −, ÷ and sqrt
             end
         end
     end
@@ -209,7 +252,8 @@ function _oa_declared!(B::OABounds,build::IVRNLPBuild,channels)
             key,lead=_oa_quad_key(q)
             for ((lo,hi),lc) in get(magnitudes,key,())
                 s=lead/lc;l,h=s>0 ? (lo*s,hi*s) : (hi*s,lo*s)
-                m=(sqrt(max(l,0.0)),h<0 ? 0.0 : sqrt(h))
+                # −, ÷, × and sqrt: 4 operations per endpoint.
+                m=(_oa_dnk(sqrt(max(l,0.0)),4),h<0 ? 0.0 : _oa_upk(sqrt(h),4))
                 setfield!(cb,field,_oa_meet(getfield(cb,field),m));matched+=1
             end
         end
@@ -256,16 +300,22 @@ end
 function _oa_fbbt_sweep!(B::OABounds,rows)
     count=0
     for r in rows
-        smin=smax=0.0;ninf_min=ninf_max=0
+        smin=smax=0.0;amin=amax=0.0;ninf_min=ninf_max=0
         mins=Vector{Float64}(undef,length(r.terms));maxs=similar(mins)
         for (k,(v,a)) in enumerate(r.terms)
             l,u=_oa_varbound(B,v)
             mn,mx=a>0 ? (a*l,a*u) : (a*u,a*l)
             mins[k]=mn;maxs[k]=mx
-            isfinite(mn) ? (smin+=mn) : (ninf_min+=1)
-            isfinite(mx) ? (smax+=mx) : (ninf_max+=1)
+            isfinite(mn) ? (smin+=mn;amin+=abs(mn)) : (ninf_min+=1)
+            isfinite(mx) ? (smax+=mx;amax+=abs(mx)) : (ninf_max+=1)
         end
         (ninf_min>1 && ninf_max>1) && continue
+        # A-priori rounding error (see the error model): r.lo − (Σ_{j≠k} max_j)
+        # is n products and at most n+1 additions/subtractions over terms whose
+        # magnitudes sum to |r.lo| + amax (likewise for the upper side), and the
+        # division by a adds one relative rounding.
+        n=length(r.terms);g=_oa_γ(2n+4)
+        elo=g*(abs(r.lo)+amax)+(n+2)*_OA_ETA;ehi=g*(abs(r.hi)+amin)+(n+2)*_OA_ETA
         for (k,(v,a)) in enumerate(r.terms)
             # Bounds on the sum of all other terms.
             omin=isfinite(mins[k]) ? (ninf_min==0 ? smin-mins[k] : -Inf) : (ninf_min==1 ? smin : -Inf)
@@ -273,6 +323,8 @@ function _oa_fbbt_sweep!(B::OABounds,rows)
             # a x in [lo - omax, hi - omin]
             tlo=r.lo-omax;thi=r.hi-omin
             lo,hi=a>0 ? (tlo/a,thi/a) : (thi/a,tlo/a)
+            elo_x,ehi_x=a>0 ? (elo,ehi) : (ehi,elo)
+            lo=_oa_dnk(_oa_dn(lo,elo_x/abs(a)),1);hi=_oa_upk(_oa_up(hi,ehi_x/abs(a)),1)
             (isfinite(lo) || isfinite(hi)) || continue
             count+=_oa_setvar!(B,v,lo,hi)
         end
@@ -300,12 +352,14 @@ function _oa_channel_intervals!(B::OABounds,channels)
         cb=_oa_cb(B,c)
         re,im=_oa_rotated_u(c)
         cb.u=_oa_meet(cb.u,(_oa_interval(re,B)...,_oa_interval(im,B)...))
-        m=cb.umag[2];cb.u=_oa_meet(cb.u,(-m,m,-m,m))
+        # |rotated coordinate| ≤ |u|: the stored rotation has rounded cos/sin
+        # coefficients, hence a few ulps of slack.
+        m=_oa_upk(cb.umag[2],4);cb.u=_oa_meet(cb.u,(-m,m,-m,m))
         cb.u[1]>0 && (cb.umag=(max(cb.umag[1],cb.u[1]),cb.umag[2]))
         _oa_is_power(c) || continue
         re,im=_oa_rotated_i(c)
         cb.i=_oa_meet(cb.i,(_oa_interval(re,B)...,_oa_interval(im,B)...))
-        m=cb.imag[2];cb.i=_oa_meet(cb.i,(-m,m,-m,m))
+        m=_oa_upk(cb.imag[2],4);cb.i=_oa_meet(cb.i,(-m,m,-m,m))
     end
 end
 
@@ -329,24 +383,30 @@ function _oa_device_laws!(B::OABounds,channels)
         cb=_oa_cb(B,c)
         pol=_oa_polar(cb.u,cb.umag)
         if c.s_nom!==nothing && abs(c.s_nom)>0
-            s=abs(c.s_nom)
+            s=abs(c.s_nom)   # hypot: 1 ulp
             if pol!==nothing
                 mlo,mhi,αlo,αhi=pol
                 # θi = θu - ∠s, so the relative current angle equals the relative voltage angle.
+                # δ: angle (1 ulp), two subtractions and rem2pi; absolute error bound eδ.
                 δ=rem2pi(c.θu-angle(c.s_nom)-c.θi,RoundNearest)
-                if -π/2<αlo+δ && αhi+δ<π/2
-                    cb.i=_oa_meet(cb.i,_oa_sector_box(s/mhi,s/mlo,αlo+δ,αhi+δ))
+                eδ=_oa_γ(6)*(abs(c.θu)+abs(angle(c.s_nom))+abs(c.θi)+abs(δ))
+                βlo,βhi=_oa_dn(αlo+δ,eδ),_oa_up(αhi+δ,eδ)
+                if -π/2<βlo && βhi<π/2
+                    # Current magnitudes s/|u|: hypot and ÷ (2 operations).
+                    cb.i=_oa_meet(cb.i,_oa_sector_box(_oa_dnk(s/mhi,2),_oa_upk(s/mlo,2),βlo,βhi))
                 end
-                cb.imag=_oa_meet(cb.imag,(s/mhi,s/mlo));n+=1
+                cb.imag=_oa_meet(cb.imag,_oa_wk((s/mhi,s/mlo),2));n+=1
             elseif cb.umag[1]>0
-                cb.imag=_oa_meet(cb.imag,(s/cb.umag[2],s/cb.umag[1]));n+=1
+                cb.imag=_oa_meet(cb.imag,_oa_wk((s/cb.umag[2],s/cb.umag[1]),2));n+=1
             end
-        elseif c.s_nom!==nothing
+        elseif c.s_nom!==nothing && cb.umag[1]>0
+            # u·conj(i) = 0 with |u| > 0 forces i = 0. Without a positive voltage
+            # floor, u = 0 with any current is feasible: nothing is implied.
             cb.i=(0.0,0.0,0.0,0.0);cb.imag=(0.0,0.0);n+=1
         elseif c.s_box!==nothing && cb.umag[1]>0
             p1,p2,q1,q2=c.s_box
             smax=hypot(max(abs(p1),abs(p2)),max(abs(q1),abs(q2)))
-            isfinite(smax) && (cb.imag=_oa_meet(cb.imag,(0.0,smax/cb.umag[1]));n+=1)
+            isfinite(smax) && (cb.imag=_oa_meet(cb.imag,(0.0,_oa_upk(smax/cb.umag[1],2)));n+=1)
             # Rotated current box from the P/Q box and the voltage sector:
             # e^{-jθi} i = conj(s) e^{jβ}/|u|, β = α + θu − θi (α the voltage angle
             # in its rotated frame), so Re = (p cosβ + q sinβ)/|u| and
@@ -366,7 +426,7 @@ function _oa_device_laws!(B::OABounds,channels)
                 end
             end
         end
-        m=cb.imag[2];cb.i=_oa_meet(cb.i,(-m,m,-m,m))
+        m=_oa_upk(cb.imag[2],4);cb.i=_oa_meet(cb.i,(-m,m,-m,m))
     end
     n
 end
@@ -394,7 +454,7 @@ function _oa_channel_coordinate_caps!(B::OABounds,channels)
             (re===nothing || !isfinite(m)) && continue
             for f in (re,im)
                 t=_oa_single(f);t===nothing && continue
-                v,a=t;n+=_oa_setvar!(B,v,-m/abs(a),m/abs(a))
+                v,a=t;w=_oa_upk(m/abs(a),1);n+=_oa_setvar!(B,v,-w,w)
             end
         end
     end
@@ -410,7 +470,8 @@ function _oa_generator_caps!(B::OABounds,build::IVRNLPBuild,channels)
         isfinite(smax) || continue
         g=get(build.generator_variables,c.id,nothing);g===nothing && continue
         r=g.power_base/build.electrical.sb
-        n+=_oa_setvar!(B,g.p[c.k],-smax/r,smax/r);n+=_oa_setvar!(B,g.q[c.k],-smax/r,smax/r)
+        w=_oa_upk(smax/r,3)   # ×, ÷, ÷
+        n+=_oa_setvar!(B,g.p[c.k],-w,w);n+=_oa_setvar!(B,g.q[c.k],-w,w)
     end
     n
 end
