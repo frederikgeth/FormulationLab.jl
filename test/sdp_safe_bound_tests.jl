@@ -75,14 +75,22 @@ end
 @testset "IVRSDP safe bound for cone=:hermitian and decomposition=:dense" begin
     for (name,net,sb) in _SB_CASES[2:3]
         exact=FormulationLab.solve_ivr_nlp_opf(_sb_nlp(net,sb);solver_options=_SB_TIGHT).objective
-        for opts in ((cone=:hermitian,),(decomposition=:dense,),(decomposition=:chordal,consistency=:local))
-            b=build_sdp_opf(net,Clarabel.Optimizer;options=SDPOptions(;s_base=sb,objective=:source_import,opts...))
+        pts=_sb_extreme_points(net,sb)
+        for opts in ((cone=:hermitian,),(decomposition=:dense,),(decomposition=:chordal,consistency=:local),
+                     (decomposition=:chordal,consistency=:shared))
+            b=build_sdp_opf(net,Clarabel.Optimizer;options=SDPOptions(;s_base=sb,objective=:source_import,audit=true,opts...))
             @test b.numerical_diagnostics[:safe_bound_box]==:recorded
-            @test !isempty(b.model.ext[:oa_entry_box])
+            eb=b.model.ext[:oa_entry_box]
+            @test !isempty(eb)
             s=solve_sdp_opf(b;solver_options=(verbose=false,)).numerical_diagnostics[:safe_bound]
-            # Valid and finite. (HermitianPSDCone multipliers are not used by
-            # oa_model_safe_bound, so that bound is weak but still valid.)
-            @test s!==nothing && s.finite && s.bound<=exact+1e-7*abs(exact)
+            # Valid, finite and tight (Hermitian PSD multipliers are projected too).
+            @test s!==nothing && s.finite && s.bound<=exact+1e-7*abs(exact) && s.bound>=exact-1e-3*abs(exact)
+            # Lifted AC points with active limits lie in the entry box on this path too.
+            for p in pts
+                c=containment_report(b,p)
+                @test c.max_constraint_violation<1e-6
+                @test all(v->_sb_in(c.values[v],eb[v]),filter(v->haskey(c.values,v),collect(keys(eb))))
+            end
         end
     end
 end
@@ -163,4 +171,15 @@ end
         end
         @test rip
     end
+end
+
+@testset "IVRSDP: a zero-power coil keeps its zero-current face" begin
+    net=linivr_case(segments=3)
+    ld=first(values(net["load"]))
+    for k in ("p_nom","q_nom");ld[k]=copy(ld[k]);ld[k][2]=0.0;end
+    b=build_sdp_opf(net,Clarabel.Optimizer;options=SDPOptions(s_base=1e4,objective=:source_import))
+    @test b.numerical_diagnostics[:face_equations]>=1
+    s=solve_sdp_opf(b;solver_options=(verbose=false,)).numerical_diagnostics[:safe_bound]
+    exact=FormulationLab.solve_ivr_nlp_opf(_sb_nlp(net,1e4);solver_options=_SB_TIGHT).objective
+    @test s!==nothing && s.finite && s.bound<=exact+1e-7*abs(exact)
 end
