@@ -215,3 +215,41 @@ _sb_solve(m)=(set_optimizer(m,Clarabel.Optimizer);set_silent(m);optimize!(m);m)
         end
     end
 end
+
+@testset "Safe bound: Hermitian PSD duals" begin
+    # min tr(C X) over Hermitian X ⪰ 0 with tr(X) = 1: optimum λmin(C).
+    C=[2.0 1-1im 0.5im;1+1im 3.0 0.2;-0.5im 0.2 1.5]
+    m=Model(Clarabel.Optimizer);set_silent(m)
+    @variable(m,H[1:3,1:3] in HermitianPSDCone())
+    @constraint(m,real(sum(H[i,i] for i in 1:3))==1)
+    @objective(m,Min,real(sum(C[j,i]*H[i,j] for i in 1:3,j in 1:3)))
+    optimize!(m)
+    opt=minimum(eigvals(Hermitian(C)))
+    s=FormulationLab.oa_model_safe_bound(m)
+    @test s.finite && s.bound<=opt && s.bound>=opt-1e-6
+    # Garbage duals: still a valid (weaker) bound.
+    for seed in 1:20
+        rng=Random.MersenneTwister(seed)
+        cd(c)=c isa ConstraintRef{<:Any,<:Any,<:Any} && JuMP.constraint_object(c).set isa MOI.HermitianPositiveSemidefiniteConeTriangle ? randn(rng,9) : Float64.(JuMP.dual(c))
+        r0,c0,rows=FormulationLab._oa_safe_parts(m;conic_dual=c->randn(rng,9))
+        b=first(FormulationLab._oa_safe_eval(r0,c0,rows,[y for (_,_,y) in rows],FormulationLab._oa_model_box(m)))
+        @test b<=opt
+    end
+    # Projection lands in the cone exactly (real embedding, rational LDLᵀ).
+    for seed in 1:10
+        y=randn(Random.MersenneTwister(100+seed),9)
+        w=FormulationLab._oa_proj_psd_hermitian(y)
+        P=zeros(Complex{Rational{BigInt}},3,3);k=0
+        for j in 1:3,i in 1:j;k+=1;P[i,j]=i==j ? Rational{BigInt}(w[k]) : Rational{BigInt}(w[k])/2;end
+        for j in 1:3,i in 1:j-1;k+=1;P[i,j]+=im*Rational{BigInt}(w[k])/2;end
+        for j in 1:3,i in 1:j-1;P[j,i]=conj(P[i,j]);end
+        R=[real(P) -imag(P);imag(P) real(P)]
+        ok=true;A=copy(R)
+        for j in 1:6       # rational LDLᵀ: all pivots ≥ 0 (and zero pivots only with zero column)
+            d=A[j,j];d<0 && (ok=false;break)
+            if d==0;all(iszero,A[j+1:end,j]) || (ok=false;break);continue;end
+            for i in j+1:6,l in j+1:6;A[i,l]-=A[i,j]*A[j,l]/d;end
+        end
+        @test ok
+    end
+end

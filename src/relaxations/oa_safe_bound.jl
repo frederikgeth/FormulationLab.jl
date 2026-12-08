@@ -27,10 +27,9 @@
 #  * Derived box sides are widened by the error bounds of the interval
 #    arithmetic that produced them.
 
-const _OA_U=eps()/2
-_oa_γ(k)=k*_OA_U/(1-k*_OA_U)
+# u = eps()/2 and γ_k = k·u/(1−k·u): `_OA_U` and `_oa_γ` from oa_bounds.jl.
 # upper bound of the exact value of a computed sum of k non-negative terms
-_oa_up(s,k)=s*(1+2_oa_γ(k))+2floatmin()
+_oa_upsum(s,k)=s*(1+2_oa_γ(k))+2floatmin()
 # a float ≤ x − e (resp. ≥ x + e) for floats x and e ≥ 0, absorbing the
 # rounding of the subtraction itself (|fl(a) − a| ≤ u|a|; subnormal results of
 # a subtraction are exact)
@@ -43,7 +42,7 @@ _oa_upto(x,e)=isfinite(x) ? x+((e+2_OA_U*abs(x))*(1+8_OA_U)+floatmin()) : x
 # the sum adds γ_k, and each nonzero product may underflow (floatmin each).
 const _OA_ZERO=(0.0,0.0,0)
 _oa_acc(c,t,a,k=1)=(c[1]+t,c[2]+a,c[3]+k)
-_oa_radius(c)=c[3]==0 ? 0.0 : _oa_up(_oa_γ(c[3]+2)*_oa_up(c[2],c[3]+1)+c[3]*floatmin(),3)
+_oa_radius(c)=c[3]==0 ? 0.0 : _oa_upsum(_oa_γ(c[3]+2)*_oa_upsum(c[2],c[3]+1)+c[3]*floatmin(),3)
 
 """Upper bound of the exact Euclidean norm of a float vector (Inf if not finite)."""
 function _oa_norm_ub(x::AbstractVector{Float64})
@@ -126,7 +125,7 @@ function _oa_psd_proved(A::Matrix{Float64},c::Float64)
     end
     fro2=0.0;for v in R;fro2+=v*v;end
     isfinite(fro2) || return false
-    err=_oa_up(_oa_γ(n+1)*_oa_up(fro2,n*n)+2_OA_U*dmax+4(n+1)^2*floatmin(),3)
+    err=_oa_upsum(_oa_γ(n+1)*_oa_upsum(fro2,n*n)+2_OA_U*dmax+4(n+1)^2*floatmin(),3)
     c>err
 end
 
@@ -152,20 +151,62 @@ function _oa_proj_psd_triangle(y::AbstractVector{Float64})
     W=zeros(n,n)
     for j in 1:n,i in 1:j;W[i,j]=W[j,i]=i==j ? P[i,i] : (P[i,j]+P[j,i])/2;end
     out=zeros(length(y))
-    all(iszero,W) && return out
+    Ws=_oa_psd_shift(W);Ws===nothing && return out
+    k=0;for j in 1:n,i in 1:j;k+=1;out[k]=i==j ? Ws[i,i] : 2Ws[i,j];end
+    all(isfinite,out) ? out : zeros(length(y))
+end
+
+# W + 2τI with τ grown until `_oa_psd_proved` shows it PSD; `nothing` if never
+# (or W is zero). The shift keeps any block structure of W off the diagonal.
+function _oa_psd_shift(W::Matrix{Float64})
+    n=size(W,1)
+    all(iszero,W) && return nothing
     tr=0.0;mx=0.0;for i in 1:n,j in 1:n;mx=max(mx,abs(W[i,j]));end
     for i in 1:n;tr+=max(W[i,i],0.0);end
     τ=4_oa_γ(2n+2)*max(tr,n*mx)+n*floatmin()
     for _ in 1:24
         Ws=copy(W);for i in 1:n;Ws[i,i]+=2τ;end
-        if _oa_psd_proved(Ws,τ)
-            k=0;for j in 1:n,i in 1:j;k+=1;out[k]=i==j ? Ws[i,i] : 2Ws[i,j];end
-            all(isfinite,out) || return zeros(length(y))
-            return out
-        end
+        _oa_psd_proved(Ws,τ) && return Ws
         τ*=16
     end
-    out
+    nothing
+end
+
+"""
+Multipliers for the rows of a `HermitianPositiveSemidefiniteConeTriangle`
+constraint: the real parts of the upper triangle (column by column), then the
+imaginary parts of the strict upper triangle. The dual vector read the same way
+as a Hermitian matrix Ŷ is clipped to its PSD part P, made exactly Hermitian, and
+shifted until its real embedding [Re −Im; Im Re] is shown PSD by
+`_oa_psd_proved` (a Hermitian matrix is PSD iff its real embedding is). The
+weights (Pᵢᵢ, 2 Re Pᵢⱼ, 2 Im Pᵢⱼ) give Σₖ wₖ fₖ = ⟨P, M⟩ ≥ 0 for every M in the
+cone, whichever sign convention the imaginary entries use, because the same
+reading maps M to a Hermitian PSD matrix or its conjugate. Zero if not proved.
+"""
+function _oa_proj_psd_hermitian(y::AbstractVector{Float64})
+    n=isqrt(length(y));out=zeros(length(y))
+    (n*n==length(y) && all(isfinite,y)) || return out
+    Y=zeros(ComplexF64,n,n);k=0
+    for j in 1:n,i in 1:j;k+=1;Y[i,j]=y[k];end
+    for j in 1:n,i in 1:j-1;k+=1;Y[i,j]+=im*y[k];end
+    for j in 1:n,i in 1:j-1;Y[j,i]=conj(Y[i,j]);end
+    for i in 1:n;Y[i,i]=real(Y[i,i]);end
+    E=LinearAlgebra.eigen(LinearAlgebra.Hermitian(Y))
+    P=E.vectors*LinearAlgebra.Diagonal(max.(E.values,0.0))*E.vectors'
+    Re=zeros(n,n);Im=zeros(n,n)
+    for j in 1:n,i in 1:j
+        if i==j;Re[i,i]=real(P[i,i])
+        else
+            r=(real(P[i,j])+real(P[j,i]))/2;q=(imag(P[i,j])-imag(P[j,i]))/2
+            Re[i,j]=Re[j,i]=r;Im[i,j]=q;Im[j,i]=-q
+        end
+    end
+    W=[Re -Im;Im Re]    # exactly symmetric: Im is exactly antisymmetric
+    Ws=_oa_psd_shift(W);Ws===nothing && return out
+    k=0
+    for j in 1:n,i in 1:j;k+=1;out[k]=i==j ? Ws[i,i] : 2Ws[i,j];end
+    for j in 1:n,i in 1:j-1;k+=1;out[k]=2Ws[n+i,j];end      # Im block: Ws[n+i,j] = Im[i,j]
+    all(isfinite,out) ? out : zeros(length(y))
 end
 
 _oa_proj_dual(y::Float64,::JuMP.MOI.GreaterThan)=isfinite(y) ? max(y,0.0) : 0.0
@@ -234,7 +275,7 @@ function _oa_close_box!(box,m::JuMP.Model;passes::Int=3)
                 lo,hi=box[v];t1,t2=a*lo,a*hi
                 rlo-=max(t1,t2);rhi-=min(t1,t2);mag+=max(abs(t1),abs(t2));k+=1
             end
-            er=_oa_γ(k+3)*_oa_up(mag,k)
+            er=_oa_γ(k+3)*_oa_upsum(mag,k)
             q1,q2=rlo/aj,rhi/aj
             e1=er/abs(aj)*(1+4_OA_U)+2_OA_U*abs(q1)+floatmin()
             e2=er/abs(aj)*(1+4_OA_U)+2_OA_U*abs(q2)+floatmin()
@@ -254,7 +295,7 @@ end
 # r maps each variable to (value, Σ|terms|, k), c0 likewise. `conic_dual`
 # (constraint -> raw dual vector, MOI convention) replaces the solver's duals
 # (tests feed arbitrary multipliers through it).
-_oa_conic_dual(m,c,S)=S==JuMP.MOI.PositiveSemidefiniteConeTriangle ?
+_oa_conic_dual(m,c,S)=S in (JuMP.MOI.PositiveSemidefiniteConeTriangle,JuMP.MOI.HermitianPositiveSemidefiniteConeTriangle) ?
     Float64.(JuMP.MOI.get(JuMP.backend(m),JuMP.MOI.ConstraintDual(),JuMP.index(c))) : Float64.(JuMP.dual(c))
 _oa_safe_parts(build;kw...)=_oa_safe_parts(build.model;kw...)
 function _oa_safe_parts(m::JuMP.Model;conic_dual=nothing)
@@ -291,6 +332,9 @@ function _oa_safe_parts(m::JuMP.Model;conic_dual=nothing)
                 for (k,f) in enumerate(o.func);sub!(f,y[k]);end
             elseif S==JuMP.MOI.PositiveSemidefiniteConeTriangle
                 y=_oa_proj_psd_triangle(cdual(c,S))
+                for (k,f) in enumerate(o.func);sub!(f,y[k]);end
+            elseif S==JuMP.MOI.HermitianPositiveSemidefiniteConeTriangle
+                y=_oa_proj_psd_hermitian(cdual(c,S))
                 for (k,f) in enumerate(o.func);sub!(f,y[k]);end
             end  # other cones: zero multiplier
         end
@@ -344,7 +388,7 @@ function _oa_safe_eval(r0,c0,rows,ys,box)
     end
     unboxed>0 && return -Inf,unboxed,res,NaN
     # each term is exact up to γ₂ (ρ and the product rounded); the sum of N terms
-    err=_oa_up(_oa_γ(N+4)*_oa_up(mag,N+1),3)+(N+2)*floatmin()
+    err=_oa_upsum(_oa_γ(N+4)*_oa_upsum(mag,N+1),3)+(N+2)*floatmin()
     bound=_oa_down(acc,err)
     bound,unboxed,res,(isfinite(bound) ? nominal-bound : NaN)
 end
@@ -446,7 +490,7 @@ _oa_iv(f::JuMP.AffExpr,box)=begin
         tl,th=a>0 ? (a*l,a*u) : (a*u,a*l)
         lo+=tl;hi+=th;ml+=abs(tl);mh+=abs(th);k+=1
     end
-    (_oa_down(lo,_oa_γ(k+2)*_oa_up(ml,k)+k*floatmin()),_oa_upto(hi,_oa_γ(k+2)*_oa_up(mh,k)+k*floatmin()))
+    (_oa_down(lo,_oa_γ(k+2)*_oa_upsum(ml,k)+k*floatmin()),_oa_upto(hi,_oa_γ(k+2)*_oa_upsum(mh,k)+k*floatmin()))
 end
 _oa_set_iv(s::JuMP.MOI.EqualTo)=(s.value,s.value)
 _oa_set_iv(s::JuMP.MOI.LessThan)=(-Inf,s.upper)
@@ -485,10 +529,13 @@ function _oa_model_box(m::JuMP.Model;passes::Int=20)
         F==JuMP.VariableRef && continue
         for c in JuMP.all_constraints(m,F,S);o=JuMP.constraint_object(c);push!(rows,(_oa_aff(o.func),_oa_set_iv(o.set)));end
     end
-    psd=Vector{Vector{JuMP.AffExpr}}()
+    # PSD rows: real (upper triangle) and Hermitian (real upper triangle, then the
+    # imaginary strict upper triangle); in both, |Re Mᵢⱼ|, |Im Mᵢⱼ| ≤ √(MᵢᵢMⱼⱼ).
+    psd=Tuple{Vector{JuMP.AffExpr},Bool}[]
     for (F,S) in JuMP.list_of_constraint_types(m)
-        S==JuMP.MOI.PositiveSemidefiniteConeTriangle || continue
-        for c in JuMP.all_constraints(m,F,S);push!(psd,[_oa_aff(f) for f in JuMP.constraint_object(c).func]);end
+        herm=S==JuMP.MOI.HermitianPositiveSemidefiniteConeTriangle
+        (herm || S==JuMP.MOI.PositiveSemidefiniteConeTriangle) || continue
+        for c in JuMP.all_constraints(m,F,S);push!(psd,([_oa_aff(f) for f in JuMP.constraint_object(c).func],herm));end
     end
     tighten!(v,lo,hi)=begin
         old=box[v];new=(max(old[1],lo),min(old[2],hi))
@@ -511,8 +558,8 @@ function _oa_model_box(m::JuMP.Model;passes::Int=20)
             # a·v ∈ [lo − rhi, hi − rlo]; error of each numerator: γ_{k+3}·Σ|terms|
             q1,q2=(lo-rhi)/a,(hi-rlo)/a
             (isnan(q1) || isnan(q2)) && continue
-            e1=_oa_γ(k+3)*_oa_up(mh+abs(lo),k+1)/abs(a)*(1+4_OA_U)+2_OA_U*abs(q1)+(k+1)*floatmin()
-            e2=_oa_γ(k+3)*_oa_up(ml+abs(hi),k+1)/abs(a)*(1+4_OA_U)+2_OA_U*abs(q2)+(k+1)*floatmin()
+            e1=_oa_γ(k+3)*_oa_upsum(mh+abs(lo),k+1)/abs(a)*(1+4_OA_U)+2_OA_U*abs(q1)+(k+1)*floatmin()
+            e2=_oa_γ(k+3)*_oa_upsum(ml+abs(hi),k+1)/abs(a)*(1+4_OA_U)+2_OA_U*abs(q2)+(k+1)*floatmin()
             vl,vh=a>0 ? (_oa_down(q1,e1),_oa_upto(q2,e2)) : (_oa_down(q2,e2),_oa_upto(q1,e1))
             (isnan(vl) || isnan(vh)) && continue
             ch|=tighten!(v,vl,vh)
@@ -522,9 +569,11 @@ function _oa_model_box(m::JuMP.Model;passes::Int=20)
     for _ in 1:passes
         changed=false
         for (f,(lo,hi)) in rows;changed|=prop!(f,lo,hi);end
-        for M in psd
-            n=round(Int,(sqrt(8length(M)+1)-1)/2);k=0;dg=zeros(n);idx=Dict{Tuple{Int,Int},Int}()
+        for (M,herm) in psd
+            n=herm ? isqrt(length(M)) : round(Int,(sqrt(8length(M)+1)-1)/2);k=0;dg=zeros(n);idx=Dict{Tuple{Int,Int},Int}()
             for j in 1:n,i in 1:j;k+=1;idx[(i,j)]=k;end
+            imk=Dict{Tuple{Int,Int},Int}()
+            herm && for j in 1:n,i in 1:j-1;k+=1;imk[(i,j)]=k;end
             for i in 1:n
                 f=M[idx[(i,i)]];changed|=prop!(f,0.0,Inf);dg[i]=_oa_iv(f,box)[2]
             end
@@ -533,6 +582,7 @@ function _oa_model_box(m::JuMP.Model;passes::Int=20)
                 # product and square root: relative error < 2u
                 r=sqrt(max(dg[i],0.0)*max(dg[j],0.0))*(1+4_OA_U)+floatmin()
                 changed|=prop!(M[idx[(i,j)]],-r,r)
+                herm && (changed|=prop!(M[imk[(i,j)]],-r,r))
             end
         end
         changed || break
