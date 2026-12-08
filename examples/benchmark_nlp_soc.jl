@@ -18,6 +18,10 @@ function prepare_case(path)
     # Stress scenarios (all default 1 = off): BENCH_LOAD_SCALE scales load p_nom/q_nom,
     # BENCH_DER_SCALE scales generator p_min/p_max (before the Q rule below),
     # BENCH_IMAX_SCALE scales every line/linecode i_max (thermal derating).
+    # Limitations of BENCH_DER_SCALE (kept as is so earlier stress results
+    # reproduce): it scales only `generator` p_min/p_max, not s_max or explicit
+    # q_min/q_max, and not `ibr` devices. The Q rule below then follows the
+    # scaled p_max, and the returned s_base is derived from the scaled p_max.
     ls=parse(Float64,get(ENV,"BENCH_LOAD_SCALE","1"));ds=parse(Float64,get(ENV,"BENCH_DER_SCALE","1"))
     is=parse(Float64,get(ENV,"BENCH_IMAX_SCALE","1"))
     if ls!=1
@@ -26,7 +30,7 @@ function prepare_case(path)
     end
     if ds!=1
         for g in values(get(net,"generator",Dict())), k in ("p_min","p_max");haskey(g,k) && (g[k]=Float64.(g[k]).*ds);end
-        push!(changes,"stress: DER p_max x$ds")
+        push!(changes,"stress: DER generator p_min/p_max x$ds")
     end
     if is!=1
         for fam in ("line","linecode"), d in values(get(net,fam,Dict()));haskey(d,"i_max") && (d["i_max"]=Float64.(d["i_max"]).*is);end
@@ -34,9 +38,12 @@ function prepare_case(path)
     end
     # Reactive capability: a generator without q_min/q_max/s_max has unbounded Q
     # (all 2064 ENWL reduced DERs). Apply BMOPFTools' augment_case rule
-    # |q| ≤ p_max·tan(acos pf), EN 50549-1 pf = 0.9 (BENCH_Q_PF=0 disables;
-    # frederikgeth/BMOPFTools.jl#560).
+    # |q| ≤ p_max·tan(acos pf), EN 50549-1 pf = 0.9 (frederikgeth/BMOPFTools.jl#560).
+    # BENCH_Q_PF=0 disables the rule (unlimited DER Q). Results committed under
+    # examples/results/ before December 2026, and IVROA findings 1–29, used
+    # unlimited Q: reproduce them with BENCH_Q_PF=0.
     pf=parse(Float64,get(ENV,"BENCH_Q_PF","0.9"))
+    0<=pf<=1 || throw(ArgumentError("BENCH_Q_PF must lie in [0, 1] (0 disables the reactive limits), got $pf"))
     if pf>0
         t=tan(acos(pf));n=0
         for g in values(get(net,"generator",Dict()))
@@ -63,6 +70,8 @@ function prepare_case(path)
             end
         end
     end
+    # s_base: a third of the larger of total load |S| and total generator p_max
+    # (after BENCH_LOAD_SCALE / BENCH_DER_SCALE), at least 1000 VA.
     load=sum((sum(abs.(complex.(d["p_nom"],d["q_nom"]))) for d in values(get(net,"load",Dict())));init=0.)
     gen=sum((sum(abs.(d["p_max"])) for d in values(get(net,"generator",Dict())));init=0.)
     net,max(load,gen,3000.)/3,changes,provenance

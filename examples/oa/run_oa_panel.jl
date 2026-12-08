@@ -2,24 +2,63 @@
 #
 #   julia --project=test/integration examples/oa/run_oa_panel.jl MANIFEST OUTPUT.json [CONFIGS] [MAX_BUSES] [SOC]
 #
-# MANIFEST is a JSON list of {"name","path"} (e.g. examples/results/nlp_soc_panel_manifest.json).
-# CONFIGS is a comma-separated list of names from oa_configs.jl (default OA_DEFAULT_PANEL).
-# MAX_BUSES skips larger cases (default 600). SOC="soc" adds an IVRSOC/Clarabel baseline.
-# The local IVRNLP solution (Ipopt) is the upper bound; gaps are (UB - LB)/|UB|.
-# Results are checkpointed after every configuration.
+# MANIFEST is a JSON list of {"name","path"} (e.g. examples/oa/manifest_enwl_small.json).
+# Paths may contain ${BMOPF_DATA} (default ~/Documents/GitHub/BMOPFDraftData) and
+# ${DTC_DATA} (default ~/Documents/GitHub/DistributionTestCases.jl/src/data), or any
+# other ${VAR} set in the environment; they are expanded when the manifest is read.
+# CONFIGS is a comma-separated list of names from oa_configs.jl (default
+# OA_DEFAULT_PANEL, the ablation panel of findings 1–6; OA_CURRENT_DEFAULT names
+# the current default configuration). MAX_BUSES skips larger cases (default
+# 600; recorded as "skipped" in the output). SOC="soc" adds an IVRSOC/Clarabel baseline.
+# The local IVRNLP solution (Ipopt, unverified) is the reference upper bound;
+# gaps are (UB - LB)/|UB|. Results are checkpointed after every case.
+# MosekTools is loaded only when a Mosek configuration (or repair) is requested.
 include(joinpath(@__DIR__,"..","benchmark_nlp_soc.jl"))
 include(joinpath(@__DIR__,"oa_configs.jl"))
-using MosekTools
 const FL=FormulationLab
+
+const OA_DATA_DEFAULTS=Dict("BMOPF_DATA"=>joinpath(homedir(),"Documents","GitHub","BMOPFDraftData"),
+    "DTC_DATA"=>joinpath(homedir(),"Documents","GitHub","DistributionTestCases.jl","src","data"))
+"Expand `\${VAR}` in a manifest path from ENV (BMOPF_DATA and DTC_DATA have defaults)."
+oa_expand_path(p::AbstractString)=replace(p,r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}"=>m->begin
+        k=m[3:end-1];v=get(ENV,k,get(OA_DATA_DEFAULTS,k,nothing))
+        v===nothing && error("manifest path $p uses \${$k}, which is not set");v
+    end)
+"Read a manifest (JSON list of {name, path, ...}) with expanded paths."
+function oa_read_manifest(manifest)
+    cases=JSON3.read(read(manifest,String),Vector{Dict{String,Any}})
+    for c in cases;c["path"]=oa_expand_path(c["path"]);end
+    cases
+end
+oa_data_path(parts...)=joinpath(get(ENV,"BMOPF_DATA",OA_DATA_DEFAULTS["BMOPF_DATA"]),parts...)
+oa_enwl_dir()=get(ENV,"ENWL_DIR",oa_data_path("benchmarks","ENWLbenchmark","reduced"))
+
+# Mosek is optional. Call `oa_require_mosek()` at top level (not inside a function
+# that then uses Mosek: the new methods are only visible to later top-level calls).
+oa_mosek_loaded()=isdefined(Main,:MosekTools)
+function oa_require_mosek()
+    oa_mosek_loaded() && return true
+    try
+        Core.eval(Main,:(using MosekTools));true
+    catch e
+        error("this run needs Mosek (a /mosek configuration or Mosek repair), but MosekTools could not be loaded: "*sprint(showerror,e))
+    end
+end
+function _oa_mosek_optimizer()
+    oa_mosek_loaded() || error("Mosek requested but MosekTools is not loaded; call oa_require_mosek() at top level first")
+    getglobal(Main,:MosekTools).Optimizer
+end
+"Does running `configs` need Mosek (Mosek solver, or LP dual repair of a Mosek configuration)?"
+oa_needs_mosek(configs)=any(OA_CONFIGS[n].solver==:mosek for n in configs)
 
 const OA_TIME_LIMIT=parse(Float64,get(ENV,"OA_TIME_LIMIT","120"))
 # Upper bounds from Ipopt with tight tolerances (finding 40): default tolerances
-# left objectives optimistic by up to ~1e-5 relative, so certified bounds could
+# left objectives optimistic by up to ~1e-5 relative, so safe bounds could
 # appear above them. OA_NLP_TOL=default restores Ipopt's defaults.
 const OA_NLP_TOL=get(ENV,"OA_NLP_TOL","1e-10")
 _oa_nlp_options()=OA_NLP_TOL=="default" ? ivr_ipopt_options(max_cpu_time=OA_TIME_LIMIT) :
     merge(ivr_ipopt_options(max_cpu_time=OA_TIME_LIMIT),(tol=parse(Float64,OA_NLP_TOL),constr_viol_tol=parse(Float64,OA_NLP_TOL)))
-_oa_optimizer(s)=s in (:clarabel,:clarabel_reg) ? Clarabel.Optimizer : s==:mosek ? Mosek.Optimizer : Ipopt.Optimizer
+_oa_optimizer(s)=s in (:clarabel,:clarabel_reg) ? Clarabel.Optimizer : s==:mosek ? _oa_mosek_optimizer() : Ipopt.Optimizer
 # Mosek solve form tried first (the other is the fallback). Form 1 (primal)
 # was the default until 2026-12-06: before `rlt_basis=:combine`, the dual
 # form stalled on near-dependent network RLT rows. With re-based rows form 2
@@ -33,20 +72,21 @@ _oa_solver_options(s)=s==:clarabel ? (verbose=false,time_limit=OA_TIME_LIMIT) :
     ivr_ipopt_options(max_cpu_time=OA_TIME_LIMIT,max_iter=3000)
 _oa_obbt_options(s)=s==:clarabel ? (verbose=false,time_limit=30.0) : s==:clarabel_reg ? oa_solver_options(:clarabel;time_limit=30.0) :
     s==:mosek ? (QUIET=true,MSK_IPAR_NUM_THREADS=1,MSK_IPAR_INTPNT_SOLVE_FORM=parse(Int,get(ENV,"OA_OBBT_FORM",string(OA_MOSEK_FORM)))) : ivr_ipopt_options(max_cpu_time=30.0)
-# A bound is reported from the conic dual objective when the solver stopped
-# near-optimal; only OPTIMAL (conic) / LOCALLY_SOLVED (NLP estimate) are "clean".
+# Besides the safe bound (`safe_bound_W`, valid for any solver status), a
+# numerical bound is reported from the conic dual objective when the solver
+# stopped near-optimal; only OPTIMAL (conic) / LOCALLY_SOLVED (NLP estimate) are "clean".
 const OA_NEAR=("OPTIMAL","ALMOST_OPTIMAL","SLOW_PROGRESS","LOCALLY_SOLVED","ALMOST_LOCALLY_SOLVED")
 
 # Exact grounding of near-ideal earthing shunts (OA_EXACT_GROUNDS=0 disables).
 # The exact reference and every relaxation are built from the same network.
 const OA_EXACT_GROUNDS=get(ENV,"OA_EXACT_GROUNDS","1")=="1"
-# LP dual repair before the certified bound. OA_REPAIR=1: always; OA_REPAIR=auto
-# (default): only when the certified bound trails the dual objective by more
+# LP dual repair before the safe bound. OA_REPAIR=1: always; OA_REPAIR=auto
+# (default): only when the safe bound trails the dual objective by more
 # than 0.02% of it, with a 60 s LP limit (docs/src/oa.md, findings 12, 22, 24);
 # OA_REPAIR=0: never.
 const OA_REPAIR=get(ENV,"OA_REPAIR","auto")
 # Repair uses Mosek as the LP solver, so only Mosek configurations get it (portability runs stay Mosek-free).
-_oa_repair(s)=OA_REPAIR=="0" || s!=:mosek ? (;) : (repair_optimizer=Mosek.Optimizer,
+_oa_repair(s)=OA_REPAIR=="0" || s!=:mosek ? (;) : (repair_optimizer=_oa_mosek_optimizer(),
     repair_solver_options=(QUIET=true,MSK_IPAR_NUM_THREADS=1,MSK_DPAR_OPTIMIZER_MAX_TIME=OA_REPAIR=="1" ? OA_TIME_LIMIT : 60.0),
     repair_threshold=OA_REPAIR=="1" ? 0.0 : 2e-4)
 function _oa_prepare(path)
@@ -65,9 +105,11 @@ function oa_case(net,sb,configs;soc=false,containment_limit=20_000)
     t=@elapsed ex=build_ivr_nlp_opf(net,Ipopt.Optimizer;options=ivr)
     r=FL.solve_ivr_nlp_opf(ex;solver_options=_oa_nlp_options())
     row["nlp"]=Dict("status"=>r.solve.termination_status,"objective_W"=>finite(r.objective),"build_seconds"=>t,
-        "variables"=>num_variables(ex.model))
+        "variables"=>num_variables(ex.model),"optimal"=>r.solve.optimal)
     ub=r.solve.optimal ? r.objective : NaN
     point=r.solve.optimal && num_variables(ex.model)<=containment_limit ? oa_point(ex.model) : nothing
+    # Containment of the local optimum is checked only when the NLP solved and is small enough.
+    row["containment_checked"]=point!==nothing
     row["oa"]=Dict{String,Any}()
     for name in configs
         c=OA_CONFIGS[name];entry=Dict{String,Any}("config"=>name)
@@ -144,21 +186,30 @@ function oa_case(net,sb,configs;soc=false,containment_limit=20_000)
 end
 
 function run_oa_panel(manifest,output;configs=OA_DEFAULT_PANEL,max_buses=600,soc=false)
-    cases=JSON3.read(read(manifest,String),Vector{Dict{String,Any}})
+    oa_needs_mosek(configs) && !oa_mosek_loaded() && error("configs need Mosek: call oa_require_mosek() at top level before run_oa_panel")
+    cases=oa_read_manifest(manifest)
     data=Dict("julia"=>string(VERSION),"ipopt"=>string(pkgversion(Ipopt)),"clarabel"=>string(pkgversion(Clarabel)),
-        "formulationlab_revision"=>readchomp(`git rev-parse HEAD`),"time_limit_seconds"=>OA_TIME_LIMIT,
+        "formulationlab_revision"=>readchomp(`git rev-parse HEAD`),"time_limit_seconds"=>OA_TIME_LIMIT,"max_buses"=>max_buses,
         "exact_grounds"=>OA_EXACT_GROUNDS,"nlp_tol"=>OA_NLP_TOL,"bench_q_pf"=>get(ENV,"BENCH_Q_PF","0.9"),"bench_load_scale"=>get(ENV,"BENCH_LOAD_SCALE","1"),"bench_der_scale"=>get(ENV,"BENCH_DER_SCALE","1"),"bench_imax_scale"=>get(ENV,"BENCH_IMAX_SCALE","1"),"dual_repair"=>OA_REPAIR,"mosek_form"=>OA_MOSEK_FORM,
         "configs"=>Dict(n=>Dict("families"=>OA_CONFIGS[n].families,"bounds"=>OA_CONFIGS[n].bounds,
             "solver"=>OA_CONFIGS[n].solver,"extra"=>Dict(string(k)=>string(v) for (k,v) in pairs(OA_CONFIGS[n].extra))) for n in configs),
         "cases"=>Any[])
     save()=open(io->JSON3.write(io,finite(data)),output,"w")
-    # Warm up compilation on the smallest case.
-    warm,sb,_,_=_oa_prepare(first(cases)["path"]);oa_case(warm,sb,configs)
+    # Warm up compilation on the first case (list the smallest first), so the
+    # timings of the first reported case exclude compilation.
+    try
+        warm,sb,_,_=_oa_prepare(first(cases)["path"]);oa_case(warm,sb,configs)
+    catch e
+        @warn "warm-up failed; the first case's times include compilation" exception=e
+    end
     for c in cases
         net,sb,changes,_=try _oa_prepare(c["path"]) catch e
             push!(data["cases"],merge(c,Dict("input_error"=>sprint(showerror,e)[1:min(end,300)])));save();continue
         end
-        length(net["bus"])>max_buses && continue
+        if length(net["bus"])>max_buses
+            push!(data["cases"],merge(c,Dict{String,Any}("buses"=>length(net["bus"]),"skipped"=>"more than max_buses=$max_buses buses")))
+            save();continue
+        end
         println("CASE ",c["name"]," buses=",length(net["bus"]));flush(stdout)
         row=merge(copy(c),Dict{String,Any}("buses"=>length(net["bus"]),"s_base_VA"=>sb,"changes"=>changes))
         push!(data["cases"],row)
@@ -172,5 +223,7 @@ if abspath(PROGRAM_FILE)==(@__FILE__)
     configs=length(ARGS)>=3 && !isempty(ARGS[3]) ? String.(split(ARGS[3],",")) : OA_DEFAULT_PANEL
     max_buses=length(ARGS)>=4 ? parse(Int,ARGS[4]) : 600
     soc=length(ARGS)>=5 && ARGS[5]=="soc"
-    run_oa_panel(ARGS[1],ARGS[2];configs,max_buses,soc)
+    oa_needs_mosek(configs) && oa_require_mosek()
+    # invokelatest: MosekTools may have been loaded inside this same top-level block.
+    Base.invokelatest(run_oa_panel,ARGS[1],ARGS[2];configs,max_buses,soc)
 end

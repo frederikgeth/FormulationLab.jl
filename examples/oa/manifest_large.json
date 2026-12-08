@@ -1,27 +1,27 @@
 [
  {
   "name": "network_13_Feeder_4.json",
-  "path": "/Users/uqfgeth/Documents/GitHub/BMOPFDraftData/benchmarks/ENWLbenchmark/reduced/network_13_Feeder_4.json",
+  "path": "${BMOPF_DATA}/benchmarks/ENWLbenchmark/reduced/network_13_Feeder_4.json",
   "collection": "ENWL"
  },
  {
   "name": "network_2_Feeder_4.json",
-  "path": "/Users/uqfgeth/Documents/GitHub/BMOPFDraftData/benchmarks/ENWLbenchmark/reduced/network_2_Feeder_4.json",
+  "path": "${BMOPF_DATA}/benchmarks/ENWLbenchmark/reduced/network_2_Feeder_4.json",
   "collection": "ENWL"
  },
  {
   "name": "Network_8_Feeder_2.json",
-  "path": "/Users/uqfgeth/Documents/GitHub/BMOPFDraftData/benchmarks/ENWLbenchmark/reduced/Network_8_Feeder_2.json",
+  "path": "${BMOPF_DATA}/benchmarks/ENWLbenchmark/reduced/Network_8_Feeder_2.json",
   "collection": "ENWL"
  },
  {
   "name": "lvtestcase/snapshots/lvtestcase_pmd_t500.dss",
-  "path": "/Users/uqfgeth/Documents/GitHub/DistributionTestCases.jl/src/data/lvtestcase/snapshots/lvtestcase_pmd_t500.dss",
+  "path": "${DTC_DATA}/lvtestcase/snapshots/lvtestcase_pmd_t500.dss",
   "collection": "DistributionTestCases"
  },
  {
   "name": "lvtestcase/snapshots/lvtestcase_pmd_t1000.dss",
-  "path": "/Users/uqfgeth/Documents/GitHub/DistributionTestCases.jl/src/data/lvtestcase/snapshots/lvtestcase_pmd_t1000.dss",
+  "path": "${DTC_DATA}/lvtestcase/snapshots/lvtestcase_pmd_t1000.dss",
   "collection": "DistributionTestCases"
  }
 ]

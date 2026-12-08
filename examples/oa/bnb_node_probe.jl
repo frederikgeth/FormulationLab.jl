@@ -5,23 +5,33 @@
 # Builds and solves the root relaxation, rebuilds it from its own bounds, then
 # branches on the K voltage boxes with the largest McCormick duals (midpoint of
 # the rotated real part) and rebuilds/solves both children. Reports build and
-# solve seconds, certified gap, change from the root bound, and containment of
-# the local NLP optimum in the child that contains it. MTHREADS: Mosek threads;
-# NOFB=1: no fallback solve; CUTOFF=1: repair only when it decides pruning.
-# CFG picks the configuration (its solver is used; Clarabel runs need no Mosek), e.g.
+# solve seconds, safe-bound gap (vs the local NLP objective, not verified),
+# change from the root bound, and containment of the local NLP optimum in the
+# child that contains it. MTHREADS: Mosek threads; NOFB=1: no fallback solve;
+# CUTOFF=1: repair only when it decides pruning (the cutoff is the local NLP
+# objective from Ipopt with OA_NLP_TOL tolerances, default 1e-10; the probe
+# stops if that solve is not optimal).
+# CFG picks the configuration (its solver is used). MosekTools is loaded only
+# for a /mosek configuration, so Clarabel runs need no Mosek installation, e.g.
 # CFG=default+linecone+psd/nominal/drop/rltcomb/clarreg for the default line-PSD setup.
+# CASE is a path or a reduced ENWL feeder name in ENWL_DIR (default
+# ${BMOPF_DATA}/benchmarks/ENWLbenchmark/reduced).
 include(joinpath(@__DIR__,"run_oa_panel.jl"))
 const F=FormulationLab
 case=ARGS[1];K=parse(Int,get(ARGS,2,"3"))
 cfg=get(ENV,"CFG","default+linecone/nominal/drop/rltcomb/mosek")
-path=isfile(case) ? case : joinpath(get(ENV,"ENWL_DIR",joinpath(homedir(),"Documents/GitHub/BMOPFDraftData/benchmarks/ENWLbenchmark/reduced")),case*".json")
+c=OA_CONFIGS[cfg]
+c.solver==:mosek && oa_require_mosek()
+path=isfile(case) ? case : joinpath(oa_enwl_dir(),case*".json")
 net,sb,_,_=_oa_prepare(path)
 ivr=IVRNLPOptions(lifting=:powers,transformer_scaling=:nominal,ground_scaling=:voltage,s_base=sb,objective=:source_import)
 scale=F._ivrn_objective_scale(ivr)
 ex=build_ivr_nlp_opf(net,Ipopt.Optimizer;options=ivr)
-ub=F.solve_ivr_nlp_opf(ex;solver_options=ivr_ipopt_options(max_cpu_time=120.0)).objective
+# Tight tolerances, as in run_oa_panel.jl (finding 40): the UB is a pruning cutoff.
+rn=F.solve_ivr_nlp_opf(ex;solver_options=_oa_nlp_options())
+rn.solve.optimal || error("local NLP solve not optimal ($(rn.solve.termination_status)); no upper bound / cutoff for the probe")
+ub=rn.objective
 point=oa_point(ex.model)
-c=OA_CONFIGS[cfg]
 extra=Dict{Symbol,Any}(pairs(c.extra))
 :obbt in c.bounds && (extra[:obbt_solver_options]=_oa_obbt_options(c.solver))
 get(extra,:obbt_rank,:width)==:dual && (extra[:obbt_rank_solver_options]=_oa_solver_options(c.solver))
