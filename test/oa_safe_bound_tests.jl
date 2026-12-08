@@ -230,7 +230,6 @@ end
     # Garbage duals: still a valid (weaker) bound.
     for seed in 1:20
         rng=Random.MersenneTwister(seed)
-        cd(c)=c isa ConstraintRef{<:Any,<:Any,<:Any} && JuMP.constraint_object(c).set isa MOI.HermitianPositiveSemidefiniteConeTriangle ? randn(rng,9) : Float64.(JuMP.dual(c))
         r0,c0,rows=FormulationLab._oa_safe_parts(m;conic_dual=c->randn(rng,9))
         b=first(FormulationLab._oa_safe_eval(r0,c0,rows,[y for (_,_,y) in rows],FormulationLab._oa_model_box(m)))
         @test b<=opt
@@ -252,4 +251,45 @@ end
         end
         @test ok
     end
+end
+
+@testset "Safe bound: overflow and underflow" begin
+    F=FormulationLab;Q(x)=Rational{BigInt}(x)
+    # Overflowing sums never give +Inf or NaN: −Inf (any coefficient order).
+    for perm in ([1,2,3,4],[3,4,1,2],[1,3,2,4],[3,1,4,2],[4,3,2,1])
+        m=Model();@variable(m,v[1:4]);for i in 1:4;fix(v[i],1e8);end
+        c=[1.7e300,1.7e300,-1.7e300,-1.7e300][perm]
+        @objective(m,Min,sum(c[i]*v[i] for i in 1:4))
+        r0,c0,rows=F._oa_safe_parts(m)
+        b=first(F._oa_safe_eval(r0,c0,rows,Float64[],F._oa_model_box(m)))
+        @test b==-Inf || (isfinite(b) && b<=0)
+    end
+    for c in ([1e300,-1e300,-1e300],[-1e300,-1e300,1e300])
+        m=Model();@variable(m,v[1:3]);fix.(v,[2e8,1.5e8,1.5e8])
+        @objective(m,Min,sum(c[i]*v[i] for i in 1:3))
+        r0,c0,rows=F._oa_safe_parts(m)
+        b=first(F._oa_safe_eval(r0,c0,rows,Float64[],F._oa_model_box(m)))
+        @test !isnan(b) && b<=-1e308
+    end
+    @test F._oa_down(Inf,0.0)==-Inf && F._oa_down(NaN,0.0)==-Inf && F._oa_upto(-Inf,0.0)==Inf && F._oa_down(1.0,Inf)==-Inf
+    # Overflowed interval arithmetic in box closing gives no box, not (Inf, Inf).
+    m=Model();@variable(m,x);@variable(m,1e300<=z<=1e301)
+    @constraint(m,1e10x-1e10z==0);@objective(m,Min,1e-300x)
+    box=F._oa_safe_box(m,(pairs=[],scale=Dict{Int,Float64}()),(variables=Dict{Int,NTuple{2,Float64}}(),))
+    @test box[x][1]<=1e300
+    @test first(F._oa_safe_eval(Dict(x=>(1e-300,1e-300,1)),F._OA_ZERO,Tuple{AffExpr,Any,Float64}[],Float64[],box))<=1.0
+    # PSD off-diagonal bound with an underflowing diagonal product.
+    for d in (1e-162,2.2e-162,1e-170)
+        m=Model();@variable(m,w[1:3]);@constraint(m,w in MOI.PositiveSemidefiniteConeTriangle(2))
+        @constraint(m,w[1]<=d);@constraint(m,w[3]<=d)
+        box=F._oa_model_box(m)
+        @test Q(box[w[2]][1])<=-Q(d) && Q(box[w[2]][2])>=Q(d)
+    end
+    # Lifted-pair box with underflowing products and a small scale.
+    m=Model();@variable(m,-1e-200<=a<=1e-200);@variable(m,1e-200<=b<=2e-200);@variable(m,Y)
+    L=F._OALift(m;scale=Dict(F._oa_key(a)=>1e-150,F._oa_key(b)=>1e-150))
+    push!(L.pairs,(a,b,Y))
+    box=F._oa_safe_box(m,L,(variables=Dict{Int,NTuple{2,Float64}}(),))
+    σ=1e-150*1e-150
+    @test Q(box[Y][1])<=Q(-1e-200)*Q(2e-200)/Q(σ) && Q(box[Y][2])>=Q(1e-200)*Q(2e-200)/Q(σ)
 end

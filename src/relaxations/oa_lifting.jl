@@ -119,6 +119,8 @@ function _oa_canon(L::_OALift,f)
 end
 _oa_isconst(L::_OALift,f)=isempty(_oa_canon(L,f).terms)
 
+const _OA_CLEAN_RTOL=1e-14
+
 """
 Canonical form of `f` with cancellation round-off removed.
 
@@ -128,8 +130,14 @@ only when it is below `rtol` times the sum of the magnitudes that were added to
 form it, never because it is small next to the rest of the row: behind a stiff
 ground a row reads 1e14·Vn + ΣI = 0, and its unit coefficients are real.
 Returns the cleaned form and the magnitude sum of its constant.
+
+`rtol` (`_OA_CLEAN_RTOL` = 1e-14, about 90 units of round-off) is a judgement,
+not a proof: alias coefficients are themselves rounded, so residue and a genuine
+coefficient below ~1e-14 of the cancelled magnitudes cannot be told apart in
+floating point. Floating-point elimination (aliasing, RLT re-basis) is listed
+among the unverified steps of the IVROA safe bound.
 """
-function _oa_canon_clean(L::_OALift,f;rtol=1e-12)
+function _oa_canon_clean(L::_OALift,f;rtol=_OA_CLEAN_RTOL)
     f=f isa Number ? JuMP.AffExpr(float(real(f))) : f isa JuMP.VariableRef ? JuMP.AffExpr(0.0,f=>1.0) : f
     coef=JuMP.AffExpr(0.0);mag=JuMP.AffExpr(0.0)   # insertion-ordered: the term order must not depend on hashing
     constant=f.constant;cmag=abs(f.constant)
@@ -156,7 +164,7 @@ function _oa_canon_clean(L::_OALift,f;rtol=1e-12)
 end
 
 """`a − κ·b` with cancellation round-off removed (see `_oa_canon_clean`)."""
-function _oa_combine_clean(a::JuMP.AffExpr,κ::Float64,b::JuMP.AffExpr;rtol=1e-12)
+function _oa_combine_clean(a::JuMP.AffExpr,κ::Float64,b::JuMP.AffExpr;rtol=_OA_CLEAN_RTOL)
     x=a.constant-κ*b.constant
     g=JuMP.AffExpr(abs(x)<=rtol*(abs(a.constant)+abs(κ*b.constant)) ? 0.0 : x)
     for (v,ca) in a.terms
@@ -197,7 +205,7 @@ function _oa_aliases!(L::_OALift;max_terms=2,max_fill=typemax(Int))
             any(x->abs(x[2])<=1e-7s,t) && continue
             length(t)<=max_terms || continue
             rhs=o.set.value-g.constant
-            abs(rhs)<=1e-12*(abs(o.set.value)+cmag) && (rhs=0.0)  # cancellation round-off
+            abs(rhs)<=_OA_CLEAN_RTOL*(abs(o.set.value)+cmag) && (rhs=0.0)  # cancellation round-off
             if length(t)==1
                 v,c=t[1];_oa_key(v) in L.homog && continue
                 JuMP.fix(v,rhs/c;force=true);fixed+=1;changed=true;continue
@@ -325,27 +333,34 @@ coordinates at ±1e-10 that are identically zero, whose moments then make every
 minor through them tight (no Slater point). Returns the number fixed.
 
 Acceptance, for the computed y (sparse QR solve):
-- every entry of r = Aᵀy must be its target (1 at x_j, 0 elsewhere) up to the
-  a-priori error of evaluating Aᵀy in floating point, γ_k·(|Aᵀ||y|) with k
-  the longest column of A plus one (see the error model in `oa_bounds.jl`):
-  a larger entry means y is not a certificate for x_j alone;
-- the residual ‖Aᵀy − e_j‖ must also be below `tol·1e-3` (stiff rows: a near-
-  perfect ground with admittance ~1e11 makes a variable *nearly* determined,
-  and fixing it would cut off feasible points by ~1e-11 with multipliers ~1e11).
-The fixed value is bᵀy in floating point, so the fix holds up to round-off of
-that size, not exactly. It is snapped to 0 only when it is small (below
-1e-10·max(1, ‖b‖∞‖y‖∞)) and the candidate's stored interval (`box`,
-variable => (lo, hi)) contains 0; without an interval it is never snapped.
+- a floating-point screen: ‖Aᵀy − e_j‖ below `tol·1e-3` (stiff rows: a
+  near-perfect ground with admittance ~1e11 makes a variable *nearly*
+  determined), and every entry of Aᵀy at its target up to the a-priori
+  evaluation error γ_k·(|Aᵀ||y|);
+- then an exact check in rational arithmetic: after dropping round-off entries
+  of y, Aᵀy = e_j must hold exactly, and bᵀy (with fixed variables folded into b
+  exactly) must be exactly representable in Float64. Only then is x_j fixed to
+  that value, so a fix never removes a feasible point; otherwise x_j stays free.
+`box` is accepted for compatibility and not used.
 """
 function _oa_fix_determined!(model::JuMP.Model,candidates;tol=1e-9,box=nothing)
     cand=[v for v in candidates if !_oa_fixed(v)]
     isempty(cand) && return 0
     rows=[JuMP.constraint_object(c) for c in JuMP.all_constraints(model,JuMP.AffExpr,JuMP.MOI.EqualTo{Float64})]
     col=Dict{JuMP.VariableRef,Int}();I=Int[];J=Int[];V=Float64[];b=Float64[]
+    Q(x)=Rational{BigInt}(x)
+    exact=Tuple{Vector{Tuple{Int,Float64}},Rational{BigInt}}[]   # (free terms, exact rhs) per row
     for o in rows
         g=_oa_free(o.func);isempty(g.terms) && continue
         push!(b,o.set.value-g.constant);r=length(b)
-        for (v,c) in g.terms;iszero(c) || (push!(I,r);push!(J,get!(col,v,length(col)+1));push!(V,c));end
+        rhs=Q(o.set.value)-Q(o.func.constant);terms=Tuple{Int,Float64}[]
+        for (v,c) in o.func.terms
+            iszero(c) && continue
+            _oa_fixed(v) && (rhs-=Q(c)*Q(_oa_fixval(v));continue)
+            k=get!(col,v,length(col)+1);push!(terms,(k,c))
+        end
+        for (v,c) in g.terms;iszero(c) || (push!(I,r);push!(J,col[v]);push!(V,c));end
+        push!(exact,(terms,rhs))
     end
     isempty(b) && return 0
     A=sparse(I,J,V,length(b),length(col))
@@ -359,19 +374,26 @@ function _oa_fix_determined!(model::JuMP.Model,candidates;tol=1e-9,box=nothing)
         e=zeros(length(col));e[j]=1.0
         y=F\e
         r=At*y
-        # Residual test (stiff rows, see the docstring).
+        # Floating-point screen: residual test (stiff rows, see the docstring),
+        # then every entry at its target up to the evaluation error of Aᵀy.
         norm(r-e)<=tol*1e-3 || continue
-        # Every entry must be its target up to the evaluation error of Aᵀy.
         err=_oa_γ(k+2).*(absAt*abs.(y)).+k*_OA_ETA
         all(i->abs(r[i]-e[i])<=err[i],eachindex(r)) || continue
-        # Snap round-off to exact zero (only where 0 is a possible value): the
-        # rows that determine x_j also imply lifted relations, and a 1e-16
-        # mismatch can carry multipliers ~1e11.
-        val=dot(b,y)
-        # Without a stored interval nothing shows that 0 is possible: no snap.
-        lo,hi=box===nothing ? (1.0,-1.0) : get(box,v,(1.0,-1.0))
-        abs(val)<=1e-10*max(1.0,norm(b,Inf)*norm(y,Inf)) && lo<=0<=hi && (val=0.0)
-        JuMP.fix(v,val;force=true);n+=1
+        # Exact check in rational arithmetic: any y with Aᵀy = e_j exactly proves
+        # x_j = bᵀy on every feasible point. Round-off entries of the computed y
+        # are dropped first; if the identity is not exact, x_j is left free. The
+        # value is fixed only if bᵀy is exactly representable, so the fix never
+        # removes a feasible point.
+        ymax=maximum(abs,y);S=[i for i in eachindex(y) if abs(y[i])>1e-12*ymax]
+        s=Dict{Int,Rational{BigInt}}();val=Q(0)
+        for i in S
+            yi=Q(y[i]);terms,rhs=exact[i]
+            for (c,a) in terms;s[c]=get(s,c,Q(0))+Q(a)*yi;end
+            val+=rhs*yi
+        end
+        all(((c,x),)->x==(c==j ? 1 : 0),s) && get(s,j,Q(0))==1 || continue
+        vf=Float64(val);Q(vf)==val || continue
+        JuMP.fix(v,vf;force=true);n+=1
     end
     n
 end
