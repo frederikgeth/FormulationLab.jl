@@ -67,7 +67,7 @@ strength at a fraction of its cost?*
 
 The design choices and their measured effect (scaling, minors, RLT basis, PSD
 blocks, OBBT variants, solver settings) are recorded with dates in the findings
-log of PR #17 (to be added as `docs/src/oa_findings.md`). The defaults of
+log (`oa_findings.md`, added with the benchmark harness). The defaults of
 `OAOptions` are the best tested setup.
 
 ## Stiff grounds
@@ -128,7 +128,7 @@ build2 = build_opf(net, f2; optimizer=Clarabel.Optimizer)
 (with ``X=xx^T``) satisfies every relaxation row and stored bound, and that
 every presolve fix matches it. The tests use it for every family combination.
 `oa_safe_bound(build)` returns the safe bound of a solved build;
-`repair_optimizer=HiGHS.Optimizer` (any LP solver) repairs its linear
+`repair_optimizer` (an LP solver, e.g. `Clarabel.Optimizer`) repairs its linear
 multipliers first, also available through `solve_ivr_oa_opf`.
 `OAOptions(minor_basis=:drop)` writes minors of short-line voltage pairs on
 the drop coordinate.
