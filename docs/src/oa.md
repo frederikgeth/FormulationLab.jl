@@ -1606,6 +1606,32 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
       Under stress the UB is still verified, and the LB has to come from
       IVRSDP's safe bound.
 
+53. **One call brackets the optimum: 15 of 17 reduced ENWL cases close to
+    ≤ 1.7e-5% from the multiplier LB alone. The two negative-curvature stress
+    cases get a 0.18% / 0.41% bracket from IVRSDP's safe bound.**
+    (`global_optimality_bracket`, `src/certificates/bracket.jl`.)
+    - **Flow.** Solve IVRNLP. Compute the multiplier LB (it needs the solve's
+      duals, so it goes before the UB, which may re-solve). Compute the
+      verified UB. Only if the bracket is wider than `gap_tolerance` (default
+      1e-4%) and a relaxation optimizer is given, run `certified_portfolio`
+      (IVRSDP by default) and keep the larger LB. Every result reports
+      `lower_source`, `lower_evidence` (`:rounding_aware` / `:safe_conic`),
+      `upper_evidence` (`:verified_model_relative`), `fully_verified=false`
+      and the list of unverified steps of both bounds.
+    - **Results** (tight Ipopt, Clarabel):
+      | cases | status | gap | LB from | time |
+      |---|---|---|---|---|
+      | 12 base feeders | closed | 4e-8 – 1.7e-5% | multiplier | 0.1–10 s (8_2: 97 s, dense UB) |
+      | 13_4, 18_9, 13_1 DER ×2 | closed | 7e-7 – 6.5e-6% | multiplier | 0.6–4.9 s |
+      | 2_4 DER ×2 (λmin −0.19) | open | 0.179% | IVRSDP | 52 s |
+      | 8_2 DER ×2 (λmin −1.45) | open | 0.408% | IVRSDP | 190 s |
+    - **Reading.** Hidden convexity (ZᵀHZ ⪰ 0) holds on most stress cases too,
+      so the cheap path covers 15/17. The two open cases are exactly the
+      negative-curvature ones of findings 35 and 49–51, and there the gap is
+      IVRSDP's relaxation gap. The UB costs more than the LB on large feeders
+      (dense Krawczyk, 93 s on 8_2), so a sparse Krawczyk is now the main
+      speed item.
+
 ## Cones and solvers
 
 `cones=:auto` uses rotated cones and PSD blocks with a conic solver (Clarabel).
@@ -1684,6 +1710,11 @@ rounded upward), so `nlp_global_certificate(build).lower_bound ≤ OPT ≤
 verified_upper_bound(build).upper_bound`. The UB is verified relative to the
 stored JuMP model (see the returned `assumptions`). The LB is rounding-aware but
 not fully verified (finding 48). See finding 52.
+
+`global_optimality_bracket(input, Ipopt.Optimizer; options, solver_options,
+relaxation_optimizer=Clarabel.Optimizer)` does all of this in one call. It adds
+IVRSDP's safe bound only when the multiplier bound leaves the bracket wider
+than `gap_tolerance`, and reports the evidence level of each side (finding 53).
 
 ## Scope
 

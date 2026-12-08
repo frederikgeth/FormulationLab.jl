@@ -132,6 +132,11 @@ Details: `docs/src/oa.md`, findings 1–40; results in `examples/oa/results/`.
 
 ## Log
 
+- 2026-12-08: `global_optimality_bracket` (finding 53): verified UB plus
+  multiplier LB, escalating to IVRSDP's safe LB only when needed. It closes
+  15/17 reduced ENWL cases (base and DER ×2) to ≤ 1.7e-5%. 2_4 / 8_2 DER ×2
+  (negative curvature) are bracketed at 0.179% / 0.408%. Next: sparse Krawczyk
+  (the UB dominates time on 8_2); tighter LB on negative-curvature cases.
 - 2026-12-08: Verified upper bound (finding 52): `verified_upper_bound` pins
   controls, Newton-refines and runs a Krawczyk existence test with a-priori
   rounding bounds, then bounds the inequalities and objective over the box.

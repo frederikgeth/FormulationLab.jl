@@ -351,3 +351,19 @@ end
         @test verified_upper_bound(ex;max_dense=10).status==:too_large
     end
 end
+
+@testset "IVRNLP global optimality bracket" begin
+    tight=ivr_ipopt_options(tol=1e-10,constr_viol_tol=1e-10)
+    net,sb=linivr_case(segments=2,delta=true,loading=1.5),1e4
+    b=global_optimality_bracket(net,Ipopt.Optimizer;options=_oa_ivr(sb),solver_options=tight)
+    @test b.status==:closed && b.lower_source==:multiplier && b.relaxation===nothing
+    @test b.lower_bound<=b.upper_bound && b.gap_percent<=1e-4
+    @test b.upper_evidence==:verified_model_relative && b.lower_evidence==:rounding_aware
+    @test !b.fully_verified && !isempty(b.unverified)
+    # A negative tolerance never closes, which forces the conic lower bound.
+    bc=global_optimality_bracket(net,Ipopt.Optimizer;options=_oa_ivr(sb),solver_options=tight,
+        relaxation_optimizer=Clarabel.Optimizer,gap_tolerance=-1.0,relaxation_methods=(:ivrsdp,:ivroa))
+    @test bc.status==:open && bc.relaxation!==nothing && isfinite(bc.relaxation.bound)   # IVROA's (IVRSDP is −Inf here: unboxed)
+    @test bc.lower_bound==max(bc.multiplier.lower_bound,bc.relaxation.bound) && bc.lower_bound<=bc.upper_bound
+    @test bc.relaxation.bound<=bc.upper_bound
+end
