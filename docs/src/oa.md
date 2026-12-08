@@ -1244,7 +1244,7 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
       19_4 under load ×1.2. A certified portfolio (max of both bounds) takes
       the better of each.
 
-42. **The local NLP optimum's own multipliers certify global optimality on
+42. **The local NLP optimum's own multipliers give a tight lower bound (see finding 48 for what is proven) on
     every base ENWL feeder, in seconds, without solving a relaxation.**
     (`examples/oa/nlp_lagrangian_certificate.jl`)
     - **Test.** IVRNLP is a QCQP. With Ipopt's multipliers y (tol 1e-10), the
@@ -1257,7 +1257,7 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
     - **Results (pf 0.9 data).** ZᵀHZ is PSD to roundoff (λ_min ≈ −1e-17 vs
       λ_max 0.001–0.27) on 23_3, 9_4, 5_6, 18_6, 13_1, 18_9, 19_4, 3_2, 13_4
       and 2_4 (78–4192 variables, null spaces 8–522), and on 13_4 under DER
-      ×2: certified globally optimal in 0.01–18 s, almost all of it dense
+      ×2: lower bound matches the candidate objective, in 0.01–18 s, almost all of it dense
       null-space computation. 13_1's certified SDP gap (0.013%) was therefore
       solver and certification loss, not a relaxation gap.
     - **Where it fails.** 2_4 under DER ×2 has 38 negative eigenvalues
@@ -1273,8 +1273,8 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
       relaxation idea, whose multipliers may restore PSD-ness when the
       convex hull is tight.
 
-43. **The NLP-multiplier certificate made rounding-safe: every base ENWL
-    feeder is certified globally optimal to within 1e-8 – 8e-5 % of the
+43. **The NLP-multiplier bound made rounding-aware (not fully verified; finding 48): every base ENWL
+    feeder's lower bound is within 1e-8 – 8e-5 % of the candidate's
     objective.** (`examples/oa/nlp_safe_certificate.jl`)
     - **Bound.** For sign-projected multipliers y of the quadratic rows,
       f(x) ≥ L(x, y) for every feasible x. Feasible points satisfy Ax = b
@@ -1300,7 +1300,7 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
 
       This is far tighter than any relaxation (8_2: IVRSDP 0.028%, IVROA
       0.012%), and needs no conic solve: the local optima are provably
-      globally optimal to within solver accuracy. Where the reduced
+      globally optimal to within solver accuracy, *if* the candidate is feasible (not verified; finding 48). Where the reduced
       Lagrangian Hessian has genuine negative curvature (2_4 DER ×2), the
       −½λ_min R² term makes the bound useless, as expected. That is where
       relaxations or bespoke cuts are needed.
@@ -1342,7 +1342,7 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
       0.41% SDP gap.
 
 45. **Certifiable network reduction: the 7023-bus original is certified
-    globally optimal to 0.00023% in 3 s.** (`examples/oa/reduced_certificate.jl`)
+    lower-bounded to within 0.00023% of its candidate objective in 3 s (not a verified certificate; finding 48).** (`examples/oa/reduced_certificate.jl`)
     - **Soundness rule.** Certify on any model whose feasible set contains the
       projection of the original's, with the same objective:
       LB(reduced) ≤ OPT(reduced) ≤ OPT(original) ≤ f*(original). Mapping the
@@ -1390,7 +1390,7 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
       R₁₁⁻¹R₁₂.
 
 
-46. **The sparse certificate is now rigorous: verified ‖R₁₁⁻¹‖ and eigenvalue
+46. **The sparse bound gets a comparison-matrix ‖R₁₁⁻¹‖ bound and a Weyl eigenvalue margin (still not fully verified; finding 48):
     margins.**
     - **‖R₁₁⁻¹‖₂.** For triangular R, |R⁻¹| ≤ M(R)⁻¹ entrywise, with the
       comparison matrix M(R) (Higham, Accuracy and Stability, Thm 8.12), so
@@ -1405,7 +1405,7 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
     - **The bound is not pessimistic on these factors:** ‖R₁₁⁻¹‖ ≤ 7 (23_3),
       116 (13_1), 209 (3_2), 702 (13_4), 362 (2_4), 1180 (8_2). Certified
       gaps: 13_1 9.8e-6 %, 3_2 5.1e-6 %, 13_4 5.8e-6 %, 2_4 8.5e-6 %, 8_2
-      1.5e-5 % (`rigorous=true` everywhere). Through the reduction pipeline:
+      1.5e-5 % (the then `rigorous=true` flag overclaimed; finding 48). Through the reduction pipeline:
       7023-bus original 1.46e-5 % (certificate 5.7 s, total 50 s), 991-bus
       original 6.8e-6 % (0.1 s / 1.2 s).
 
@@ -1431,6 +1431,35 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
     with explicit neutrals; certification through relaxation-only network
     reductions (`:exact_circuit`); and 7023-bus multiconductor scale. A
     proper literature review is still needed before claiming novelty.
+
+
+48. **Correction: what findings 42–46 prove and what they don't.** A review of
+    the prototype for a fully verified implementation
+    (frederikgeth/BMOPFTools.jl#590) identified overclaims here. The bound
+    is correct in exact arithmetic for the stated quantities, but:
+    - **The upper bound is unverified.** Every "certified gap" in findings
+      42–46 compares the lower bound with the *candidate's* objective. A
+      candidate that is infeasible within solver tolerance can show a zero gap
+      (e.g. min x on [0, 1] with εx ≥ ε, at x = 0). Certifying global
+      optimality needs a verified feasible witness (verified upper bound)
+      as well: LB ≤ OPT ≤ UB.
+    - **Not fully verified rounding.** The sparse null-space residual is
+      measured in approximate QR coordinates (Q's rounding not covered); the
+      rounding margin ρ uses magnitudes of the *assembled* coefficients, which
+      misses cancellation during assembly; the box comes from IVROA's bound
+      pipeline, whose implications from quadratic rows are not proved on the
+      stored coefficients (#590 shows a `prevfloat` example where such an
+      implication is false). The former `rigorous` flag (true whenever the bound
+      was finite) overclaimed; it is now `verified=false`,
+      `upper_bound_verified=false`.
+    - **The reduction is not bit-exact.** `:exact_circuit` rebuilds merged
+      impedances in floating point (`fl(0.1·3)` differs from the sum of two
+      stamped segments), so transferring the bound to the original needs a
+      verified mapping or a conservative relaxation.
+    - **What stands:** the method, the numerical evidence that the local
+      optima are (very likely) globally optimal on the base ENWL feeders, the
+      speed, and where it fails (negative curvature under heavy DER export).
+      Read the reported gaps as high-quality numerical estimates.
 
 ## Cones and solvers
 
@@ -1469,7 +1498,7 @@ f2 = IVROA(s_base=sb, objective=:source_import, bounds=[:declared, :propagate, :
 build2 = build_opf(net, f2; optimizer=Clarabel.Optimizer)
 ```
 
-### Global optimality certificates from a local NLP solution
+### Lower bounds on the global optimum from a local NLP solution
 
 ```julia
 using FormulationLab, Ipopt
@@ -1477,17 +1506,19 @@ opts = IVRNLPOptions(lifting=:powers, s_base=sb, objective=:source_import)
 tight = ivr_ipopt_options(tol=1e-10, constr_viol_tol=1e-10)
 # Solve the original, certify through a relaxation-only reduction:
 pc = certify_global_optimality(net, Ipopt.Optimizer; options=opts, solver_options=tight)
-pc.lower_bound, pc.objective, pc.gap_percent   # certified LB ≤ global optimum ≤ objective (W)
+pc.lower_bound, pc.objective, pc.gap_percent   # LB (rounding-aware) and the *candidate* objective (not a verified UB)
 # Or certify an already solved IVRNLP build directly:
-c = nlp_global_certificate(build; method=:sparse)   # :dense is fully rigorous (small models)
+c = nlp_global_certificate(build; method=:sparse)   # rounding-aware lower bound, not fully verified
 ```
 
-The certificate uses the local solution's multipliers. It is tight when the
-reduced Lagrangian Hessian is PSD (`c.min_eigenvalue ≥ 0` up to rounding),
-which holds on every base ENWL feeder (findings 42–45). Where it is clearly
-negative, use a relaxation (`certified_portfolio`). All margins are verified
-bounds: ‖R₁₁⁻¹‖₂ from the comparison matrix of R₁₁, and the eigenvalue margin
-from the rounding of ZᵀHZ plus the eigensolver's backward error (Weyl).
+The bound uses the local solution's multipliers. It is tight against the
+candidate objective when the reduced Lagrangian Hessian is PSD
+(`c.min_eigenvalue ≥ 0` up to rounding), which holds on every base ENWL
+feeder tested (findings 42–45). Where it is clearly negative, use a relaxation
+(`certified_portfolio`). It is a rounding-aware lower bound, **not a fully
+verified one**, and the candidate objective is not a verified upper bound, so a
+small gap is not a certificate of global optimality (finding 48;
+frederikgeth/BMOPFTools.jl#590 has a fully verified design).
 
 `oa_containment_report(build, oa_point(exact_model))` checks that an exact point
 (with ``X=xx^T``) satisfies every relaxation row and stored bound, and that

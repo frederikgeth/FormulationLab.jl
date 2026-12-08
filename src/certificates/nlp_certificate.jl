@@ -8,10 +8,19 @@
 # multipliers of the linear inequalities and variable bounds kept as
 # constraints, r the residual):
 #   L(x) ≥ L(x₀) − Σ νₖ(aₖᵀx₀ − rhsₖ) − ‖Zᵀr‖·R − ½(max(0,−λmin(ZᵀHZ)) + ε)·R² − δ − ρ,
-# with R ≥ ‖w‖ over a box valid for every feasible point (IVROA's declared and
-# propagated bounds), ε for eigenvalue rounding, δ for the inexact null space
-# and ρ for summation rounding. If ZᵀHZ ⪰ 0 the bound is tight: the local
-# optimum is globally optimal to within the margins.
+# with R ≥ ‖w‖ over a box (IVROA's declared and propagated bounds), ε for
+# eigenvalue rounding, δ for the inexact null space and ρ for summation
+# rounding. If ZᵀHZ ⪰ 0 the bound is tight against the candidate objective.
+#
+# Status (see frederikgeth/BMOPFTools.jl#590 for a fully verified design): this
+# is a *rounding-aware lower bound, not a fully verified one*. Known gaps: the
+# null-space residual is measured in approximate QR coordinates (Q's rounding is
+# not covered); ρ uses magnitudes of the assembled coefficients (cancellation
+# during assembly is not covered); the box relies on IVROA's bound pipeline,
+# whose quadratic-row implications are not proved on the stored coefficients.
+# The candidate objective is *not* a verified upper bound (the candidate may be
+# infeasible within solver tolerance), so a small gap is not a certificate of
+# global optimality.
 
 function _nlpc_quad(f,idx,n)
     I=Int[];J=Int[];V=Float64[];q=zeros(n);c=0.0
@@ -35,19 +44,23 @@ _nlpc_off(s,y)=s isa JuMP.MOI.Interval ? _oa_set_offset(s,y) : _oa_set_offset(s)
 """
     nlp_global_certificate(build::IVRNLPBuild; method=:sparse) -> NamedTuple
 
-Certified lower bound on the global optimum of the IVRNLP problem in `build`,
-from its current (locally optimal) solution and constraint duals, without any
-relaxation solve. Fields: `lower_bound` and `objective` (SI objective units, W),
-`gap_percent`, `min_eigenvalue` (of the reduced Lagrangian Hessian ZᵀHZ;
-≥ 0 up to rounding means the local optimum is globally optimal), `nullity`,
-`terms` (margin contributions, model units), `rigorous`, `seconds`.
+Rounding-aware lower bound on the global optimum of the IVRNLP problem in
+`build`, from its current (locally optimal) solution and constraint duals,
+without any relaxation solve. Fields: `lower_bound` and `objective` (SI
+objective units, W; `objective` is the *candidate's* objective, not a verified
+upper bound), `gap_percent` (candidate objective vs lower bound), `min_eigenvalue`
+(of the reduced Lagrangian Hessian ZᵀHZ; ≥ 0 up to rounding means the bound is
+tight against the candidate), `nullity`, `terms` (margin contributions, model
+units), `verified=false`, `upper_bound_verified=false`, `seconds`.
+
+Not a fully verified bound (see the file header and frederikgeth/BMOPFTools.jl#590):
+treat the result as a high-quality numerical estimate of a valid lower bound.
 
 `method=:sparse` (default) builds Z from a sparse QR with column pivoting
-(Z = P[−R₁₁⁻¹R₁₂; I]); its null-space margin uses a verified bound on ‖R₁₁⁻¹‖₂
-from the comparison matrix of R₁₁ (two triangular solves on non-negative data).
-`method=:dense` uses an SVD (orthonormal Z), practical only for small models.
-`rigorous` is true when the bound is finite; all margin terms are verified
-bounds up to the documented rounding factors. The bound is valid for any multipliers; it is
+(Z = P[−R₁₁⁻¹R₁₂; I]); its null-space margin bounds ‖R₁₁⁻¹‖₂ via the comparison
+matrix of R₁₁ (two triangular solves on non-negative data), but the residual is
+measured in approximate QR coordinates. `method=:dense` uses an SVD
+(orthonormal Z), practical only for small models. The bound is valid for any multipliers; it is
 useful when ZᵀHZ ⪰ 0, i.e. where the problem is "convex on the affine set".
 """
 function nlp_global_certificate(build::IVRNLPBuild;method::Symbol=:sparse)
@@ -147,7 +160,7 @@ function nlp_global_certificate(build::IVRNLPBuild;method::Symbol=:sparse)
     lb=L0-comp-zr*Rw-0.5*(max(0.0,-λmin)+εeig)*Rw^2-δ-ρ
     scale=_ivrn_objective_scale(ivr);fstar=JuMP.objective_value(m)
     (lower_bound=lb*scale,objective=fstar*scale,gap_percent=100*(fstar-lb)/max(abs(fstar),eps()),
-     min_eigenvalue=λmin,nullity=length(λ),unboxed,rigorous=isfinite(lb),inverse_norm_bound=invnorm,
+     min_eigenvalue=λmin,nullity=length(λ),unboxed,verified=false,upper_bound_verified=false,inverse_norm_bound=invnorm,
      terms=(L0_gap=fstar-L0,complementarity=comp,stationarity=zr*Rw,curvature=0.5*(max(0.0,-λmin)+εeig)*Rw^2,
             nullspace=δ,rounding=ρ,radius=Rw,equality_residual=eqres),
      seconds=time()-t0)
@@ -158,12 +171,16 @@ end
                               reduction=:exact_circuit, method=:sparse) -> NamedTuple
 
 Solve the IVRNLP problem on `input` with `optimizer` (e.g. Ipopt; tight
-tolerances recommended) and certify its global optimality. With
-`reduction=:exact_circuit` the certificate is computed on a reduced network
-(circuit-exact series merges, intermediate bus bounds dropped). That reduction
-is a relaxation (`reduction_report(...)["relaxation_only"]` is checked), so
-LB(reduced) ≤ OPT(original) and the reported gap is against the original
-optimum. `reduction=:none` certifies the original model directly.
+tolerances recommended) and compute a rounding-aware lower bound on its global
+optimum (`nlp_global_certificate`). With `reduction=:exact_circuit` the bound is
+computed on a reduced network (series merges, intermediate bus bounds dropped);
+the reduction is intended as a relaxation (`reduction_report(...)["relaxation_only"]`
+is checked), so LB(reduced) ≤ OPT(original) in exact arithmetic. The merged
+impedances are rebuilt in floating point (e.g. `fl(0.1·3)` vs the sum of two
+stamped segments), so the transfer is not bit-exact; a verified mapping is
+future work. The gap is against the original candidate objective, which is not
+a verified upper bound: a small gap is evidence, not a certificate.
+`reduction=:none` bounds the original model directly.
 
 Returns `(; lower_bound, objective, gap_percent, certificate, reduction)` in SI
 objective units (W); `certificate` is the `nlp_global_certificate` result.

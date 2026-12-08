@@ -12,7 +12,7 @@ for path in ARGS
     ivr=IVRNLPOptions(lifting=:powers,transformer_scaling=:nominal,ground_scaling=:voltage,s_base=sb,objective=:source_import)
     t=@elapsed pc=certify_global_optimality(net,Ipopt.Optimizer;options=ivr,solver_options=tight,reduction=Symbol(get(ENV,"REDUCTION","exact_circuit")))
     println(rpad(basename(path),28)," buses ",pc.reduction===nothing ? "-" : "$(pc.reduction.buses_before)→$(pc.reduction.buses_after)",
-        " objective=",round(pc.objective;sigdigits=10)," W  certified LB=",round(pc.lower_bound;sigdigits=10)," W  gap vs original %=",round(pc.gap_percent;sigdigits=3),
+        " objective=",round(pc.objective;sigdigits=10)," W  lower bound (not verified)=",round(pc.lower_bound;sigdigits=10)," W  gap vs original candidate %=",round(pc.gap_percent;sigdigits=3),
         " | certificate ",round(pc.certificate.seconds;digits=1),"s, total ",round(t;digits=1),"s")
     flush(stdout)
 end

@@ -36,9 +36,11 @@ in order:
     ≤0.04% on base ENWL, 7 s on 13_4, with OBBT, ranking, node rebuilds,
     `repair_cutoff`. Better than IVRSDP on 13_4 (all scenarios) and on 8_2
     base / load ×1.2; weak under thermal stress (3% on 2_4 / 8_2 DER ×2).
-- **Certified near-global optimality**: with a tight Ipopt optimum (tol 1e-10)
-  and the certified bound, ENWL feeders are certified to within ~0.01% of the
-  global optimum, without branch and bound.
+- **Near-global optimality (numerical evidence, not a verified certificate)**:
+  the NLP-multiplier lower bound matches the tight Ipopt candidate to ~1e-5 %
+  on every base ENWL feeder tested; the candidate is not a verified feasible
+  witness, and the bound is rounding-aware but not fully verified (finding 48;
+  a fully verified design is frederikgeth/BMOPFTools.jl#590).
 - **Infeasible stressed cases** are detected by both relaxations in seconds
   (solver status, not yet a certificate).
 - **Generic certificate**: `oa_model_safe_bound` certifies any conic model
@@ -130,6 +132,12 @@ Details: `docs/src/oa.md`, findings 1–40; results in `examples/oa/results/`.
 
 ## Log
 
+- 2026-12-08: Correction (finding 48): the NLP-multiplier "certificates" are
+  rounding-aware lower bounds compared with an unverified candidate objective,
+  not certificates of global optimality; `rigorous` replaced by `verified=false`,
+  `upper_bound_verified=false`; `:exact_circuit` is not bit-exact. Docs, PR text
+  and API docstrings corrected. Fully verified design: BMOPFTools#590 (verified
+  LB + verified feasible witness UB).
 - 2026-12-08: Benchmark policy: profile only on the reduced ENWL feeders (plus the
   907-bus test case). The unreduced originals carry easily fixed data artefacts
   (series chains, dangling lines) and are dropped from further studies; the

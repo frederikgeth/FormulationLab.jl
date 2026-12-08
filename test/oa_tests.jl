@@ -323,7 +323,7 @@ end
         r=_FLOA.solve_ivr_nlp_opf(ex;solver_options=tight);@test r.solve.optimal
         for method in (:dense,:sparse)
             c=nlp_global_certificate(ex;method)
-            @test c.unboxed==0 && c.rigorous && isfinite(c.inverse_norm_bound)
+            @test c.unboxed==0 && !c.verified && !c.upper_bound_verified && isfinite(c.inverse_norm_bound)
             @test c.lower_bound<=c.objective+1e-9*abs(c.objective)      # a valid lower bound
             @test c.gap_percent<1e-3                                     # tight on these convex-on-affine cases
         end
