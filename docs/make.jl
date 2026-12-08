@@ -29,6 +29,7 @@ makedocs(;
             "Fixed transformers and regulators"=>"sdp_transformers.md",
             "Lifted nonlinear cuts"=>"lnc.md",
             "Exact-network outer approximation"=>"oa.md",
+            "Global optimality bracket"=>"certificates.md",
         ],
         "Exact IVR"=>[
             "Performance findings"=>"ivr_findings.md",
