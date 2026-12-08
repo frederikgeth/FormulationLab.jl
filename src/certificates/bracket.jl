@@ -3,25 +3,113 @@
 #   LB ≤ OPT ≤ UB
 #
 # UB: `verified_upper_bound` (exactly feasible point next to the candidate,
-#     verified relative to the stored JuMP model).
+#     verified relative to the stored JuMP model, under its listed assumptions).
 # LB: the post-solve bounds in `lower_methods`: `:verified` (`verified_lower_bound`,
-#     augmented Lagrangian with a verified convexity certificate) and/or
-#     `:multiplier` (`nlp_global_certificate`, null-space form, rounding-aware);
-#     both are tight when the reduced Lagrangian Hessian is PSD. If the bracket is still wider
-#     than `gap_tolerance` and a relaxation optimizer is given, the safe conic
-#     bound of `certified_portfolio` (IVRSDP by default). The larger valid LB wins.
+#     augmented Lagrangian with a Cholesky convexity certificate; rounding-aware,
+#     box unverified) and/or `:multiplier` (`nlp_global_certificate`, null-space
+#     form, rounding-aware with known unverified steps); both are tight when the
+#     reduced Lagrangian Hessian is PSD. If the bracket is still wider than
+#     `gap_tolerance` and a relaxation optimizer is given, the conic lower bound
+#     comes from `certified_portfolio` (to be renamed `safe_bound_portfolio`):
+#     a Neumaier–Shcherbina safe bound with a-priori rounding error terms, whose
+#     box provenance and network→model mapping are not verified. The larger LB wins.
 #
-# Evidence: no part of this is called "certified" or "fully verified". Every
-# result carries `fully_verified=false` and the list of unverified steps of the
-# bounds it uses (see frederikgeth/BMOPFTools.jl#590 and finding 48).
+# Evidence: no result here is fully verified. Every result carries
+# `fully_verified=false`, the evidence level of each side and the list of
+# unverified steps of the bounds it uses (see frederikgeth/BMOPFTools.jl#590 and
+# finding 48).
 
 const _BRACKET_LB_NOTES=Dict(
-    :verified=>["verified LB: relative to the stored JuMP model, but the box comes from IVROA's bound pipeline (network metadata), not re-derived from the stored rows",
-                "verified LB: network→model mapping not verified"],
+    :verified=>["augmented-Lagrangian LB (verified_lower_bound): rounding-aware relative to the stored JuMP model, but the box comes from IVROA's bound pipeline (network metadata), not re-derived from the stored rows",
+                "augmented-Lagrangian LB: network→model mapping not verified"],
     :multiplier=>["multiplier LB: null-space residual in approximate QR coordinates, assembly cancellation and the IVROA box's quadratic-row implications are not verified (finding 48)",
                   "multiplier LB: network→model mapping not verified"],
-    :ivrsdp=>["conic LB (IVRSDP): Neumaier–Shcherbina safe bound; entry box from formulation magnitude bounds and network→model mapping not verified"],
-    :ivroa=>["conic LB (IVROA): Neumaier–Shcherbina safe bound; box pipeline (declared + propagated bounds) and network→model mapping not verified"])
+    :ivrsdp=>["conic LB (IVRSDP): safe bound with a-priori rounding error terms; not verified: box provenance (IVRSDP magnitude rows), network→model mapping"],
+    :ivroa=>["conic LB (IVROA): safe bound with a-priori rounding error terms; not verified: box provenance (IVROA bound pipeline), network→model mapping"])
+
+const _BRACKET_LB_EVIDENCE=Dict(:verified=>:rounding_aware_box_unverified,:multiplier=>:rounding_aware,
+                                :ivrsdp=>:safe_conic,:ivroa=>:safe_conic)
+
+# IVRNLPOptions fields that do not change the optimisation problem in SI units:
+# unit/row scalings, exact eliminations (checked by the formulation) and exact lifts, as documented
+# in `IVRNLPOptions`. `s_base` and `objective` are reproduced by SDPOptions. Every
+# other field (today `power_terms`, `transformer_nameplate`, and any field added
+# later) is treated as problem-changing and must keep its default for IVRSDP.
+const _BRACKET_SDP_REPRODUCED=(:s_base,:objective)
+const _BRACKET_PROBLEM_PRESERVING=(:objective_scale,:current_power_bases,:generator_power_bases,
+    :lifted_power_base,:power_sharing,:specialization,:linear_elimination,:passive_component_limit,
+    :series_selection,:ground_scaling,:transformer_scaling,:row_scaling,:kcl_row_max_base,:lifting,
+    :observation_support_threshold,:observation_selection,:observation_sharing,
+    :fixed_observation_elimination,:fixed_bound_elimination,:coincident_voltage_bounds,
+    :device_elimination,:zero_load_elimination,:load_power_lifting,:load_power_base,:load_power_bases,
+    :load_power_row_scaling,:load_power_row_base,:load_power_row_bases)
+
+# Problem-changing IVRNLPOptions fields that SDPOptions(s_base, objective) cannot reproduce.
+function _bracket_sdp_mismatch(options::IVRNLPOptions)
+    d=IVRNLPOptions()
+    [f for f in fieldnames(IVRNLPOptions) if !(f in _BRACKET_SDP_REPRODUCED) && !(f in _BRACKET_PROBLEM_PRESERVING) &&
+        !isequal(getfield(options,f),getfield(d,f))]
+end
+
+# IVR keywords that make IVROA bound exactly the problem `options` defines. IVROA needs
+# lifting != :off; `lifting=:powers` only adds exact P/Q definitions (IVRNLPOptions:
+# "physical outputs are unchanged"), so it does not change the feasible set.
+function _bracket_ivroa_ivr(options::IVRNLPOptions)
+    o=options.lifting==:off ? IVRNLPOptions(;(f=>getfield(options,f) for f in fieldnames(IVRNLPOptions))...,lifting=:powers) : options
+    o,(;(f=>getfield(o,f) for f in fieldnames(IVRNLPOptions) if !(f in (:s_base,:objective)))...)
+end
+
+_bracket_refused(msg)=(bound=-Inf,seconds=0.0,status="refused",error=msg)
+
+# Conic lower bounds on the problem defined by `options`, one `certified_portfolio`
+# call per method. Methods that cannot represent `options` are refused (recorded in
+# `results[method].error`), never run on a different problem.
+function _bracket_relaxation(input,optimizer,options::IVRNLPOptions,methods,relaxation_kwargs)
+    kw=Dict{Symbol,Any}(pairs(relaxation_kwargs))
+    sdp_kw=get(kw,:sdp_options,(;));oa_kw=get(kw,:oa_options,(;))
+    base=(;(k=>v for (k,v) in kw if !(k in (:sdp_options,:oa_options,:methods,:s_base,:objective)))...)
+    results=Dict{Symbol,NamedTuple}()
+    for m in methods
+        m in (:ivrsdp,:ivroa) || throw(ArgumentError("unknown relaxation method :$m"))
+        if m==:ivrsdp
+            bad=_bracket_sdp_mismatch(options)
+            clash=intersect(keys(sdp_kw),(:s_base,:objective))
+            if !isempty(bad)
+                results[m]=_bracket_refused("IVRSDP cannot represent the IVRNLP options $(join(bad,", ")): SDPOptions(s_base, objective) would bound a different problem");continue
+            elseif !isempty(clash)
+                results[m]=_bracket_refused("sdp_options must not set $(join(clash,", ")): the problem is defined by `options`");continue
+            end
+            results[m]=certified_portfolio(input,optimizer;s_base=options.s_base,objective=options.objective,
+                methods=(:ivrsdp,),sdp_options=sdp_kw,base...).results[:ivrsdp]
+        else
+            clash=[k for k in keys(oa_kw) if k==:ivr || k in fieldnames(IVRNLPOptions)]
+            if !isempty(clash)
+                results[m]=_bracket_refused("oa_options must not set $(join(clash,", ")): the IVR problem is defined by `options`");continue
+            end
+            ivr,ivrkw=_bracket_ivroa_ivr(options)
+            oa=merge(ivrkw,oa_kw)
+            # guard: the formulation the portfolio builds must carry exactly these IVR options
+            f=try IVROA(;s_base=options.s_base,objective=options.objective,oa...) catch e
+                results[m]=(bound=-Inf,seconds=0.0,status="error",error=sprint(showerror,e)[1:min(end,300)]);continue end
+            all(k->isequal(getfield(f.options.ivr,k),getfield(ivr,k)),fieldnames(IVRNLPOptions)) ||
+                (results[m]=_bracket_refused("IVROA options do not reproduce `options`");continue)
+            results[m]=certified_portfolio(input,optimizer;s_base=options.s_base,objective=options.objective,
+                methods=(:ivroa,),oa_options=oa,base...).results[:ivroa]
+        end
+    end
+    best=argmax(m->results[m].bound,collect(keys(results)))
+    (bound=results[best].bound,best,results)
+end
+
+# Bracket status from the final bounds. Both sides are already rounded outward
+# (LB downward, UB upward), so the comparison is strict with no tolerance: any
+# LB > UB contradicts the stated assumptions of one of the bounds.
+function _bracket_status(lb,ub,ub_verified::Bool,gap_tolerance)
+    ub_verified || return :no_upper_bound
+    lb>ub && return :inconsistent
+    gap=100*(ub-lb)/max(abs(ub),eps())
+    gap<=gap_tolerance ? :closed : :open
+end
 
 """
     global_optimality_bracket(input, optimizer; options::IVRNLPOptions, solver_options=(),
@@ -36,18 +124,37 @@ recommended) and bracket its global optimum: `lower_bound ≤ OPT ≤ upper_boun
 best of the post-solve bounds in `lower_methods` (default both: `:verified`,
 `verified_lower_bound`; `:multiplier`, `nlp_global_certificate`; the result
 reports which one won and its evidence level) and, when the bracket is wider than
-`gap_tolerance` (percent) and `relaxation_optimizer` is given, also the safe
-bound of `certified_portfolio(input, relaxation_optimizer; methods=relaxation_methods,
-relaxation_kwargs...)`. The larger lower bound is reported.
+`gap_tolerance` (percent) and `relaxation_optimizer` is given, also the conic
+safe bounds of `certified_portfolio` for `relaxation_methods` (each method run
+on its own; `relaxation_kwargs` are passed on: `solver_options`, `repair_*`,
+`sdp_options`, `oa_options`). The larger lower bound is reported.
 
-Fields: `status` (`:closed` when `gap_percent ≤ gap_tolerance`, `:open`,
-`:no_upper_bound` when the UB could not be verified, `:solve_failed`),
-`lower_bound`, `upper_bound`, `gap_percent`, `lower_source`
-(`:verified`, `:multiplier`, `:ivrsdp`, `:ivroa`), `lower_evidence`
-(`:verified_model_relative` (box unverified), `:rounding_aware` or `:safe_conic`), `upper_evidence` (`:verified_model_relative` or `:none`),
-`fully_verified=false`, `unverified` (the steps not verified, for both bounds),
-`candidate` (solver objective, W), `lower` (the post-solve results by method),
-`upper`, `relaxation` (the underlying results), `seconds`.
+The relaxations bound the problem defined by `options`, or are refused:
+
+- IVROA receives every `options` field (as IVR keywords merged with
+  `relaxation_kwargs.oa_options`, which must not set IVR fields itself). IVROA
+  needs `lifting != :off`; `lifting=:off` is replaced by `:powers`, which only
+  adds exact P/Q definitions and does not change the feasible set.
+- IVRSDP only sees `SDPOptions(s_base, objective)`. Fields that rescale, lift or
+  eliminate exactly (scalings, unit bases, `objective_scale`, exact
+  eliminations, `lifting`, observation and load-power options) are accepted;
+  every other field (today `power_terms` and `transformer_nameplate`) changes the
+  problem and must keep its default, otherwise IVRSDP is not run and
+  `relaxation.results[:ivrsdp]` has `status="refused"` and an `error` message.
+
+Fields: `status` (`:closed` when `0 ≤ gap_percent ≤ gap_tolerance`, `:open`,
+`:inconsistent` when `lower_bound > upper_bound` with a verified UB, which shows
+that the assumptions of one of the bounds fail (also when IVROA's bound stages
+report infeasibility, bound `+Inf`); `:no_upper_bound` when the UB could not be
+verified, `:solve_failed`), `inconsistent_sources` (the lower-bound sources
+above the UB, empty otherwise), `lower_bound`, `upper_bound`, `gap_percent`,
+`lower_source` (`:verified`, `:multiplier`, `:ivrsdp`, `:ivroa`),
+`lower_evidence` (`:rounding_aware_box_unverified` for `verified_lower_bound`,
+`:rounding_aware` for the multiplier bound, `:safe_conic` for the conic bounds),
+`upper_evidence` (`:verified_model_relative` or `:none`), `fully_verified=false`,
+`unverified` (the steps not verified, for both bounds), `candidate` (solver
+objective, W), `lower` (the post-solve results by method), `upper`,
+`relaxation` (`(; bound, best, results)` or `nothing`), `seconds`.
 """
 function global_optimality_bracket(input,optimizer;options::IVRNLPOptions,solver_options=(),
         relaxation_optimizer=nothing,relaxation_methods=(:ivrsdp,),relaxation_kwargs=(;),
@@ -58,7 +165,7 @@ function global_optimality_bracket(input,optimizer;options::IVRNLPOptions,solver
     ex=build_ivr_nlp_opf(input,optimizer;options)
     r=solve_ivr_nlp_opf(ex;solver_options)
     if !r.solve.optimal
-        return (status=:solve_failed,lower_bound=-Inf,upper_bound=Inf,gap_percent=Inf,lower_source=nothing,
+        return (status=:solve_failed,inconsistent_sources=Symbol[],lower_bound=-Inf,upper_bound=Inf,gap_percent=Inf,lower_source=nothing,
             lower_evidence=nothing,upper_evidence=:none,fully_verified=false,unverified=String[],candidate=NaN,
             lower=nothing,upper=nothing,relaxation=nothing,seconds=time()-t0)
     end
@@ -73,15 +180,17 @@ function global_optimality_bracket(input,optimizer;options::IVRNLPOptions,solver
     gapf(l)=isfinite(ub) ? 100*(ub-l)/max(abs(ub),eps()) : Inf
     relax=nothing
     if gapf(lb)>gap_tolerance && relaxation_optimizer!==nothing
-        relax=certified_portfolio(input,relaxation_optimizer;s_base=options.s_base,objective=options.objective,
-            methods=relaxation_methods,relaxation_kwargs...)
+        relax=_bracket_relaxation(input,relaxation_optimizer,options,relaxation_methods,relaxation_kwargs)
         if relax.bound>lb;lb=relax.bound;src=relax.best;end
     end
     gap=gapf(lb)
-    status=!upper.verified ? :no_upper_bound : (gap<=gap_tolerance ? :closed : :open)
+    status=_bracket_status(lb,ub,upper.verified,gap_tolerance)
+    srcs=Pair{Symbol,Float64}[k=>v.lower_bound for (k,v) in lower]
+    relax===nothing || append!(srcs,[k=>v.bound for (k,v) in relax.results])
+    inconsistent=status==:inconsistent ? [k for (k,v) in srcs if v>ub] : Symbol[]
     unverified=vcat(upper.verified ? ["UB: "*a for a in upper.assumptions] : String[],_BRACKET_LB_NOTES[src])
-    (status,lower_bound=lb,upper_bound=ub,gap_percent=gap,lower_source=src,
-     lower_evidence=src==:verified ? :verified_model_relative : src==:multiplier ? :rounding_aware : :safe_conic,
+    (status,inconsistent_sources=inconsistent,lower_bound=lb,upper_bound=ub,gap_percent=gap,lower_source=src,
+     lower_evidence=_BRACKET_LB_EVIDENCE[src],
      upper_evidence=upper.verified ? :verified_model_relative : :none,
      fully_verified=false,unverified,candidate=cand,lower,upper,relaxation=relax,seconds=time()-t0)
 end

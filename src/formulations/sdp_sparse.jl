@@ -51,6 +51,8 @@ function _sdp_sorted_subset(a, b)
     ia > length(a)
 end
 
+# `bound` (magnitudes of the block's coordinates, or nothing) records the safe
+# bound's entry box (`_sdp_record_block_box!`); a missing bound is counted.
 function _sdp_psd(model,m,cone;bound=nothing)
     if haskey(model.ext,:soc_policy)
         H=@variable(model,[1:m,1:m] in HermitianMatrixSpace())
@@ -60,19 +62,21 @@ function _sdp_psd(model,m,cone;bound=nothing)
     m==0 && return zeros(ComplexF64,0,0)
     if m==1
         x=@variable(model,lower_bound=0)
-        H1=reshape([x+0im],1,1);bound===nothing || _sdp_record_block_box!(model,H1,bound)
+        H1=reshape([x+0im],1,1);_sdp_record_block_box!(model,H1,bound)
         return H1
     elseif m==2
         a=@variable(model);b=@variable(model);c=@variable(model);d=@variable(model)
         @constraint(model,[a,b,sqrt(2)*c,sqrt(2)*d] in RotatedSecondOrderCone())
-        H2=[a+0im c+im*d;c-im*d b+0im];bound===nothing || _sdp_record_block_box!(model,H2,bound)
+        H2=[a+0im c+im*d;c-im*d b+0im];_sdp_record_block_box!(model,H2,bound)
         return H2
     elseif cone==:hermitian
-        return @variable(model,[1:m,1:m] in HermitianPSDCone())
+        Hh=@variable(model,[1:m,1:m] in HermitianPSDCone())
+        _sdp_record_block_box!(model,Hh,bound)
+        return Hh
     end
     X=@variable(model,[1:2m,1:2m],PSD)
     haskey(model.ext,:ac_audit) && push!(model.ext[:ac_audit].real_embeddings,X)
-    bound===nothing || _sdp_record_block_box!(model,X,bound)
+    _sdp_record_block_box!(model,X,bound)
     [(X[i,j]+X[m+i,m+j]+im*(X[m+i,j]-X[i,m+j]))/2 for i in 1:m,j in 1:m]
 end
 
@@ -453,7 +457,7 @@ function _sdp_sparse_moment(model,A,supports,options,diagnostics;scales=ones(siz
     # construction. Only clique restrictions must be PSD. PSD completion gives
     # an equivalent global feasible moment, possibly with different free entries.
     H=@variable(model,[1:m,1:m] in HermitianMatrixSpace())
-    (Mb=_sdp_reduced_bound(model,N))===nothing || _sdp_record_block_box!(model,H,Mb)
+    _sdp_record_block_box!(model,H,_sdp_reduced_bound(model,N))
     function entry(i,j)
         out=JuMP.GenericAffExpr{ComplexF64,JuMP.VariableRef}(0im)
         for a in 1:m,b in 1:m
@@ -486,15 +490,38 @@ function _sdp_sparse_moment(model,A,supports,options,diagnostics;scales=ones(siz
     SDPSparseMoment(n,cliques,grams,parents,entries),Matrix{ComplexF64}(I,n,n)
 end
 
-# |y| bounds from the coordinate magnitudes for z = N y (y = N⁺ z): certification only.
+# Bounds on the reduced coordinates y of z = N y from the coordinate magnitudes
+# |z| ≤ m (safe-bound entry box only; returns nothing when no box is recorded).
+#
+# Derivation (exact arithmetic on the floating-point matrices P and N; P need
+# not be the exact pseudo-inverse, any matrix is valid). Assume z = N y exactly
+# (range membership of AC-feasible states: not verified, see sdp_numerics.jl)
+# and |z| ≤ m. With R = I − P N: P z = y − R y, so y = P z + R y and
+# componentwise |y| ≤ |P| m + |R| |y|. Taking ∞-norms, with ρ ≥ ‖|R|‖∞ < 1,
+# ‖y‖∞ ≤ ‖|P| m‖∞ + ρ‖y‖∞, hence ‖y‖∞ ≤ T := ‖|P| m‖∞/(1 − ρ), and then
+# |y_a| ≤ (|P| m)_a + (Σ_b |R_ab|)·T. The computed R̂ = fl(I − fl(P N)) satisfies
+# |R| ≤ (1 + 2u)|R̂| + γ_{n+4}|P||N| (complex inner products of length n).
+# Every quantity is rounded upward with the a-priori model of sdp_numerics.jl.
+# A box is refused when ρ ≥ 0.5 (P far from a left inverse) or |P| m is not finite.
 function _sdp_reduced_bound(model,N)
     mz=get(model.ext,:sdp_magnitudes,nothing);mz===nothing && return nothing
-    P=pinv(N)
-    [begin
+    n,r=size(N);r==0 && return Float64[]
+    P=pinv(N);aP=abs.(P)
+    pm=zeros(r)
+    for a in 1:r
         t=0.0
-        for k in axes(P,2);c=abs(P[a,k]);c>0 && (t+=c*mz[k]);end
-        t
-     end for a in axes(P,1)]
+        for k in 1:n;c=aP[a,k];c>0 && (t+=c*mz[k]);end    # exact zeros skipped: no 0·∞
+        pm[a]=_sdp_up(t,n+3)
+        isfinite(pm[a]) || return nothing
+    end
+    S=_sdp_up.(aP*abs.(N),n+5)                  # ≥ |P||N| (two hypots, a product, n−1 sums)
+    Rh=Matrix{ComplexF64}(I,r,r)-P*N
+    Rub=_sdp_up.(abs.(Rh).+_sdp_γ(n+4).*S,8)    # ≥ |R| entrywise
+    rs=[_sdp_up(sum(view(Rub,a,:)),r) for a in 1:r]
+    ρ=maximum(rs)
+    (isfinite(ρ) && ρ<0.5) || return nothing
+    T=_sdp_up(maximum(pm)/(1-ρ),3)
+    [_sdp_up(pm[a]+rs[a]*T,2) for a in 1:r]
 end
 
 function _sdp_local_cliques(model,A,N,cliques,parents,selections,supports,
@@ -531,7 +558,8 @@ function _sdp_local_cliques(model,A,N,cliques,parents,selections,supports,
         scales=[norm(N[i,:]) for i in selected]
         T=T*Diagonal(scales)
         mz=get(model.ext,:sdp_magnitudes,nothing)
-        H=_sdp_psd(model,r,options.cone;bound=mz===nothing ? nothing : [mz[i]/scales[k] for (k,i) in enumerate(selected)])
+        # Local coordinates h with z_i = scales[k]·h_k for the selected i: |h_k| ≤ m_i/scales[k].
+        H=_sdp_psd(model,r,options.cone;bound=mz===nothing ? nothing : [_sdp_up(mz[i]/scales[k],1) for (k,i) in enumerate(selected)])
         # Associate the symbolic congruence as (T*H)*Tᴴ. Expanding every
         # G[i,j] independently costs O(|C|²r²); the factored construction is
         # O(|C|r² + |C|²r) and is algebraically identical.

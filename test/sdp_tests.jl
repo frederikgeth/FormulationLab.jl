@@ -26,14 +26,14 @@ end
         @test result.rank_ratio < 1e-6
         @test !solve_diagnostics(result).physical_feasibility_certified
         @test !solve_diagnostics(result).bound_certified
-        # Certified bound (projected duals over the AC-lift box): valid and tight.
+        # Safe bound (projected duals over the AC-lift box): valid and tight.
         sbd=result.numerical_diagnostics[:safe_bound]
         @test sbd!==nothing && sbd.finite && sbd.unboxed==0
         @test exact_p*(1-1e-4)<=sbd.bound<=exact_p*(1+1e-7)+1e-6
     end
     @test net==original
-    # Certificate soundness: the AC optimum, lifted into an audited build, meets
-    # every row and lies inside the box the certified bound relies on.
+    # Safe-bound soundness: the AC optimum, lifted into an audited build, meets
+    # every row and lies inside the box the safe bound relies on.
     b=build_sdp_opf(net,Clarabel.Optimizer;options=SDPOptions(s_base=1e4,objective=:source_import,audit=true))
     r=solve_sdp_opf(b;solver_options=(verbose=false,tol_gap_abs=1e-8,tol_feas=1e-9))
     pt=ACPoint(voltage=r.voltage_candidate,currents=Dict(k=>ComplexF64.(v) for (k,v) in r.current_candidate))
@@ -42,7 +42,7 @@ end
     @test cr.max_constraint_violation<1e-6
     @test all(v->box[v][1]-1e-7<=cr.values[v]<=box[v][2]+1e-7,keys(cr.values))
     @test r.numerical_diagnostics[:safe_bound].bound<=JuMP.value(v->cr.values[v],JuMP.objective_function(b.model))*b.objective_scale+1e-6
-    # Certified portfolio: the larger of the IVRSDP and IVROA certified bounds.
+    # Portfolio (certified_portfolio): the larger of the IVRSDP and IVROA safe bounds.
     pf=certified_portfolio(net,Clarabel.Optimizer;s_base=1e4,solver_options=(verbose=false,))
     @test haskey(pf.results,:ivrsdp) && haskey(pf.results,:ivroa)
     @test pf.bound==maximum(x->x.bound,values(pf.results))
@@ -162,3 +162,5 @@ include("sdp_static_tests.jl")
 include("lnc_tests.jl")
 
 include("sdp_numerics_tests.jl")
+
+include("sdp_safe_bound_tests.jl")

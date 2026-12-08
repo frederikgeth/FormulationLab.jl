@@ -1,6 +1,6 @@
 # Verified upper bound on the IVRNLP optimum from a local solution (finding 52).
 #
-# A lower bound alone is not a certificate of global optimality: that needs a
+# A lower bound alone does not bracket the global optimum: that also needs a
 # feasible point whose objective is known, LB ≤ OPT ≤ UB. Ipopt's candidate is
 # feasible only within its tolerance. This file proves that an exactly feasible
 # point exists next to it and bounds its objective:
@@ -83,23 +83,26 @@ _vquadrad(r,rad)=(s=0.0;@inbounds(for t in eachindex(r.qa);s+=abs(r.qa[t])*rad[r
 # sup over x + [−rad, rad] of the row function (sign-adjusted so that ≤ 0 is feasible)
 function _vsup(r,x,rad;sgn=1.0)
     v,e=_vvalue(r,x);k=_vterms(r)
-    t=0.0
-    for (i,(gv,ga)) in _vgrad(r,x)
+    t=0.0;gr=_vgrad(r,x)
+    for (i,(gv,ga)) in gr
         rad[i]==0 && continue
         t+=(abs(gv)+_vup(_vγ(k)*ga,k))*rad[i]
     end
-    t=_vup(t,k)+_vquadrad(r,rad)
+    # length(gr) terms, each with one addition and one product: γ_{length(gr)+2}
+    t=_vup(t,length(gr)+2)+_vquadrad(r,rad)
     _vroundup(sgn*v+e+t,abs(v))
 end
 
 """
     verified_upper_bound(build::IVRNLPBuild; solver_options=(), margins=(0.0,1e-9,1e-8,1e-7,1e-6),
-                         max_dense=12000, newton_iterations=10, krawczyk=:auto) -> NamedTuple
+                         max_dense=12000, newton_iterations=10, krawczyk=:auto, point=nothing) -> NamedTuple
 
 Prove that an exactly feasible point of the stored IVRNLP model exists next to
-the current (solved) candidate, and return a rigorous upper bound on its
-objective, hence on the global optimum. Combined with a lower bound this gives
-LB ≤ OPT ≤ UB.
+the current (solved) candidate, and return an upper bound on its objective,
+hence on the global optimum of that model. The bound is verified relative to the
+JuMP model as stored, under the listed `assumptions` (network-to-model mapping,
+SI scale factor and BLAS conformance are not verified). Combined with a lower
+bound this gives LB ≤ OPT ≤ UB.
 
 Method: fix the controls (fixed and explicitly bounded variables) at the
 candidate, clamped into their bounds; Newton-refine the dependent variables;
@@ -115,6 +118,10 @@ the Lipschitz constant of the quadratic Jacobian (no dense matrix);
 variables); `:auto` (default) tries sparse, then dense if it fails and fits.
 The result's `krawczyk` field says which one succeeded.
 
+`point` (default: the current primal values) replaces the candidate by a vector
+of values in `JuMP.all_variables` order, e.g. to test a perturbed point; the
+model must still have been solved (the `candidate` field is its objective).
+
 Fields: `verified` (true only if every step succeeded), `status`
 (`:verified`, `:not_square`, `:too_large`, `:krawczyk_failed`,
 `:inequality_violated`, `:solve_failed`), `upper_bound` (W, rounded upward),
@@ -129,7 +136,7 @@ the build's model is modified and restored, so its solution is dropped:
 re-solve it before reading values or duals.
 """
 function verified_upper_bound(build::IVRNLPBuild;solver_options=(),margins=(0.0,1e-9,1e-8,1e-7,1e-6),
-        max_dense::Int=12000,newton_iterations::Int=10,krawczyk::Symbol=:auto)
+        max_dense::Int=12000,newton_iterations::Int=10,krawczyk::Symbol=:auto,point=nothing)
     krawczyk in (:auto,:sparse,:dense) || throw(ArgumentError("krawczyk must be :auto, :sparse or :dense"))
     t0=time();m=build.model
     JuMP.has_values(m) || throw(ArgumentError("solve the IVRNLP build first"))
@@ -161,7 +168,8 @@ function verified_upper_bound(build::IVRNLPBuild;solver_options=(),margins=(0.0,
         margin=NaN,newton_residual=NaN,krawczyk=:none,seconds=time()-t0),(;kw...))
     nD==length(eqs) || return fail(:not_square)
     krawczyk==:dense && nD>max_dense && return fail(:too_large)
-    last=fail(:solve_failed);xs=[JuMP.value(v) for v in allv]
+    point===nothing || length(point)==N || throw(ArgumentError("point must have one value per model variable"))
+    last=fail(:solve_failed);xs=point===nothing ? [JuMP.value(v) for v in allv] : Float64.(collect(point))
     for δ in margins
         if δ>0
             for r in ineqs
@@ -263,7 +271,14 @@ end
 # λmin ≥ c − γ_{k+1}‖L‖_F² − (error of forming J̃ᵀJ̃) − (shift rounding)
 # (Demmel's backward error bound; cf. Rump, BIT 46 (2006) 433–452), and
 # σmin(J̃ exact) ≥ σmin(J̃ float) − ‖J̃err‖₂.
-_vnorm2ub(M)=sqrt(_vup(opnorm(M,1),1)*_vup(opnorm(M,Inf),1))*(1+4_VU)    # ‖M‖₂ ≤ √(‖M‖₁‖M‖∞)
+# ‖M‖₂ ≤ √(‖M‖₁‖M‖∞). ‖M‖₁ is a sum of at most (max nnz per column) absolute values,
+# ‖M‖∞ of at most (max nnz per row); (1+4u) covers the product and the square root.
+_vmaxnnz(M)=max(maximum(diff(SparseArrays.getcolptr(M));init=0),1)   # max nnz per column
+function _vnorm2ub(M)
+    M=SparseArrays.sparse(M)
+    kc=_vmaxnnz(M);kr=_vmaxnnz(SparseArrays.sparse(transpose(M)))
+    sqrt(_vup(opnorm(M,1),kc)*_vup(opnorm(M,Inf),kr))*(1+4_VU)
+end
 function _vub_krawczyk_sparse(Js,Jerr,Fv,Fe,eqs,posD)
     nD=size(Js,1);bad=(false,fill(Inf,nD))
     rowmax=zeros(nD);for (i,j,v) in zip(SparseArrays.findnz(Js)...);rowmax[i]=max(rowmax[i],abs(v));end
@@ -284,7 +299,9 @@ function _vub_krawczyk_sparse(Js,Jerr,Fv,Fe,eqs,posD)
     end
     A=SparseArrays.sparse(transpose(Jt)*Jt)
     aJ=abs.(Jt)
-    errA=_vγ(nD+2)*_vnorm2ub(SparseArrays.sparse(transpose(aJ)*aJ))
+    # entries of fl(|J̃|ᵀ|J̃|) are sums of at most (max nnz per column of J̃) products:
+    # the computed values understate the exact ones by at most that γ factor
+    errA=_vγ(nD+2)*_vup(_vnorm2ub(SparseArrays.sparse(transpose(aJ)*aJ)),_vmaxnnz(aJ)+1)
     dmax=maximum(abs,SparseArrays.diag(A))
     c=0.5*μ;λlb=-Inf
     for _ in 1:12
@@ -292,7 +309,7 @@ function _vub_krawczyk_sparse(Js,Jerr,Fv,Fe,eqs,posD)
         C=try cholesky(Symmetric(As);check=false) catch;nothing end
         if C!==nothing && issuccess(C)
             Lf=SparseArrays.sparse(C.L);k=maximum(diff(SparseArrays.getcolptr(SparseArrays.sparse(transpose(Lf)))))
-            fro2=_vup(sum(abs2,SparseArrays.nonzeros(Lf)),SparseArrays.nnz(Lf))
+            fro2=_vup(sum(abs2,SparseArrays.nonzeros(Lf)),SparseArrays.nnz(Lf)+1)
             λlb=c-_vup(_vγ(k+1)*fro2+errA+4_VU*(dmax+c),4)
             λlb>0 && break
         end
@@ -302,7 +319,7 @@ function _vub_krawczyk_sparse(Js,Jerr,Fv,Fe,eqs,posD)
     σ=sqrt(λlb)*(1-4_VU)-_vnorm2ub(Jte)
     σ>0 || return bad
     β=(1/σ)*(1+4_VU)
-    nF=sqrt(_vup(sum(abs2,dr.*_vup.(abs.(Fv).+Fe,2)),nD))*(1+4_VU)
+    nF=sqrt(_vup(sum(abs2,dr.*_vup.(abs.(Fv).+Fe,2)),nD+1))*(1+4_VU)
     L2=0.0
     for (k,e) in enumerate(eqs)
         s2=0.0
@@ -313,9 +330,9 @@ function _vub_krawczyk_sparse(Js,Jerr,Fv,Fe,eqs,posD)
         end
         L2+=dr[k]^2*s2
     end
-    Lc=sqrt(_vup(L2,sum(e->length(e.qa),eqs)+1))*(1+4_VU)
+    Lc=sqrt(_vup(L2,sum(e->length(e.qa),eqs)+2))*(1+4_VU)   # one square per term plus the summation
     ρ=2*β*nF*(1+4_VU)
-    lhs=_vup(β*nF+β*Lc*ρ^2,3)
+    lhs=_vup(β*nF+β*Lc*ρ^2,5)   # four products and one addition
     lhs<ρ || return bad
     true,_vup.(dc.*ρ,1)
 end

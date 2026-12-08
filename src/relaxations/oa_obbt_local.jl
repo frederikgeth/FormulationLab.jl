@@ -6,7 +6,7 @@
 # variable–row graph, plus the current boxes of every variable those rows
 # touch (lifted moments boxed from their factor boxes). Dropping rows only
 # enlarges the feasible set, so the bound stays valid; the safe bound of the
-# submodel certifies it. Boxes of neighbouring coordinates carry the rest of
+# submodel is the bound. Boxes of neighbouring coordinates carry the rest of
 # the network, so local OBBT is iterated (`obbt_rounds`) with propagation in
 # between, like FBBT with LP/conic strength (cf. Chen, Atamtürk and Oren's
 # neighbourhood bound tightening for AC OPF).
@@ -107,7 +107,7 @@ function _oa_local_model(D::_OALocalData,rows,optimizer,solver_options)
     sm,x,expr
 end
 
-# Certified minimum of a solved submodel (its variable bounds are the box).
+# Safe-bound minimum of a solved submodel (its variable bounds are the box).
 function _oa_local_safe_min(sm::JuMP.Model,x::Dict{Int,JuMP.VariableRef},D::_OALocalData)
     JuMP.has_duals(sm) || return -Inf
     box=Dict{JuMP.VariableRef,NTuple{2,Float64}}(w=>(D.lo[i],D.hi[i]) for (i,w) in x)

@@ -1,4 +1,5 @@
-# Verified lower bound on the IVRNLP optimum from one local solution (finding 55).
+# Rounding-aware lower bound on the IVRNLP optimum from one local solution, with an
+# unverified box (finding 55).
 #
 # Replaces the null-space construction of `nlp_global_certificate` (whose QR
 # coordinates and assembly were not verified, finding 48) by an augmented
@@ -20,12 +21,14 @@
 # a-priori γ_K enclosures (`_vvalue`, `_vgrad`). ρ and δ̂ are searched on grids.
 #
 # The bound is tight when the reduced Hessian ZᵀHZ ⪰ 0 (then H_ρ ⪰ 0 for large ρ,
-# Finsler); with negative curvature no ρ certifies and the result is -Inf.
+# Finsler); with negative curvature no ρ gives a Cholesky certificate and the result is -Inf.
 #
-# Evidence level: verified relative to the JuMP model as stored *and the box*.
-# `box=:ivroa` uses IVROA's declared + propagated bounds, which use network
+# Evidence level: rounding-aware relative to the JuMP model as stored, *given the
+# box*. `box=:ivroa` uses IVROA's declared + propagated bounds, which use network
 # metadata (nominal device powers, voltage sectors) not re-derived from the stored
-# rows: that box is an unverified input, listed in `assumptions`.
+# rows: that box is an unverified input, listed in `assumptions`. The result
+# therefore always has `verified=false`; `certificate_found` says whether the
+# Cholesky convexity certificate was found.
 
 function _vlb_hess!(I,J,W,r,y)
     for t in eachindex(r.qa)
@@ -40,12 +43,16 @@ end
 
 Lower bound on the global optimum of the stored IVRNLP model from its current
 (solved) primal point and constraint duals, via an augmented Lagrangian with a
-verified convexity certificate (sparse Cholesky with Demmel's error bound) and
-a-priori rounding enclosures; no null-space basis, no relaxation solve. Tight
-when the reduced Lagrangian Hessian is PSD; `-Inf` with negative curvature.
+convexity certificate (sparse Cholesky with Demmel's error bound) and a-priori
+rounding enclosures; no null-space basis, no relaxation solve. Tight when the
+reduced Lagrangian Hessian is PSD; `-Inf` with negative curvature.
 
-Fields: `lower_bound` (W, rounded downward), `lower_bound_model`, `verified`
-(true when a certificate was found; still relative to the stated assumptions),
+Evidence: rounding-aware relative to the stored model, but the box it relies on
+(IVROA's bound pipeline, built from network metadata) is not verified, so
+`verified` is always `false`.
+
+Fields: `lower_bound` (W, rounded downward), `lower_bound_model`, `verified=false`,
+`certificate_found` (a Cholesky certificate was found and the bound is finite),
 `rho`, `delta`, `eta`, `terms` (model units: `lagrangian`, `gradient`, `shift`),
 `box`, `unboxed` (variables without a finite box; they get no shift),
 `assumptions`, `seconds`. Call it before anything that re-solves or modifies the
@@ -95,6 +102,7 @@ function verified_lower_bound(build::IVRNLPBuild;box::Symbol=:ivroa,rho=exp2.(0:
     H=SparseArrays.sparse(II,JJ,WW,N,N);absH=SparseArrays.sparse(II,JJ,abs.(WW),N,N)
     cnt=SparseArrays.sparse(II,JJ,ones(length(WW)),N,N)
     AtA=SparseArrays.sparse(transpose(A)*A);aAtA=SparseArrays.sparse(transpose(aA)*aA)
+    kAc=maximum(diff(SparseArrays.getcolptr(A));init=0)   # max nnz per column of A ≥ terms per entry of AᵀA
     KH=Int(maximum(SparseArrays.nonzeros(cnt);init=0.0))+maximum(diff(SparseArrays.getcolptr(A));init=0)+4
     # box
     ivr=build.options;net=build.network
@@ -121,24 +129,27 @@ function verified_lower_bound(build::IVRNLPBuild;box::Symbol=:ivroa,rho=exp2.(0:
         e=[ceil(Int,log2(max(abs(Hρ[i,i]),1.0))/2) for i in 1:N];sv=exp2.(-e);dh=exp2.(2 .*e)
         M=SparseArrays.sparse(Diagonal(sv)*Hρ*Diagonal(sv))
         Ef=Diagonal(sv)*(_vγ(KH)*(absH+ρ*aAtA))*Diagonal(sv)
-        εform=_vup(opnorm(Ef,Inf),N)
+        # entries of Ef carry their own rounding (sums of ≤ kAc products in aAtA, then a
+        # scale, an addition and the γ product); the row sums add ≤ N terms
+        εform=_vup(_vup(opnorm(Ef,Inf),N),kAc+4)
         dmax=maximum(abs,SparseArrays.diag(M))
         gq=g.+ρ.*(transpose(A)*resA)
         kc=maximum(diff(SparseArrays.getcolptr(A));init=0)+2
         gqe=_vup.(gerr.+ρ.*(transpose(aA)*reserr.+_vγ(kc).*(transpose(aA)*abs.(resA))).+2_VU.*abs.(gq),kc+2)
-        G=_vup(sum(abs2,sv.*_vup.(abs.(gq).+gqe,2)),N)
+        G=_vup(sum(abs2,sv.*_vup.(abs.(gq).+gqe,2)),N+1)
         found=false
         for δ in delta
             C=try cholesky(Symmetric(M+δ*Diagonal(wbox)-(δ/2)*I);check=false) catch;nothing end
             (C!==nothing && issuccess(C)) || continue
             Lf=SparseArrays.sparse(C.L);aL=abs.(Lf)
             k=maximum(diff(SparseArrays.getcolptr(SparseArrays.sparse(transpose(Lf)))))
-            εch=_vup(_vγ(2k+2)*maximum(aL*(transpose(aL)*ones(N))),N)
+            εch=_vup(_vγ(2k+2)*maximum(aL*(transpose(aL)*ones(N))),2N+2)   # two nested sums of ≤ N terms
             η=δ/2-εch-εform-4_VU*(dmax+δ)
             η>0 || continue
-            shift=_vup(0.5*δ*sum(dh.*wbox.*dist2),N)
+            shift=_vup(0.5*δ*sum(dh.*wbox.*dist2),N+2)
             gradt=_vup(0.5*G/η,2)
-            lb=ℓlo-gradt-shift;lb-=abs(lb)*4_VU+floatmin()
+            # two subtractions: the error is relative to the operands, not to lb (cancellation)
+            lb=ℓlo-gradt-shift;lb-=(abs(ℓlo)+gradt+shift)*4_VU+floatmin()
             lb>best.lb && (best=(lb=lb,ρ=ρ,δ=δ,η=η,terms=(lagrangian=ℓlo,gradient=gradt,shift=shift)))
             found=true;break
         end
@@ -146,6 +157,6 @@ function verified_lower_bound(build::IVRNLPBuild;box::Symbol=:ivroa,rho=exp2.(0:
         if isfinite(best.lb);misses=(found && best.ρ==ρ) ? 0 : misses+1;misses>=4 && break;end
     end
     lbW=isfinite(best.lb) ? (s=best.lb*scale;s-abs(s)*4_VU-floatmin()) : -Inf
-    (lower_bound=lbW,lower_bound_model=best.lb,verified=isfinite(best.lb),rho=best.ρ,delta=best.δ,eta=best.η,
+    (lower_bound=lbW,lower_bound_model=best.lb,verified=false,certificate_found=isfinite(best.lb),rho=best.ρ,delta=best.δ,eta=best.η,
      terms=best.terms,box,unboxed=count(!,boxed),assumptions,seconds=time()-t0)
 end

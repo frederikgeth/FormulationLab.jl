@@ -218,7 +218,11 @@ physical product maps and lifted power expressions. In `SDPResult`:
   order;
 - `voltage_candidate` and current candidates are reconstructed phasors in SI;
 - `rank_ratio` is an eigenvalue diagnostic, not a feasibility test;
-- `solver_objective_bound` is the solver's numerical bound report; and
+- `solver_objective_bound` is the solver's numerical bound report;
+- `numerical_diagnostics[:safe_bound]` is a safe lower bound from projected
+  duals over a box valid for AC-feasible lifts (box from network magnitude
+  rows; the mapping from data is not verified; see
+  [numerical profiles](sdp_numerics.md#Safe-bound)); and
 - `load_envelopes`, LNC diagnostics and numerical diagnostics identify every
   additional approximation and skipped strengthening opportunity.
 

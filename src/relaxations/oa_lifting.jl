@@ -323,8 +323,21 @@ propagated interval nearly collapsed) are tested with one sparse QR of Aᵀ.
 FBBT alone only converges geometrically to such values and can leave
 coordinates at ±1e-10 that are identically zero, whose moments then make every
 minor through them tight (no Slater point). Returns the number fixed.
+
+Acceptance, for the computed y (sparse QR solve):
+- every entry of r = Aᵀy must be its target (1 at x_j, 0 elsewhere) up to the
+  a-priori error of evaluating Aᵀy in floating point, γ_k·(|Aᵀ||y|) with k
+  the longest column of A plus one (see the error model in `oa_bounds.jl`):
+  a larger entry means y is not a certificate for x_j alone;
+- the residual ‖Aᵀy − e_j‖ must also be below `tol·1e-3` (stiff rows: a near-
+  perfect ground with admittance ~1e11 makes a variable *nearly* determined,
+  and fixing it would cut off feasible points by ~1e-11 with multipliers ~1e11).
+The fixed value is bᵀy in floating point, so the fix holds up to round-off of
+that size, not exactly. It is snapped to 0 only when it is small (below
+1e-10·max(1, ‖b‖∞‖y‖∞)) and the candidate's stored interval (`box`,
+variable => (lo, hi)) contains 0; without an interval it is never snapped.
 """
-function _oa_fix_determined!(model::JuMP.Model,candidates;tol=1e-9)
+function _oa_fix_determined!(model::JuMP.Model,candidates;tol=1e-9,box=nothing)
     cand=[v for v in candidates if !_oa_fixed(v)]
     isempty(cand) && return 0
     rows=[JuMP.constraint_object(c) for c in JuMP.all_constraints(model,JuMP.AffExpr,JuMP.MOI.EqualTo{Float64})]
@@ -336,20 +349,28 @@ function _oa_fix_determined!(model::JuMP.Model,candidates;tol=1e-9)
     end
     isempty(b) && return 0
     A=sparse(I,J,V,length(b),length(col))
-    F=qr(sparse(A'))
+    At=sparse(A');absAt=abs.(At)
+    F=qr(At)
+    # Longest row of Aᵀ (a variable's row count): the dot products in Aᵀy.
+    k=maximum(diff(A.colptr);init=0)+1
     n=0
     for v in cand
         j=get(col,v,0);j==0 && continue
         e=zeros(length(col));e[j]=1.0
         y=F\e
-        # Strict, scale-aware test: a stiff row (e.g. a near-perfect ground with
-        # admittance ~1e11) makes a variable *nearly* determined; fixing it then
-        # cuts off feasible points by ~1e-11 with multipliers ~1e11.
-        norm(A'*y-e)<=tol*1e-3 || continue
-        any(c->0<abs(c)<1e-8*maximum(abs,A[:,j].nzval;init=0.0),A'*y) && continue
-        # Snap round-off to exact zero: the rows that determine x_j also imply
-        # lifted relations, and a 1e-16 mismatch can carry multipliers ~1e11.
-        val=dot(b,y);abs(val)<=1e-10*max(1.0,norm(b,Inf)*norm(y,Inf)) && (val=0.0)
+        r=At*y
+        # Residual test (stiff rows, see the docstring).
+        norm(r-e)<=tol*1e-3 || continue
+        # Every entry must be its target up to the evaluation error of Aᵀy.
+        err=_oa_γ(k+2).*(absAt*abs.(y)).+k*_OA_ETA
+        all(i->abs(r[i]-e[i])<=err[i],eachindex(r)) || continue
+        # Snap round-off to exact zero (only where 0 is a possible value): the
+        # rows that determine x_j also imply lifted relations, and a 1e-16
+        # mismatch can carry multipliers ~1e11.
+        val=dot(b,y)
+        # Without a stored interval nothing shows that 0 is possible: no snap.
+        lo,hi=box===nothing ? (1.0,-1.0) : get(box,v,(1.0,-1.0))
+        abs(val)<=1e-10*max(1.0,norm(b,Inf)*norm(y,Inf)) && lo<=0<=hi && (val=0.0)
         JuMP.fix(v,val;force=true);n+=1
     end
     n

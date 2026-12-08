@@ -284,10 +284,12 @@ function _oa_family_complex_minor!(ctx)
     end
 end
 
-"""Local 5×5 moment PSD on [1, u_r, u_i, i_r, i_i] per power channel (conic only)."""
+"""Local 5×5 moment PSD on [1, u_r, u_i, i_r, i_i] per power channel (optimizers with PSD support only)."""
 function _oa_family_local_psd!(ctx)
-    # Without a conic (SDP) optimizer the blocks cannot be posed: skip (valid, weaker).
+    # Without a conic optimizer with PSD support the blocks cannot be posed:
+    # skip (valid, weaker), and count why.
     ctx.conic || (_oa_count!(ctx,:local_psd_skipped_nonconic);return)
+    get(ctx.settings,:psd,true) || (_oa_count!(ctx,:local_psd_skipped_nopsd);return)
     L=ctx.lift
     fams=get(ctx.settings,:psd_channels,nothing)
     for c in ctx.channels
