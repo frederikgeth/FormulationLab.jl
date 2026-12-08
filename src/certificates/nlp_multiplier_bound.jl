@@ -14,7 +14,9 @@
 # rounding. If ZᵀHZ ⪰ 0 the bound is tight against the candidate objective.
 #
 # Status (see frederikgeth/BMOPFTools.jl#590 for a fully verified design): this
-# is a *rounding-aware lower bound, not a fully verified one*. Known gaps: the
+# is a *lower bound with partly estimated error terms, not a verified one*.
+# The eigensolver and formation errors of ZᵀHZ, the dense-path inverse norm and
+# the summation term ρ are estimates, not bounds. Further gaps: the
 # null-space residual is measured in approximate QR coordinates (Q's rounding is
 # not covered); ρ uses magnitudes of the assembled coefficients (cancellation
 # during assembly is not covered); the box relies on IVROA's bound pipeline,
@@ -172,7 +174,7 @@ end
                               reduction=:exact_circuit, method=:sparse) -> NamedTuple
 
 Solve the IVRNLP problem on `input` with `optimizer` (e.g. Ipopt; tight
-tolerances recommended) and compute a rounding-aware lower bound on its global
+tolerances recommended) and compute a lower bound (error terms partly estimated) on its global
 optimum (`nlp_multiplier_lower_bound`). With `reduction=:exact_circuit` the bound is
 computed on a reduced network (series merges, intermediate bus bounds dropped);
 the reduction is intended as a relaxation (`reduction_report(...)["relaxation_only"]`

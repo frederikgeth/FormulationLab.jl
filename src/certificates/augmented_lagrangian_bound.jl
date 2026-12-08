@@ -144,7 +144,8 @@ function augmented_lagrangian_lower_bound(build::IVRNLPBuild;box::Symbol=:ivroa,
             Lf=SparseArrays.sparse(C.L);aL=abs.(Lf)
             k=maximum(diff(SparseArrays.getcolptr(SparseArrays.sparse(transpose(Lf)))))
             εch=_vup(_vγ(2k+2)*maximum(aL*(transpose(aL)*ones(N))),2N+2)   # two nested sums of ≤ N terms
-            η=δ/2-εch-εform-4_VU*(dmax+δ)
+            # δ/2 is exact; the subtraction is rounded once (relative u of the result)
+            η=(δ/2-_vup(εch+εform+4_VU*(dmax+δ),3))*(1-4_VU)
             η>0 || continue
             shift=_vup(0.5*δ*sum(dh.*wbox.*dist2),N+2)
             gradt=_vup(0.5*G/η,2)

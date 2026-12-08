@@ -42,7 +42,7 @@ IVRSDP sees only `s_base` and `objective`, so it is refused (recorded in
 On the 17 reduced ENWL cases (12 base feeders, 5 DER ×2 stress cases):
 
 - **Closed (15 of 17), all by the multiplier bound** (`nlp_multiplier_lower_bound`,
-  rounding-aware, not verified) against the verified UB, gaps ≤ 1.7e-5 %.
+  error terms partly estimated, not verified) against the verified UB, gaps ≤ 1.7e-5 %.
   `augmented_lagrangian_lower_bound` never wins: where it finds a certificate it is
   10–30× looser. It finds one on the 10 base feeders 23_3 … 2_4, on 8_2 base
   and on 13_1 and 18_9 DER ×2. It finds none on 13_4 (base and DER ×2) and is
@@ -56,7 +56,8 @@ On the 17 reduced ENWL cases (12 base feeders, 5 DER ×2 stress cases):
 ## Evidence levels
 
 Three levels are used: numerical; rounding-aware with known unverified steps;
-fully verified. No result here is fully verified (`fully_verified=false`), and
+fully verified. The multiplier bound sits between the first two: rounding is
+accounted for, but some of its error terms are estimates rather than bounds. No result here is fully verified (`fully_verified=false`), and
 every result lists its unverified steps.
 
 - **UB** (`:verified_model_relative`): an exactly feasible point of the model
@@ -69,8 +70,12 @@ every result lists its unverified steps.
   found): rounding-aware relative to the stored model, but the box comes from
   IVROA's bound pipeline, which uses network metadata. Also unverified: the
   network-to-model mapping.
-- **`nlp_multiplier_lower_bound`** (`:rounding_aware`): additionally unverified are
-  the QR-coordinate residual, assembly cancellation and the box implications.
+- **`nlp_multiplier_lower_bound`** (`:rounding_estimated`): several of its error
+  terms are estimates rather than bounds (eigensolver error, formation error of
+  ZᵀHZ, the dense-path inverse norm from a floating-point SVD, the summation term,
+  which does not cover the gradient evaluation). Also unverified: the
+  QR-coordinate residual, assembly cancellation and the box implications. It is
+  therefore weaker evidence than the augmented-Lagrangian bound, though tighter.
 - **Conic bounds** (`:safe_conic`, from `safe_bound_portfolio`): safe bounds
   with a-priori rounding error terms. Not verified: the box provenance (IVROA
   bound pipeline / IVRSDP magnitude rows) and the network-to-model mapping.

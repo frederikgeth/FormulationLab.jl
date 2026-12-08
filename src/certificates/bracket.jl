@@ -7,7 +7,7 @@
 # LB: the post-solve bounds in `lower_methods`: `:augmented_lagrangian` (`augmented_lagrangian_lower_bound`,
 #     augmented Lagrangian with a Cholesky convexity certificate; rounding-aware,
 #     box unverified) and/or `:multiplier` (`nlp_multiplier_lower_bound`, null-space
-#     form, rounding-aware with known unverified steps); both are tight when the
+#     form, error terms partly estimated, not bounded); both are tight when the
 #     reduced Lagrangian Hessian is PSD. If the bracket is still wider than
 #     `gap_tolerance` and a relaxation optimizer is given, the conic lower bound
 #     comes from `safe_bound_portfolio`:
@@ -22,26 +22,32 @@
 const _BRACKET_LB_NOTES=Dict(
     :augmented_lagrangian=>["augmented-Lagrangian LB (augmented_lagrangian_lower_bound): rounding-aware relative to the stored JuMP model, but the box comes from IVROA's bound pipeline (network metadata), not re-derived from the stored rows",
                 "augmented-Lagrangian LB: network→model mapping not verified"],
-    :multiplier=>["multiplier LB: null-space residual in approximate QR coordinates, assembly cancellation and the IVROA box's quadratic-row implications are not verified (finding 48)",
+    :multiplier=>["multiplier LB: several error terms are estimates, not bounds: the eigensolver error, the formation error of ZᵀHZ, the dense-path inverse norm from a floating-point SVD, and the summation term ρ (it does not cover the evaluation of the gradient terms)",
+                  "multiplier LB: null-space residual in approximate QR coordinates, assembly cancellation and the IVROA box (quadratic-row implications) are not verified (finding 48)",
                   "multiplier LB: network→model mapping not verified"],
     :ivrsdp=>["conic LB (IVRSDP): safe bound with a-priori rounding error terms; not verified: box provenance (IVRSDP magnitude rows), network→model mapping"],
     :ivroa=>["conic LB (IVROA): safe bound with a-priori rounding error terms; not verified: box provenance (IVROA bound pipeline), network→model mapping"])
 
-const _BRACKET_LB_EVIDENCE=Dict(:augmented_lagrangian=>:rounding_aware_box_unverified,:multiplier=>:rounding_aware,
+# The multiplier bound has estimated (not bounded) error terms, so it ranks below
+# the augmented-Lagrangian bound although it is usually tighter.
+const _BRACKET_LB_EVIDENCE=Dict(:augmented_lagrangian=>:rounding_aware_box_unverified,:multiplier=>:rounding_estimated,
                                 :ivrsdp=>:safe_conic,:ivroa=>:safe_conic)
 
 # IVRNLPOptions fields that do not change the optimisation problem in SI units:
-# unit/row scalings, exact eliminations (checked by the formulation) and exact lifts, as documented
-# in `IVRNLPOptions`. `s_base` and `objective` are reproduced by SDPOptions. Every
-# other field (today `power_terms`, `transformer_nameplate`, and any field added
-# later) is treated as problem-changing and must keep its default for IVRSDP.
+# unit/row scalings and exact lifts, as documented in `IVRNLPOptions`. `s_base`
+# and `objective` are reproduced by SDPOptions. Every other field is treated as
+# problem-changing and must keep its default for IVRSDP: `power_terms`,
+# `transformer_nameplate`, any field added later, and the floating-point
+# eliminations `linear_elimination` / `device_elimination` (an LU solve accepted
+# at relative residual 1e-12, so the stored IVRNLP model only approximates the
+# network problem that IVRSDP bounds).
 const _BRACKET_SDP_REPRODUCED=(:s_base,:objective)
 const _BRACKET_PROBLEM_PRESERVING=(:objective_scale,:current_power_bases,:generator_power_bases,
-    :lifted_power_base,:power_sharing,:specialization,:linear_elimination,:passive_component_limit,
+    :lifted_power_base,:power_sharing,:specialization,:passive_component_limit,
     :series_selection,:ground_scaling,:transformer_scaling,:row_scaling,:kcl_row_max_base,:lifting,
     :observation_support_threshold,:observation_selection,:observation_sharing,
     :fixed_observation_elimination,:fixed_bound_elimination,:coincident_voltage_bounds,
-    :device_elimination,:zero_load_elimination,:load_power_lifting,:load_power_base,:load_power_bases,
+    :zero_load_elimination,:load_power_lifting,:load_power_base,:load_power_bases,
     :load_power_row_scaling,:load_power_row_base,:load_power_row_bases)
 
 # Problem-changing IVRNLPOptions fields that SDPOptions(s_base, objective) cannot reproduce.
@@ -97,15 +103,21 @@ function _bracket_relaxation(input,optimizer,options::IVRNLPOptions,methods,rela
                 methods=(:ivroa,),oa_options=oa,base...).results[:ivroa]
         end
     end
-    best=argmax(m->results[m].bound,collect(keys(results)))
-    (bound=results[best].bound,best,results)
+    best=_bracket_best(Dict(m=>r.bound for (m,r) in results))
+    (bound=_bracket_num(results[best].bound),best,results)
 end
+
+# A NaN bound carries no information: it counts as −Inf, so it can neither win
+# nor hide another method's finite bound.
+_bracket_num(x)=isnan(x) ? -Inf : x
+_bracket_best(d)=argmax(k->_bracket_num(d[k]),sort!(collect(keys(d))))
 
 # Bracket status from the final bounds. Both sides are already rounded outward
 # (LB downward, UB upward), so the comparison is strict with no tolerance: any
 # LB > UB contradicts the stated assumptions of one of the bounds.
 function _bracket_status(lb,ub,ub_verified::Bool,gap_tolerance)
     ub_verified || return :no_upper_bound
+    lb=_bracket_num(lb)
     lb>ub && return :inconsistent
     gap=100*(ub-lb)/max(abs(ub),eps())
     gap<=gap_tolerance ? :closed : :open
@@ -150,7 +162,8 @@ verified, `:solve_failed`), `inconsistent_sources` (the lower-bound sources
 above the UB, empty otherwise), `lower_bound`, `upper_bound`, `gap_percent`,
 `lower_source` (`:augmented_lagrangian`, `:multiplier`, `:ivrsdp`, `:ivroa`),
 `lower_evidence` (`:rounding_aware_box_unverified` for `augmented_lagrangian_lower_bound`,
-`:rounding_aware` for the multiplier bound, `:safe_conic` for the conic bounds),
+`:rounding_estimated` for the multiplier bound, whose error terms are partly
+estimates, `:safe_conic` for the conic bounds; a NaN lower bound counts as −Inf),
 `upper_evidence` (`:verified_model_relative` or `:none`), `fully_verified=false`,
 `unverified` (the steps not verified, for both bounds), `candidate` (solver
 objective, W), `lower` (the post-solve results by method), `upper`,
@@ -161,6 +174,10 @@ function global_optimality_bracket(input,optimizer;options::IVRNLPOptions,solver
         gap_tolerance::Real=1e-4,upper_kwargs=(;),lower_methods=(:augmented_lagrangian,:multiplier))
     all(in((:augmented_lagrangian,:multiplier)),lower_methods) && !isempty(lower_methods) ||
         throw(ArgumentError("lower_methods must be a non-empty subset of (:augmented_lagrangian, :multiplier)"))
+    all(in((:ivrsdp,:ivroa)),relaxation_methods) && !isempty(relaxation_methods) ||
+        throw(ArgumentError("relaxation_methods must be a non-empty subset of (:ivrsdp, :ivroa)"))
+    bad=intersect(keys(relaxation_kwargs),(:s_base,:objective,:methods))
+    isempty(bad) || throw(ArgumentError("relaxation_kwargs must not set $(join(bad,", ")): use `options` and `relaxation_methods`"))
     t0=time()
     ex=build_ivr_nlp_opf(input,optimizer;options)
     r=solve_ivr_nlp_opf(ex;solver_options)
@@ -176,7 +193,7 @@ function global_optimality_bracket(input,optimizer;options::IVRNLPOptions,solver
     :multiplier in lower_methods && (lower[:multiplier]=nlp_multiplier_lower_bound(ex))
     upper=verified_upper_bound(ex;solver_options,upper_kwargs...)
     ub=upper.verified ? upper.upper_bound : Inf
-    src=argmax(k->lower[k].lower_bound,collect(keys(lower)));lb=lower[src].lower_bound
+    src=_bracket_best(Dict(k=>v.lower_bound for (k,v) in lower));lb=_bracket_num(lower[src].lower_bound)
     gapf(l)=isfinite(ub) ? 100*(ub-l)/max(abs(ub),eps()) : Inf
     relax=nothing
     if gapf(lb)>gap_tolerance && relaxation_optimizer!==nothing
@@ -185,8 +202,8 @@ function global_optimality_bracket(input,optimizer;options::IVRNLPOptions,solver
     end
     gap=gapf(lb)
     status=_bracket_status(lb,ub,upper.verified,gap_tolerance)
-    srcs=Pair{Symbol,Float64}[k=>v.lower_bound for (k,v) in lower]
-    relax===nothing || append!(srcs,[k=>v.bound for (k,v) in relax.results])
+    srcs=Pair{Symbol,Float64}[k=>_bracket_num(v.lower_bound) for (k,v) in lower]
+    relax===nothing || append!(srcs,[k=>_bracket_num(v.bound) for (k,v) in relax.results])
     inconsistent=status==:inconsistent ? [k for (k,v) in srcs if v>ub] : Symbol[]
     unverified=vcat(upper.verified ? ["UB: "*a for a in upper.assumptions] : String[],_BRACKET_LB_NOTES[src])
     (status,inconsistent_sources=inconsistent,lower_bound=lb,upper_bound=ub,gap_percent=gap,lower_source=src,
