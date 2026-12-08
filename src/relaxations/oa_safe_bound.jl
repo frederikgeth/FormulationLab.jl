@@ -33,8 +33,10 @@ _oa_upsum(s,k)=s*(1+2_oa_γ(k))+2floatmin()
 # a float ≤ x − e (resp. ≥ x + e) for floats x and e ≥ 0, absorbing the
 # rounding of the subtraction itself (|fl(a) − a| ≤ u|a|; subnormal results of
 # a subtraction are exact)
-_oa_down(x,e)=isfinite(x) ? x-((e+2_OA_U*abs(x))*(1+8_OA_U)+floatmin()) : x
-_oa_upto(x,e)=isfinite(x) ? x+((e+2_OA_U*abs(x))*(1+8_OA_U)+floatmin()) : x
+# A non-finite x or e (overflow, NaN) gives the trivial side, never a value
+# that could be read as a bound: −Inf below, +Inf above.
+_oa_down(x,e)=(isfinite(x) && isfinite(e)) ? x-((e+2_OA_U*abs(x))*(1+8_OA_U)+floatmin()) : -Inf
+_oa_upto(x,e)=(isfinite(x) && isfinite(e)) ? x+((e+2_OA_U*abs(x))*(1+8_OA_U)+floatmin()) : Inf
 
 # Accumulated coefficient: (computed value, Σ|computed terms|, error weight k).
 # Its exact value lies within _oa_radius of the computed one: each term is a
@@ -237,10 +239,12 @@ function _oa_safe_box(m::JuMP.Model,L,B)
         prods=[p for p in (la*lb,la*hb,ha*lb,ha*hb) if !isnan(p)]
         lo,hi=(isempty(prods) || !(all(isfinite,(la,ha,lb,hb)))) ? (-Inf,Inf) : extrema(prods)
         a==b && (lo=max(lo,0.0);(la<=0<=ha) && (lo=0.0))
-        # product and division: relative error ≤ γ₂ < 3u, plus underflow
+        # product and division: relative error ≤ γ₂ < 3u; a product that
+        # underflows loses up to floatmin absolutely, amplified by 1/|σ|
         ql,qh=minmax(lo/σ,hi/σ)
-        ql=ql==0 ? 0.0 : _oa_down(ql,3_OA_U*abs(ql)+2floatmin())
-        qh=_oa_upto(qh,3_OA_U*abs(qh)+2floatmin())
+        eu=2floatmin()/abs(σ)+2floatmin()
+        ql=_oa_down(ql,3_OA_U*abs(ql)+eu)
+        qh=_oa_upto(qh,3_OA_U*abs(qh)+eu)
         a==b && (ql=max(ql,0.0))
         y=box[Y];box[Y]=(max(y[1],ql),min(y[2],qh))
     end
@@ -280,7 +284,7 @@ function _oa_close_box!(box,m::JuMP.Model;passes::Int=3)
             e1=er/abs(aj)*(1+4_OA_U)+2_OA_U*abs(q1)+floatmin()
             e2=er/abs(aj)*(1+4_OA_U)+2_OA_U*abs(q2)+floatmin()
             lo,hi=aj>0 ? (_oa_down(q1,e1),_oa_upto(q2,e2)) : (_oa_down(q2,e2),_oa_upto(q1,e1))
-            (isnan(lo) || isnan(hi)) && continue
+            (isnan(lo) || isnan(hi) || lo==Inf || hi==-Inf) && continue   # overflow: no information
             old=get(box,j,(-Inf,Inf));new=(max(old[1],lo),min(old[2],hi))
             new!=old && (box[j]=new;changed=true)
         end
@@ -367,7 +371,7 @@ function _oa_safe_eval(r0,c0,rows,ys,box)
         lo,hi=get(box,v,(-Inf,Inf))
         # sign of fl(val ± e) equals the sign of the exact value (round to nearest)
         ρl,ρh=val-e,val+e
-        if lo==hi
+        if lo==hi && isfinite(lo)
             t=min(ρl*lo,ρh*lo);x=abs(lo);nominal+=val*lo
         else
             val==0 || (res=max(res,abs(val)))
@@ -375,12 +379,13 @@ function _oa_safe_eval(r0,c0,rows,ys,box)
             if (needlo && !isfinite(lo)) || (needhi && !isfinite(hi))
                 unboxed+=1;continue
             end
-            t=Inf;x=0.0
+            t=Inf;x=0.0;seen=false
             for s in (lo,hi)
                 isfinite(s) || continue
-                t=min(t,ρl*s,ρh*s);x=max(x,abs(s))
+                t=min(t,ρl*s,ρh*s);x=max(x,abs(s));seen=true
             end
-            isfinite(t) || (t=0.0)   # no finite side and no side needed: ρ = 0
+            seen || (t=0.0)   # no finite side and no side needed: ρ = 0
+            # an overflowed product stays ±Inf: the final _oa_down turns it into −Inf
             side=val>0 ? lo : hi
             val!=0 && isfinite(side) && (nominal+=val*side)
         end
@@ -579,8 +584,10 @@ function _oa_model_box(m::JuMP.Model;passes::Int=20)
             end
             for j in 1:n,i in 1:j-1
                 (isfinite(dg[i]) && isfinite(dg[j])) || continue
-                # product and square root: relative error < 2u
-                r=sqrt(max(dg[i],0.0)*max(dg[j],0.0))*(1+4_OA_U)+floatmin()
+                # product (relative u, or < floatmin absolute if it underflows,
+                # covered by adding floatmin before the root), square root and
+                # the final multiply: relative error < 4u
+                r=sqrt(max(dg[i],0.0)*max(dg[j],0.0)+floatmin())*(1+8_OA_U)
                 changed|=prop!(M[idx[(i,j)]],-r,r)
                 herm && (changed|=prop!(M[imk[(i,j)]],-r,r))
             end

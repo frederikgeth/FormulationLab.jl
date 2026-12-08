@@ -142,12 +142,14 @@ function _sdp_current_bounds(devices,limits,voltage_range)
     function add(v,i,smax,label)
         lo,_=voltage_range(v)
         isfinite(smax) && smax>=0 && lo>0 || return
-        # Upper bound of the exact quotient: the a-priori bound (smax from hypot,
+        # Upper bound of the quotient: the a-priori bound (smax from hypot,
         # ≤ 2 roundings; rounding model above) is ~1e-15 relative, so the
-        # historical 1e-12 padding dominates and the model stays unchanged
-        # (Clarabel solves are sensitive to it). `lo` comes from the bound
-        # profile (not verified).
-        imax=max(smax/lo*(1+1e-12),_sdp_up(_sdp_up(smax,2)/lo,1))
+        # historical 1e-12 padding dominates and the model stays as it was
+        # (Clarabel solves are sensitive to it). Zero power gives exactly zero
+        # current, so that face is still eliminated. `lo` comes from the bound
+        # profile, whose stored-and-rescaled floor can differ from the declared
+        # one by an ulp (covered by the padding in practice; not verified).
+        imax=smax==0 ? 0.0 : max(smax/lo*(1+1e-12),_sdp_up(_sdp_up(smax,2)/lo,1))
         isfinite(imax) && push!(bounds,(i,imax,label))
     end
     for (family,id,v,i,d) in devices

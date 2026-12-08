@@ -18,7 +18,7 @@ _cert_ivr(sb)=IVRNLPOptions(lifting=:powers,transformer_scaling=:nominal,ground_
             @test c.lower_bound<=c.objective+1e-9*abs(c.objective)      # a valid lower bound
             @test c.gap_percent<1e-3                                     # tight on these convex-on-affine cases
         end
-        # Valid against an independent certified relaxation bound as well.
+        # Valid against an independent safe relaxation bound as well.
         sdp=solve_sdp_opf(build_sdp_opf(net,Clarabel.Optimizer;options=SDPOptions(s_base=sb,objective=:source_import));
             solver_options=(verbose=false,)).numerical_diagnostics[:safe_bound]
         @test nlp_multiplier_lower_bound(ex).lower_bound<=r.objective+1e-6 && sdp.bound<=r.objective+1e-6
@@ -101,7 +101,7 @@ end
     @test !b.fully_verified && !isempty(b.unverified)
     bm=global_optimality_bracket(net,Ipopt.Optimizer;options=_cert_ivr(sb),solver_options=tight)   # default: both
     @test bm.lower_bound==max(bm.lower[:augmented_lagrangian].lower_bound,bm.lower[:multiplier].lower_bound)
-    @test bm.lower_evidence==(bm.lower_source==:augmented_lagrangian ? :rounding_aware_box_unverified : :rounding_aware)
+    @test bm.lower_evidence==(bm.lower_source==:augmented_lagrangian ? :rounding_aware_box_unverified : :rounding_estimated)
     @test_throws ArgumentError global_optimality_bracket(net,Ipopt.Optimizer;options=_cert_ivr(sb),lower_methods=())
     # A negative tolerance never closes, which forces the conic lower bound.
     bc=global_optimality_bracket(net,Ipopt.Optimizer;options=_cert_ivr(sb),solver_options=tight,
@@ -119,6 +119,11 @@ end
     @test _FLCERT._bracket_status(1.0-1e-7,1.0,true,1e-4)==:closed
     @test _FLCERT._bracket_status(0.9,1.0,true,1e-4)==:open
     @test _FLCERT._bracket_status(Inf,Inf,false,1e-4)==:no_upper_bound
+    # A NaN lower bound counts as −Inf: it never wins or closes the bracket.
+    @test _FLCERT._bracket_status(NaN,1.0,true,1e-4)==:open
+    @test _FLCERT._bracket_best(Dict(:a=>NaN,:b=>1.0))==:b && _FLCERT._bracket_num(NaN)==-Inf
+    # Floating-point eliminations make IVRSDP bound a different problem: refused.
+    @test :linear_elimination in _FLCERT._bracket_sdp_mismatch(IVRNLPOptions(linear_elimination=:passive_blocks))
     # Problem-changing options: IVRSDP is refused, not run on a different problem.
     @test _FLCERT._bracket_sdp_mismatch(_cert_ivr(sb))==Symbol[]
     @test _FLCERT._bracket_sdp_mismatch(IVRNLPOptions(transformer_nameplate=:bmopftools))==[:transformer_nameplate]

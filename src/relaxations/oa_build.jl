@@ -79,10 +79,14 @@ from independent switches:
   equipment-power limits
 - `obbt_targets`: `:voltage`, `:current`, or `:all` channel coordinates
 - `obbt_cutoff`: objective upper bound (model units) for optimality-based
-  tightening; `nothing` gives feasibility-based OBBT only. Requires
-  `obbt_scope=:global`: a local submodel does not contain the objective's
-  variables, so the cutoff row cannot be posed there (the combination is
-  rejected rather than silently ignored). Every OBBT bound is the safe bound
+  tightening; `nothing` gives feasibility-based OBBT only. Requires global
+  OBBT (`obbt_scope=:global`, or `:auto` when it chooses global): a local
+  submodel does not contain the objective's variables, so the cutoff row
+  cannot be posed there (rejected rather than silently ignored). The boxes
+  then hold only for points with objective ≤ cutoff, so `solve_ivr_oa_opf`
+  reports `min(safe bound, cutoff)` (field `cutoff`), and a box emptied by
+  such OBBT gives the cutoff as the bound (`:above_cutoff_by_bounds`), not
+  infeasibility. Every OBBT bound is the safe bound
   of its subproblem, but with Mosek a cutoff row left the subproblem duals so
   inaccurate that no bound improved on ENWL feeders
 - `obbt_time_limit` (> 0): wall-clock seconds per OBBT round (default `Inf`);
@@ -189,19 +193,20 @@ function _oa_check(o::OAOptions)
     (o.alias_max_terms>=1 && o.alias_max_fill>=1) || throw(ArgumentError("alias_max_terms and alias_max_fill must be at least 1"))
     o.cone_smoothing>=0 || throw(ArgumentError("cone_smoothing must be nonnegative"))
     (o.propagation_passes>=0 && o.fbbt_sweeps>=0) || throw(ArgumentError("propagation_passes and fbbt_sweeps must be nonnegative"))
-    for f in o.power_channels;_oa_valid_channel_family(f) || throw(ArgumentError("unknown power channel family :$f"));end
-    for f in o.psd_channels;(f==:limit || _oa_valid_channel_family(f)) || throw(ArgumentError("unknown PSD channel family :$f"));end
+    for f in o.power_channels;(f==:limits || _oa_valid_channel_family(f)) || throw(ArgumentError("unknown power channel family :$f"));end
+    # PSD channels are selected by channel family; limit channels carry :limit.
+    for f in o.psd_channels;(f==:limit || _oa_valid_channel_family(f)) || throw(ArgumentError("unknown PSD channel family :$f (limit channels are :limit)"));end
     o.kcl_multipliers in (:bus,:terminal) || throw(ArgumentError("unknown kcl_multipliers :$(o.kcl_multipliers)"))
     o.row_multipliers in (:support,:currents) || throw(ArgumentError("unknown row_multipliers :$(o.row_multipliers)"))
     (o.frames==:point && isempty(o.frame_point)) && throw(ArgumentError("frames=:point requires a non-empty frame_point"))
     # The cutoff row lives in the global relaxation; a local submodel lacks the
-    # objective's variables (`obbt_scope=:auto` may choose local).
-    (o.obbt_cutoff!==nothing && o.obbt_scope!=:global) &&
-        throw(ArgumentError("obbt_cutoff requires obbt_scope=:global (local OBBT submodels cannot carry the objective cutoff)"))
+    # objective's variables (`:auto` is checked once it has chosen a scope).
+    (o.obbt_cutoff!==nothing && o.obbt_scope==:local) &&
+        throw(ArgumentError("obbt_cutoff requires global OBBT (local OBBT submodels cannot carry the objective cutoff)"))
     o
 end
 
-const _OA_CHANNEL_FAMILIES=(:load,:generator,:voltage_source,:ibr,:ibr_internal,:line_from,:line_to,:limits)
+const _OA_CHANNEL_FAMILIES=(:load,:generator,:voltage_source,:ibr,:ibr_internal,:capacitor,:line_from,:line_to)
 # Transformer and switch port families are named by the electrical stamps
 # (e.g. :transformer_from, :transformer_coil_to, :switch_from).
 _oa_valid_channel_family(f::Symbol)=f in _OA_CHANNEL_FAMILIES || startswith(string(f),"transformer_") || startswith(string(f),"switch_")
@@ -395,6 +400,8 @@ function _oa_obbt!(B::OABounds,assemble,options;optimizer=nothing,weights=nothin
     scope=options.obbt_scope
     model_rows=JuMP.num_constraints(ex.model;count_variable_in_set_constraints=false)
     scope==:auto && (scope=model_rows>options.obbt_auto_rows ? :local : :global)
+    (scope==:local && options.obbt_cutoff!==nothing) &&
+        throw(ArgumentError("obbt_cutoff requires global OBBT, but obbt_scope=:auto chose local OBBT for this model ($model_rows rows); set obbt_scope=:global"))
     targets=Tuple{String,Symbol}[];seen=Set{Any}()
     for c in channels
         if options.obbt_targets in (:voltage,:all)
@@ -629,6 +636,15 @@ function build_ivr_oa_opf(input,optimizer;options::OAOptions=OAOptions(),bounds:
     IVROABuild(exact.model,exact,L,channels,B,options,diagnostics)
 end
 
+# Objective cutoff (SI units, rounded down) of the OBBT stages that produced
+# this build's boxes, or `nothing`. The smallest cutoff used governs.
+function _oa_cutoff_si(build)
+    cs=[l.cutoff for l in build.bounds.log if l.stage==:obbt && hasproperty(l,:cutoff) && l.cutoff!==nothing]
+    isempty(cs) && return nothing
+    c=minimum(cs)*_ivrn_objective_scale(build.options.ivr)
+    _oa_down(c,2_OA_U*abs(c))
+end
+
 function _oa_attempt(build::IVROABuild,solver_options;repair=(;),repair_threshold=0.0,repair_cutoff=nothing)
     _set_solver_options!(build.model,solver_options)
     t=@elapsed JuMP.optimize!(build.model)
@@ -697,15 +713,20 @@ again: the reported bound is always the safe one.
 """
 function solve_ivr_oa_opf(build::IVROABuild;solver_options=(),fallback_solver_options=nothing,
         repair_optimizer=nothing,repair_solver_options=(),repair_threshold=0.0,repair_cutoff=nothing,converged_gap=1e-5)
+    # Boxes from OBBT with an objective cutoff C hold only for points with
+    # objective ≤ C, so the only valid statement is OPT ≥ min(bound, C).
+    cut=_oa_cutoff_si(build)
     if get(build.diagnostics,:empty_boxes,0)>0
-        # The bound stages emptied a box: no AC-feasible point exists (none with an
-        # objective below `obbt_cutoff`, if OBBT used one). The assembled model is
-        # meaningless then, so it is not solved; the bound is +Inf.
+        # The bound stages emptied a box: no AC-feasible point exists, or (with
+        # a cutoff) none with objective ≤ C. The assembled model is meaningless
+        # then and is not solved; the bound is +Inf, or C with a cutoff.
         d=copy(build.diagnostics)
         d[:solve_seconds]=0.0;d[:dual_objective]=nothing;d[:raw_objective]=nothing;d[:attempts]=NamedTuple[]
-        d[:infeasible_by_bounds]=true;d[:safe_error]=nothing
-        d[:safe_bound]=(bound=Inf,finite=false,unboxed=0,residual=0.0,solver_bound=Inf,repaired=false,repair_seconds=0.0)
-        return IVROAResult(NaN,SolveStatus("INFEASIBLE","NO_SOLUTION",false,false,false,false),d)
+        d[:infeasible_by_bounds]=cut===nothing;d[:above_cutoff_by_bounds]=cut!==nothing;d[:safe_error]=nothing
+        b=cut===nothing ? Inf : cut
+        d[:safe_bound]=(bound=b,finite=isfinite(b),unboxed=0,residual=0.0,solver_bound=b,repaired=false,repair_seconds=0.0,cutoff=cut)
+        st=cut===nothing ? "INFEASIBLE" : "INFEASIBLE_BELOW_CUTOFF"
+        return IVROAResult(NaN,SolveStatus(st,"NO_SOLUTION",false,false,false,false),d)
     end
     repair=(;repair_optimizer,repair_solver_options)
     attempts=[_oa_attempt(build,solver_options;repair,repair_threshold,repair_cutoff)]
@@ -716,7 +737,9 @@ function solve_ivr_oa_opf(build::IVROABuild;solver_options=(),fallback_solver_op
     best=attempts[argmax(score.(attempts))]
     d=copy(build.diagnostics)
     d[:solve_seconds]=sum(a.seconds for a in attempts)
-    d[:dual_objective]=best.dual;d[:raw_objective]=best.raw;d[:safe_bound]=best.safe
+    d[:dual_objective]=best.dual;d[:raw_objective]=best.raw
+    d[:safe_bound]=(best.safe===nothing || cut===nothing) ? best.safe :
+        merge(best.safe,(bound=min(best.safe.bound,cut),cutoff=cut))
     d[:safe_error]=best.safe_error
     d[:attempts]=[(;status=string(a.outcome.termination_status),seconds=a.seconds,relative_gap=_oa_relgap(a),
         safe_bound=a.safe===nothing ? nothing : a.safe.bound,safe_error=a.safe_error,

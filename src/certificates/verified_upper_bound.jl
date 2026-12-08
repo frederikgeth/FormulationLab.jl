@@ -241,7 +241,7 @@ end
 function _vub_krawczyk_iterate(CF,R)
     r=10 .*CF.+floatmin()
     for _ in 1:20
-        s=CF.+R(r)
+        s=_vup.(CF.+R(r),2)   # the final addition, rounded up
         all(isfinite,s) || return false,s
         all(s.<r) && return true,r
         r=2 .*s.+1e-300
