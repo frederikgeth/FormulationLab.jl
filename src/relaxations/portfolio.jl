@@ -3,11 +3,10 @@
 # Every safe lower bound is valid under the same assumptions, so the largest
 # of several is too. IVRSDP (chordal) is tightest on most feeders; IVROA
 # (line-terminal PSD blocks) wins on some (e.g. 13_4). Running both and
-# reporting the larger safe bound takes the better of each. (The function name
-# predates the "safe bound" terminology; a rename is planned separately.)
+# reporting the larger safe bound takes the better of each.
 
 """
-    certified_portfolio(input, optimizer; s_base, objective=:source_import,
+    safe_bound_portfolio(input, optimizer; s_base, objective=:source_import,
                         methods=(:ivrsdp, :ivroa), solver_options=oa_solver_options(:clarabel),
                         repair_optimizer=nothing, repair_solver_options=(), repair_threshold=2e-4,
                         sdp_options=(;), oa_options=(;))
@@ -24,7 +23,7 @@ and reports the safe-bound error.
 `repair_optimizer` (an LP solver) each safe bound's linear multipliers are
 repaired when it trails the dual objective by more than `repair_threshold`.
 """
-function certified_portfolio(input,optimizer;s_base,objective=:source_import,methods=(:ivrsdp,:ivroa),
+function safe_bound_portfolio(input,optimizer;s_base,objective=:source_import,methods=(:ivrsdp,:ivroa),
         solver_options=oa_solver_options(:clarabel),repair_optimizer=nothing,repair_solver_options=(),
         repair_threshold=2e-4,sdp_options=(;),oa_options=(;))
     results=Dict{Symbol,NamedTuple}()
@@ -47,7 +46,7 @@ function certified_portfolio(input,optimizer;s_base,objective=:source_import,met
             end
         catch e
             msg=first(sprint(showerror,e),300)
-            @warn "certified_portfolio: $method failed; it contributes -Inf" error=msg maxlog=1
+            @warn "safe_bound_portfolio: $method failed; it contributes -Inf" error=msg maxlog=1
             results[method]=(bound=-Inf,seconds=time()-t0,status="error",error=msg)
         end
     end
