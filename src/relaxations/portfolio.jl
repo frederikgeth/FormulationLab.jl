@@ -19,10 +19,18 @@ data is not verified). `results[method]` holds `(; bound, seconds, status,
 error)`; a method that throws contributes `-Inf` with the message in `error`
 (and a one-time warning), a method whose safe bound failed keeps its status
 and reports the safe-bound error.
-`sdp_options` / `oa_options` are passed to `SDPOptions` / `IVROA`. With
+`sdp_options` / `oa_options` are passed to `SDPOptions` / `IVROA`. IVRSDP uses
+`delta_dispatch=:coil, ibr_delta_dispatch=:conductor` (the conventions of
+IVRNLP and IVROA) unless `sdp_options` overrides them. With
 `repair_optimizer` (an LP solver) each safe bound's linear multipliers are
 repaired when it trails the dual objective by more than `repair_threshold`.
 """
+# IVROA is built from IVRNLP's model, which applies the P/Q/S/I limits of a
+# three-terminal delta generator to its coils and those of a three-leg inverter
+# to its conductors. IVRSDP uses the same conventions here, so both methods
+# bound the same problem and the larger bound is valid.
+const _PORTFOLIO_SDP_DISPATCH=(delta_dispatch=:coil,ibr_delta_dispatch=:conductor)
+
 function safe_bound_portfolio(input,optimizer;s_base,objective=:source_import,methods=(:ivrsdp,:ivroa),
         solver_options=oa_solver_options(:clarabel),repair_optimizer=nothing,repair_solver_options=(),
         repair_threshold=2e-4,sdp_options=(;),oa_options=(;))
@@ -32,7 +40,7 @@ function safe_bound_portfolio(input,optimizer;s_base,objective=:source_import,me
         t0=time()
         try
             if method==:ivrsdp
-                b=build_sdp_opf(input,optimizer;options=SDPOptions(;s_base,objective,sdp_options...))
+                b=build_sdp_opf(input,optimizer;options=SDPOptions(;s_base,objective,_PORTFOLIO_SDP_DISPATCH...,sdp_options...))
                 r=solve_sdp_opf(b;solver_options,repair_optimizer,repair_solver_options,repair_threshold)
                 s=r.numerical_diagnostics[:safe_bound]
                 results[method]=(bound=s===nothing ? -Inf : s.bound,seconds=time()-t0,

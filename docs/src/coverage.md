@@ -82,7 +82,7 @@ as a proposal. The proposal revision inspected during migration is
 | Valid-inequality strengthening | — | Explicit/line-derived voltage LNCs; dispatch P/Q-box port cuts; implied switch and multiwinding-coil currents | Explicit/line-derived voltage LNCs; dispatch P/Q-box port cuts; implied physical-current bounds |
 | Load `p_nom`, `q_nom`, connections | Fixed-reference channel allocation | Wye/single-phase and two-/three-terminal delta incidence with local moments | Physical incidence and channel currents |
 | Load `model`, `v_nom`, ZIP/exponents | P/Z/ZP; documented projections for I/exponential | P/Z exact laws; I/ZIP/exponential power-cone envelopes | P/Z current/power laws; I/ZIP/exponential power-cone envelopes |
-| Generator P/Q bounds, `s_max`, `i_max`, `cost` | Affine/SOC with restricted controls | Wye/delta conductor P/Q/S/I capability and linear cost | Conductor powers for three-terminal delta; coil powers otherwise; coil/terminal current maps, including neutral |
+| Generator P/Q bounds, `s_max`, `i_max`, `cost` | Affine/SOC with restricted controls | Wye/delta conductor P/Q/S/I capability and linear cost; `delta_dispatch=:coil` selects coil quantities for three-terminal delta | Conductor powers for three-terminal delta; coil powers otherwise; coil/terminal current maps, including neutral |
 | Fixed source phasors, bounds, costs | Per radial island | Multiple complete-map sources with shared relative phasors | Multiple fixed sources; grounded-source ampacity extension rejected |
 | Fixed shunt G/B matrices | Affine voltage-product closure | Full bus-map moment law | Full linear current law |
 | Switches, capacitors | Documented fixed-state lowering | Fixed-state electrical laws | Fixed-state electrical laws |

@@ -409,21 +409,41 @@ function _sdp_merge_cliques(cliques,parents,limit;N=nothing,weight=1.0)
     bags[order],outparents
 end
 
-# Independent coordinates of a clique (rows of C = N[clique,:], rank r).
-# `:pivoted` is column-pivoted QR over all rows. The two preference policies
-# first take a maximal independent set among the preferred rows (voltages or
-# currents), then complete it with rows of the other kind, pivoting on what
-# the chosen rows do not already span.
+# Independent coordinates of a clique (rows of C = N[clique,:], numerical rank r
+# relative to the scale of the whole clique). `:pivoted` is column-pivoted QR
+# over all rows. The two preference policies first take preferred rows
+# (voltages or currents) whose QR pivots are significant at the scale of the
+# whole clique, then complete the set with the other rows, pivoting on what the
+# chosen rows do not already span. A preference selection is kept only if the
+# chosen rows reproduce every row of the clique to relative residual
+# `_SDP_CLIQUE_SELECTION_TOL`; otherwise the pivoted selection is used.
+# Returns (selected row positions, used_fallback, relative residual).
+const _SDP_CLIQUE_SELECTION_TOL=1e-10
+function _sdp_selection_residual(C,rows)
+    isempty(rows) && return norm(C)==0 ? 0.0 : 1.0
+    norm(C-(C/C[rows,:])*C[rows,:])/max(norm(C),floatmin())
+end
 function _sdp_clique_selection(C,r,policy,is_voltage)
     pick(M,k)=k==0 ? Int[] : qr(Matrix{ComplexF64}(M'),ColumnNorm()).p[1:k]
-    policy==:pivoted && return pick(C,r)
-    first=findall(policy==:voltages_first ? is_voltage : .!is_voltage);rest=setdiff(axes(C,1),first)
-    rank_of(M)=isempty(M) ? 0 : (s=svdvals(M);count(>(maximum(size(M))*eps(Float64)*maximum(s;init=0.0)),s))
-    r1=min(r,rank_of(C[first,:]));chosen=first[pick(C[first,:],r1)]
-    r1==r && return chosen
-    Q=r1==0 ? zeros(ComplexF64,size(C,2),0) : Matrix(qr(Matrix{ComplexF64}(C[chosen,:]')).Q)[:,1:r1]
-    R=C[rest,:]-(C[rest,:]*Q)*Q'
-    vcat(chosen,rest[pick(R,r-r1)])
+    pivoted=pick(C,r)
+    policy==:pivoted && return pivoted,false,_sdp_selection_residual(C,pivoted)
+    smax=maximum(svdvals(C);init=0.0);tol=maximum(size(C))*eps(Float64)*smax
+    first=findall(policy==:voltages_first ? is_voltage : .!is_voltage)
+    chosen=Int[]
+    if !isempty(first)
+        F=qr(Matrix{ComplexF64}(C[first,:]'),ColumnNorm())
+        d=abs.(diag(F.R));r1=min(r,count(>(tol),d))
+        chosen=first[F.p[1:r1]]
+    end
+    if length(chosen)<r
+        Q=isempty(chosen) ? zeros(ComplexF64,size(C,2),0) : Matrix(qr(Matrix{ComplexF64}(C[chosen,:]')).Q)[:,1:length(chosen)]
+        others=setdiff(axes(C,1),chosen)
+        R=C[others,:]-(C[others,:]*Q)*Q'
+        chosen=vcat(chosen,others[pick(R,r-length(chosen))])
+    end
+    res=_sdp_selection_residual(C,chosen)
+    res<=_SDP_CLIQUE_SELECTION_TOL && return chosen,false,res
+    pivoted,true,_sdp_selection_residual(C,pivoted)
 end
 
 function _sdp_sparse_moment(model,A,supports,options,diagnostics;scales=ones(size(A,2)),voltage_coordinates=Set{Int}())
@@ -442,13 +462,16 @@ function _sdp_sparse_moment(model,A,supports,options,diagnostics;scales=ones(siz
     diagnostics[:clique_merge]=options.clique_merge
     cliques,parents=_sdp_merge_cliques(cliques,parents,options.clique_size;
         N=options.clique_merge==:cost ? N : nothing,weight=options.clique_overlap_weight)
-    selections=Vector{Int}[]
+    selections=Vector{Int}[];fallbacks=0;selection_residual=0.0
     for clique in cliques
         C=N[clique,:];singular=svdvals(C)
         r=count(>(maximum(size(C))*eps(Float64)*maximum(singular;init=0.0)),singular)
-        push!(selections,clique[_sdp_clique_selection(C,r,options.clique_coordinates,[i in voltage_coordinates for i in clique])])
+        sel,fell_back,res=_sdp_clique_selection(C,r,options.clique_coordinates,[i in voltage_coordinates for i in clique])
+        push!(selections,clique[sel]);fallbacks+=fell_back;selection_residual=max(selection_residual,res)
     end
     diagnostics[:clique_coordinates]=options.clique_coordinates
+    diagnostics[:clique_selection_fallbacks]=fallbacks
+    diagnostics[:clique_selection_residual]=selection_residual
     diagnostics[:clique_voltage_fraction]=sum(count(in(voltage_coordinates),s) for s in selections;init=0)/max(1,sum(length,selections;init=0))
     separator_ranks=Int[]
     for (k,p) in enumerate(parents)

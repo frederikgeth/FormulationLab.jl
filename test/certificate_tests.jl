@@ -156,3 +156,48 @@ end
     @test pc.reduction.reduced_objective<=pc.objective+1e-7*abs(pc.objective)   # relaxation
     @test !pc.verified && !pc.upper_bound_verified && any(occursin("reduction transfer",u) for u in pc.unverified)
 end
+
+# A balanced 230 V source feeds a three-terminal delta generator that may export
+# 1 kW on coil ab and nothing on the other coils (PR #24 review). IVRNLP applies
+# the generator limits to coil powers; IVRSDP's default applies them to
+# conductor powers, a different OPF. Only `delta_dispatch=:coil` bounds IVRNLP.
+function _cert_delta_generator_case()
+    t=["a","b","c"];lc=Dict{String,Any}("i_max"=>fill(20.0,3))
+    for i in 1:3;lc["R_series_$(i)_$(i)"]=0.2;lc["X_series_$(i)_$(i)"]=0.1;end
+    Dict{String,Any}(
+        "terminal_conventions"=>Dict{String,Any}("phase"=>t,"neutral"=>String[]),
+        "bus"=>Dict("source"=>Dict{String,Any}("terminal_names"=>copy(t),"perfectly_grounded_terminals"=>String[]),
+                    "gen"=>Dict{String,Any}("terminal_names"=>copy(t),"perfectly_grounded_terminals"=>String[],
+                        "v_min"=>fill(180.0,3),"v_max"=>fill(260.0,3))),
+        "linecode"=>Dict("lc"=>lc),
+        "line"=>Dict("line"=>Dict{String,Any}("bus_from"=>"source","bus_to"=>"gen","terminal_map_from"=>copy(t),
+            "terminal_map_to"=>copy(t),"linecode"=>"lc")),
+        "voltage_source"=>Dict("source"=>Dict{String,Any}("bus"=>"source","terminal_map"=>copy(t),"configuration"=>"WYE",
+            "v_magnitude"=>fill(230.0,3),"v_angle"=>[0.0,-2pi/3,2pi/3],"cost"=>ones(3))),
+        "load"=>Dict{String,Any}(),
+        "generator"=>Dict("pv"=>Dict{String,Any}("bus"=>"gen","terminal_map"=>copy(t),"configuration"=>"DELTA",
+            "p_min"=>zeros(3),"p_max"=>[1000.0,0.0,0.0],"q_min"=>zeros(3),"q_max"=>zeros(3),
+            "i_max"=>fill(10.0,3),"cost"=>zeros(3))))
+end
+
+@testset "IVRSDP bounds IVRNLP with delta generators only under coil dispatch" begin
+    net=_cert_delta_generator_case()
+    tight=ivr_ipopt_options(tol=1e-10,constr_viol_tol=1e-10)
+    r=_FLCERT.solve_ivr_nlp_opf(build_opf(net,IVRNLP(objective=:source_import);optimizer=Ipopt.Optimizer);solver_options=tight)
+    @test r.solve.optimal
+    @test r.objective < -900                                  # the generator exports most of its 1 kW
+    point=ACPoint(voltage=r.voltage_candidate,currents=r.current_candidate)
+    # Coil dispatch contains the AC-feasible point and its safe bound lies below it.
+    coil=build_sdp_opf(net,Clarabel.Optimizer;options=SDPOptions(objective=:source_import,delta_dispatch=:coil,audit=true))
+    c=containment_report(coil,point)
+    @test c.state_residual_pu<1e-7 && c.max_bound_violation_pu<1e-7 && c.max_constraint_violation<1e-7
+    s=solve_sdp_opf(coil;solver_options=oa_solver_options(:clarabel)).numerical_diagnostics[:safe_bound]
+    @test s.finite && s.bound<=r.objective+1e-6*abs(r.objective)
+    # The default conductor convention excludes it: a different OPF, not a bound on IVRNLP.
+    conductor=build_sdp_opf(net,Clarabel.Optimizer;options=SDPOptions(objective=:source_import,audit=true))
+    @test containment_report(conductor,point).max_constraint_violation>1e-5
+    # The portfolio uses IVRNLP's conventions.
+    p=safe_bound_portfolio(net,Clarabel.Optimizer;s_base=1e4,objective=:source_import,methods=(:ivrsdp,))
+    @test isfinite(p.bound) && p.bound<=r.objective+1e-6*abs(r.objective)
+    @test_throws ArgumentError build_sdp_opf(net;options=SDPOptions(delta_dispatch=:bad))
+end

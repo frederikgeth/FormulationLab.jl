@@ -79,7 +79,7 @@ function _bracket_relaxation(input,optimizer,options::IVRNLPOptions,methods,rela
         m in (:ivrsdp,:ivroa) || throw(ArgumentError("unknown relaxation method :$m"))
         if m==:ivrsdp
             bad=_bracket_sdp_mismatch(options)
-            clash=intersect(keys(sdp_kw),(:s_base,:objective))
+            clash=intersect(keys(sdp_kw),(:s_base,:objective,:delta_dispatch,:ibr_delta_dispatch))
             if !isempty(bad)
                 results[m]=_bracket_refused("IVRSDP cannot represent the IVRNLP options $(join(bad,", ")): SDPOptions(s_base, objective) would bound a different problem");continue
             elseif !isempty(clash)
