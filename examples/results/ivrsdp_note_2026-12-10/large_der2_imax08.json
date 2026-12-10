@@ -1,0 +1,143 @@
+{
+    "bench_imax_scale": "0.8",
+    "kcl_split_size": 6,
+    "nlp_tol": "1e-10",
+    "bench_load_scale": "1",
+    "bench_q_pf": "0.9",
+    "sdp_repair": "clarabel",
+    "max_buses": 1000,
+    "cases": [
+        {
+            "name": "network_13_Feeder_4.json",
+            "buses": 178,
+            "nlp": {
+                "status": "LOCALLY_SOLVED",
+                "objective_W": -36482.43887002854,
+                "optimal": true
+            },
+            "sdp": {
+                "solve_seconds": 39.56693825,
+                "build_seconds": 2.456123834,
+                "primal_gap_percent": 0.00031758133180204823,
+                "magnitude_bounded": 1803,
+                "state_dimension": 1803,
+                "safe_gap_percent": 0.015021195144984284,
+                "safe_bound_W": -36487.91896836486,
+                "solver_safe_gap_percent": 0.015021195144984284,
+                "status": "ALMOST_OPTIMAL",
+                "repair_seconds": 0,
+                "dual_objective_W": -36482.91406628694,
+                "safe_unboxed": 0,
+                "safe_repaired": false,
+                "primal_objective_W": -36482.55473144378,
+                "dual_gap_percent": 0.0013025342414488671
+            }
+        },
+        {
+            "name": "network_2_Feeder_4.json",
+            "buses": 241,
+            "nlp": {
+                "status": "LOCALLY_SOLVED",
+                "objective_W": -70742.79651904304,
+                "optimal": true
+            },
+            "sdp": {
+                "solve_seconds": 6.433914041,
+                "build_seconds": 2.108377958,
+                "primal_gap_percent": 0.007558592970254852,
+                "magnitude_bounded": 2070,
+                "state_dimension": 2070,
+                "safe_gap_percent": 0.009164493973797507,
+                "safe_bound_W": -70749.27973836692,
+                "solver_safe_gap_percent": 0.009164493973797507,
+                "status": "ALMOST_OPTIMAL",
+                "repair_seconds": 0,
+                "dual_objective_W": -70748.47722376855,
+                "safe_unboxed": 0,
+                "safe_repaired": false,
+                "primal_objective_W": -70748.14367908769,
+                "dual_gap_percent": 0.008030082220433821
+            }
+        },
+        {
+            "name": "Network_8_Feeder_2.json",
+            "buses": 538,
+            "nlp": {
+                "status": "LOCALLY_SOLVED",
+                "objective_W": -213272.31422880272,
+                "optimal": true
+            },
+            "sdp": {
+                "solve_seconds": 73.558912584,
+                "build_seconds": 7.722080333,
+                "primal_gap_percent": 0.3281098715364347,
+                "magnitude_bounded": 4734,
+                "state_dimension": 4734,
+                "safe_gap_percent": 0.346819781825104,
+                "safe_bound_W": -214011.9848037044,
+                "solver_safe_gap_percent": 0.346819781825104,
+                "status": "ALMOST_OPTIMAL",
+                "repair_seconds": 0,
+                "dual_objective_W": -213982.61249977007,
+                "safe_unboxed": 0,
+                "safe_repaired": false,
+                "primal_objective_W": -213972.08174504162,
+                "dual_gap_percent": 0.33304757513219957
+            }
+        },
+        {
+            "name": "lvtestcase/snapshots/lvtestcase_pmd_t500.dss",
+            "buses": 907,
+            "nlp": {
+                "status": "LOCALLY_SOLVED",
+                "objective_W": 22418.515508893943,
+                "optimal": true
+            },
+            "sdp": {
+                "solve_seconds": 1.703425917,
+                "build_seconds": 4.493030041,
+                "primal_gap_percent": -5.262754802424959e-5,
+                "magnitude_bounded": 5500,
+                "state_dimension": 5500,
+                "safe_gap_percent": 0.0003348748892093783,
+                "safe_bound_W": 22418.44043491497,
+                "solver_safe_gap_percent": 0.0003348748892093783,
+                "status": "ALMOST_OPTIMAL",
+                "repair_seconds": 0,
+                "dual_objective_W": 22418.475168703022,
+                "safe_unboxed": 0,
+                "safe_repaired": false,
+                "primal_objective_W": 22418.52730720896,
+                "dual_gap_percent": 0.00017994140113641272
+            }
+        },
+        {
+            "name": "lvtestcase/snapshots/lvtestcase_pmd_t1000.dss",
+            "buses": 907,
+            "nlp": {
+                "status": "LOCALLY_SOLVED",
+                "objective_W": 48869.907838959094,
+                "optimal": true
+            },
+            "sdp": {
+                "solve_seconds": 1.611183833,
+                "build_seconds": 4.062011167,
+                "primal_gap_percent": -4.19855841574913e-5,
+                "magnitude_bounded": 5500,
+                "state_dimension": 5500,
+                "safe_gap_percent": 0.00014461330902679835,
+                "safe_bound_W": 48869.83716656825,
+                "solver_safe_gap_percent": 0.00014461330902679835,
+                "status": "ALMOST_OPTIMAL",
+                "repair_seconds": 0,
+                "dual_objective_W": 48869.837331412644,
+                "safe_unboxed": 0,
+                "safe_repaired": false,
+                "primal_objective_W": 48869.92835727538,
+                "dual_gap_percent": 0.00014427599635053053
+            }
+        }
+    ],
+    "solver_options": "(verbose = false, static_regularization_constant = 1.0e-7, iterative_refinement_reltol = 1.0e-14, iterative_refinement_max_iter = 50, equilibrate_max_iter = 50)",
+    "bench_der_scale": "2"
+}

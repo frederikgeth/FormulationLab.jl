@@ -24,6 +24,7 @@ makedocs(;
         "Conic AC formulations"=>[
             "IVR semidefinite relaxation"=>"sdp.md",
             "Tech note: lower bounds from IVRSDP"=>"ivrsdp_method.md",
+            "How to compute a safe lower bound"=>"howto_ivrsdp_bound.md",
             "Branch-flow semidefinite relaxation"=>"branch_flow_sdp.md",
             "SOC outer approximation"=>"soc.md",
             "Static AC components"=>"sdp_static.md",

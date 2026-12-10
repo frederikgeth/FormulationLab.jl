@@ -233,17 +233,53 @@ them. It fails in three situations that are common in distribution networks:
 
 In these cases the reduced state contains current coordinates next to the
 voltages, and ``H`` is a joint matrix of voltages and those currents. The
-voltage matrix ``W`` is a principal submatrix of it. So is the matrix of delta
-voltages and currents that Zhao, Dall'Anese and Low introduce as a separate
-semidefinite block (ref. 12). A principal submatrix of a positive semidefinite
-matrix is positive semidefinite, so with the same constraints the joint matrix
-is at least as tight as the separate blocks. We have not measured how much
-tighter it is.
+relaxations of the literature for delta devices (refs. 12, 15) use separate
+blocks: a voltage matrix and, for each bus, a matrix of the bus voltages and
+the delta currents. The two blocks share the bus-voltage entries. The joint
+lift differs from them in two ways, and the next subsection shows that only
+one of the two changes the bound.
 
 For a network of wye devices with one device per bus, the corollary shows
 that `IVRSDP` is the bus-injection SDP of the literature in other coordinates,
 with the same value. The coordinates decide which devices can be modeled
 (Section 4) and how the solver behaves (Section 8).
+
+### Joint and separate blocks for delta devices
+
+Joint semidefiniteness adds nothing by itself. The separate blocks overlap
+only in the bus voltages, which is a chordal pattern, so the completion
+theorem of Section 5 applies: whenever the separate blocks are positive
+semidefinite and agree on the shared entries, a joint positive semidefinite
+matrix with the same blocks exists.
+
+The products of Kirchhoff's law do add something. Refs. 12 and 15 impose
+Kirchhoff's current law as a power balance per phase, which is the diagonal
+of the product of the law with the conjugate bus voltages. Proposition 1
+imposes the product of the law with every coordinate: the off-diagonal
+voltage products, and the products with the delta currents.
+
+We measured the difference with `examples/oa/delta_block_experiment.jl` on 96
+instances of a two-bus, three-wire network with a delta constant-power load
+and a delta generator at the second bus. The instances vary the line
+impedance, the load, the generator capacity and the upper voltage limit. All
+values are in per unit and are Clarabel's objective values, not safe bounds.
+
+| Comparison over the 96 instances | Result |
+|:--|:--|
+| Joint lift minus separate blocks | never negative; above ``10^{-4}`` in 67 instances; largest 0.0089 |
+| Separate blocks minus one full matrix with the same rows | at most ``1.1\times10^{-5}`` in magnitude |
+| Largest primal–dual objective difference of a solve (solver noise) | ``2.6\times10^{-6}`` |
+| Best local solution minus joint lift | above ``10^{-4}`` in 59 instances; largest 0.48 |
+
+The second row is the control: a single matrix over the whole state with the
+rows of the separate formulation gives the separate value, as the completion
+theorem predicts. The gain of the joint lift therefore comes from the
+Kirchhoff products. It is real and small: at most 0.0089 pu where the gap to
+the best local solution is up to 0.48 pu. The large gaps occur with tripled
+line impedance, generation above the load and a voltage limit of 1.05 pu,
+that is, under export against a binding voltage limit. The local solutions
+are the best of four Ipopt starts and are not proven global, so the gaps are
+upper estimates of the relaxation gap.
 
 ### A worked example: one line, one load
 
@@ -663,169 +699,231 @@ The matrix returned by the solver need not have rank one, and a voltage
 profile read from it need not be feasible. `rank_ratio` and the recovered
 candidate are diagnostics. The bound does not depend on them.
 
-## 8. The recommended configuration
+## 8. Coordinates and solver accuracy
 
-The following settings gave the smallest safe-bound gaps in the experiments
-of Section 9. They are the defaults of `IVRSDP()` and of
-`safe_bound_portfolio`, except for the repair solver, which must be supplied.
+By Proposition 2 the choice of coordinates does not change the relaxation. It
+does change the numbers the solver works with. Gan and Low observed that their
+bus-injection relaxation was ill-conditioned and attributed this to
+differences of nearly equal voltages; their branch-flow form, which carries
+the line currents, avoids them (ref. 11). The same reasoning applies inside a
+clique here: the current of a short line is the difference of two nearly equal
+voltages divided by a small impedance, so writing it in voltage coordinates
+needs a large coefficient.
 
-| Choice | Setting | Reason |
-|:--|:--|:--|
-| Decomposition | chordal, minimum-degree ordering, cliques merged up to order 32 | Proposition 3; dense blocks do not scale |
-| Kirchhoff rows | split above 6 coordinates (`kcl_split_size=6`) | bounds the clique order at buses with many branches |
-| Basis | independent physical coordinates per clique, sparse elimination | keeps currents as coordinates and preserves structural zeros |
-| Scaling | per-unit by voltage region, clique coordinates normalized | neutral voltages can be ``10^{-12}`` of phase voltages |
-| Cone | real symmetric embedding of the Hermitian blocks | supported by the open-source solver |
-| Strengthening | `current_bounds=true`, `port_rlt=true` | Section 4 |
-| Solver | Clarabel with `oa_solver_options(:clarabel)` (static regularization ``10^{-7}``, iterative refinement) | the settings of the panels in Section 9; found necessary for the outer approximation on larger feeders |
-| Safe bound | on, with linear-program repair at threshold ``2\times10^{-4}`` | Section 6 |
-| Upper bound | local solve at tolerance ``10^{-10}`` | Section 7 |
+We tested this with `examples/oa/clique_coordinate_experiment.jl`. Each clique
+needs a set of independent coordinates. The default (`:pivoted`) takes them by
+column-pivoted QR. Two experimental policies prefer voltages or currents and
+complete the set with the other kind. The table shows the five feeders of the
+small panel that use the chordal path, in the base scenario, solved with
+Clarabel and the settings of the how-to guide. The dual gap is the solver's
+dual objective against a local solution.
 
-```julia
-using FormulationLab, Clarabel
+| Feeder | Policy | Voltage share of coordinates | Largest clique-map coefficient | Status | Dual gap (%) |
+|:--|:--|--:|--:|:--|--:|
+| 22_4 | pivoted | 0.52 | 1.0 | `ALMOST_OPTIMAL` | 0.00025 |
+| 22_4 | voltages first | 0.94 | ``1.9\times10^{5}`` | `NUMERICAL_ERROR` | 34 |
+| 13_1 | pivoted | 0.51 | 1.0 | `ALMOST_OPTIMAL` | 0.0082 |
+| 13_1 | voltages first | 0.87 | ``2.0\times10^{8}`` | `ALMOST_OPTIMAL` | 3571 |
+| 18_9 | pivoted | 0.54 | 1.0 | `ALMOST_OPTIMAL` | 0.0089 |
+| 18_9 | voltages first | 0.88 | ``4.0\times10^{6}`` | `NUMERICAL_ERROR` | 63251 |
+| 19_4 | pivoted | 0.60 | 1.0 | `ALMOST_OPTIMAL` | 0.0019 |
+| 19_4 | voltages first | 0.94 | ``2.5\times10^{6}`` | `NUMERICAL_ERROR` | 2102 |
+| 3_2 | pivoted | 0.56 | 1.0 | `ALMOST_OPTIMAL` | 0.0027 |
+| 3_2 | voltages first | 0.95 | ``1.8\times10^{4}`` | `ALMOST_OPTIMAL` | 1.9 |
 
-portfolio = safe_bound_portfolio(network, Clarabel.Optimizer;
-    s_base = 1e4, objective = :source_import, methods = (:ivrsdp,),
-    repair_optimizer = Clarabel.Optimizer)
-portfolio.bound                      # safe lower bound, W
+With voltages preferred, the clique maps contain coefficients of ``10^4`` to
+``10^8`` and the solver fails or returns a bound that is of no use on all five
+feeders. The currents-first policy selects the same share of voltages as the
+default and gives dual gaps within a factor of six of it, so the default
+already keeps the currents. The experiment covers one solver, one scenario and
+five feeders. Within that domain it supports Gan and Low's explanation, and it
+is the reason the package lifts currents next to voltages.
 
-# or step by step, keeping the build:
-build  = build_sdp_opf(network, Clarabel.Optimizer;
-    options = SDPOptions(s_base = 1e4, objective = :source_import))
-result = solve_sdp_opf(build; solver_options = oa_solver_options(:clarabel),
-    repair_optimizer = Clarabel.Optimizer, repair_threshold = 2e-4)
-safe = result.numerical_diagnostics[:safe_bound]
-safe.bound, safe.unboxed, safe.repaired
-```
-
-The repair needs a linear programming solver; the panels used Clarabel or
-Mosek for it. The choice of
-basis is the one place where coordinates plausibly matter for accuracy. Gan
-and Low attribute the ill-conditioning of their bus-injection relaxation to
-differences of nearly equal voltages and avoid it with branch-flow variables
-(ref. 11). Keeping currents as coordinates avoids the same differences, but we
-have run no controlled comparison against a voltage-only basis, so this is a
-motivation and not a result.
+The settings to use, and the steps on a network, are in the
+[how-to guide](howto_ivrsdp_bound.md).
 
 ## 9. Evidence on low-voltage feeders
 
-The numbers below are from the panels of 7 December 2026, recorded as
-[findings 37 to 41](oa_findings.md) and produced by
-`examples/oa/run_sdp_panel.jl`. They were not rerun for this page. The
-feeders are reduced four-wire ENWL low-voltage feeders; the data are not part
-of the repository. The objective is the active power imported at the source.
-*DER ×2* doubles the active-power capacity of the distributed generation,
-*``i_{max}`` ×0.8* derates the current limits, and *load ×1.2* scales the
-loads. The gap is ``(UB-LB)/|UB|`` in percent, with ``LB`` the safe bound and
-``UB`` the objective of a local solution at tolerance ``10^{-10}``.
+The numbers in this section were produced on 10 December 2026 from the code of
+this page's commit by `examples/oa/run_ivrsdp_note_panel.sh` and
+`examples/oa/multiplier_gap_panel.jl`; the table and Figure 3 are generated
+from the results in `examples/results/ivrsdp_note_2026-12-10` by
+`examples/oa/ivrsdp_note_figures.py`. The feeder data are not part of the
+repository.
 
-| Feeder | base | DER ×2 | DER ×2, ``i_{max}`` ×0.8 | load ×1.2 |
-|:--|:--|:--|:--|:--|
-| 18_9 | 0.0043 | 0.0020 | 0.0005 | 0.0045 |
-| 19_4 | 0.0044 | 0.0011 | 0.0009 | 0.0090 |
-| 13_4 | 0.0122 | 0.020 | 0.017 | 0.054 |
-| 2_4 | 0.0027 | 0.179 | 0.0087 | 0.0065 |
-| 8_2 | 0.028 | 0.412 | 0.331 | 0.096 |
+The cases are twelve reduced four-wire ENWL low-voltage feeders and two
+snapshots (t500, t1000) of the 907-bus IEEE European low-voltage test feeder.
+The objective is the active power imported at the source. In every scenario
+the DER have a reactive capability of power factor 0.9. *DER ×2* doubles their
+active-power capacity, *``i_{max}`` ×0.8* derates the line current limits, and
+*load ×1.2* scales the loads. The gap is ``(UB-LB)/|UB|`` in percent, with
+``LB`` the safe bound after repair with Clarabel and ``UB`` the objective of a
+local solution at tolerance ``10^{-10}``. The local solution is not verified
+feasible (Section 7).
+
+| Feeder | Buses | base | DER ×2 | DER ×2, ``i_{max}`` ×0.8 | load ×1.2 | Time, base (s) |
+|:--|--:|--:|--:|--:|--:|--:|
+| 23_3 | 5 | 2.8e-07 | 1e-07 | 1.9e-07 | 2.3e-07 | 0 |
+| 9_4 | 24 | 9.8e-07 | 3.8e-07 | 4.5e-06 | 5.7e-05 | 5 |
+| 5_6 | 36 | 6.1e-06 | 8.3e-08 | 7.8e-08 | 9.7e-06 | 4 |
+| 18_6 | 45 | 5e-07 | 1.3e-07 | 1.5e-06 | 1.1e-05 | 12 |
+| 22_4 | 54 | 0.00069 | 0.0003 | 1e-05 | 0.00078 | 1 |
+| 13_1 | 77 | 0.0169 | 0.00054 | infeasible | infeasible | 1 |
+| 18_9 | 96 | 0.0393 | 0.00047 | 0.00047 | 0.0064 | 4 |
+| 19_4 | 110 | 0.0043 | 0.0010 | 0.0017 | 0.0036 | 2 |
+| 3_2 | 140 | 0.0116 | 0.00044 | 8.7e-05 | 0.0068 | 3 |
+| 13_4 | 178 | 0.0136 | 0.0105 | 0.0150 | 0.0651 | 36 |
+| 2_4 | 241 | 0.0027 | 0.179 | 0.0092 | 0.0073 | 6 |
+| 8_2 | 538 | 0.0870 | 0.408 | 0.347 | 0.182 | 86 |
+| t1000 | 907 | 2.7e-05 | 2.7e-05 | 0.00014 | 3.1e-05 | 7 |
+| t500 | 907 | 0.00038 | 0.00038 | 0.00033 | 0.00026 | 8 |
+
+Feeder 13_1 has no feasible point in two scenarios: Ipopt reports local
+infeasibility and the SDP is reported infeasible. Times are build, solve and
+repair in the base scenario, measured while two such runs shared the machine.
+
+![For each feeder and scenario, the gap of the IVRSDP safe bound and of the multiplier bound on a logarithmic axis.](assets/ivrsdp_gaps.svg)
+
+*Figure 3. Gap of the IVRSDP safe bound and of the multiplier bound
+(`nlp_multiplier_lower_bound`, whose error terms are partly estimated) against
+the same local solutions.*
 
 Four observations follow.
 
-- **Most gaps are a few thousandths of a percent.** The exceptions are 2_4
-  and 8_2 under doubled generation, at 0.18 % and 0.41 %. In these two cases
-  the reduced Lagrangian Hessian of the local solution has negative
-  curvature, so that the bound of the multiplier note is not usable
-  ([bracket](certificates.md)). By the dual view of Section 2, what remains
-  there, apart from the loss of the safe bound, is the gap of the first-order
-  relaxation with these cuts, and better multipliers cannot close it.
-- **The loss from making the bound safe is small after repair.** On 8_2 with
-  load ×1.2 the solver's dual objective gave 0.12 % and the safe bound 0.79 %
-  before repair. Repair brought it to 0.16 % (Mosek) or 0.20 % (Clarabel),
-  and the final panel records 0.096 %. Part of the loss came from residuals
-  of about ``2\times10^{-8}`` on very many diagonal entries, the rest from
-  projecting the multipliers.
-- **Time.** In the panel of finding 37, build and solve took 1 to 16 s on 12
-  of 14 feeders. With the settings of Section 8 the base cases of 13_4 and
-  8_2 took 41 s and 61 s in total.
-- **It is not always the best bound.** The outer approximation
-  [IVROA](oa.md), whose solver bound is weaker on every case of the panel,
-  gave a larger safe bound on 13_4 in every scenario and on 8_2 in the base
-  case.
-  `safe_bound_portfolio` returns the larger of the two.
+- **The safe-bound gap is at most 0.065 % in 49 of the 54 feasible cases.** The
+  five others are 8_2 in every scenario (0.087 % to 0.41 %) and 2_4 under
+  doubled generation (0.18 %).
+- **The two bounds fail in different places.** The multiplier bound is below
+  ``10^{-4}`` % in 50 of the 54 cases and costs seconds. In the other four,
+  2_4 and 8_2 under doubled generation with and without derated lines, it is
+  between 6 % and 62 %, and the IVRSDP safe bound is between 0.009 % and
+  0.41 %. These are the cases in which the Lagrangian of the local solution
+  has negative curvature along the circuit laws ([bracket](certificates.md)).
+  Where the multiplier bound works it is the tighter and cheaper of the two.
+- **Making the bound safe costs more than the solver's tolerance.** All
+  chordal solves end with status `ALMOST_OPTIMAL`. On 8_2 with load ×1.2 the
+  solver's dual objective gives a gap of 0.044 %, the safe bound 0.236 %
+  before repair and 0.182 % after. On 13_4 with load ×1.2 the two are 0.0014 %
+  and 0.065 %. The loss is the dual residual multiplied by the box (Section 6).
+- **The repair solver matters.** The panel of 7 December 2026
+  ([finding 41](oa_findings.md)) repaired with Mosek's linear programming
+  solver and recorded smaller gaps on some cases, for example 0.096 % against
+  0.182 % here on 8_2 with load ×1.2, and 0.0043 % against 0.039 % on 18_9 in
+  the base scenario. Both are valid safe bounds; a better dual point gives a
+  tighter one.
 
-These results describe these feeders, scenarios and this objective. They are
-gaps against a local solution of the exact four-wire model, not statements of
-exactness.
+The outer approximation [IVROA](oa.md) gave a larger safe bound than IVRSDP on
+13_4 in every scenario of the earlier panel; `safe_bound_portfolio` returns the
+larger of the two. These results describe these feeders, scenarios and this
+objective. They are gaps against a local solution of the exact four-wire
+model, not statements that the relaxation is exact.
 
 ## 10. Related work
 
+The statements below about refs. 11 to 18, 25 to 31 come from the full texts.
+Tables that the publishers typeset as images (in refs. 25 and 26) were not
+read.
+
 ### The relaxation
 
-Dall'Anese, Zhu and Giannakis (ref. 13) lift the bus
-voltages of a three-phase network and obtain the first multiphase SDP
-relaxation. Gan and Low (ref. 11) restrict the voltage matrix to the cliques
-of a radial network and introduce an equivalent branch-flow form whose blocks
-hold the voltages, power and current of one line; Bose et al. (ref. 14) prove
-the equivalence of such relaxations in the single-phase case. By the
-corollary of Section 3, `IVRSDP` has the value of these relaxations on the
-networks they cover.
+Dall'Anese, Giannakis and Wollenberg (ref. 31) and Dall'Anese, Zhu and
+Giannakis (ref. 13) lift the bus voltages of a three-phase network into one
+matrix; these are among the first multiphase SDP relaxations. Gan and Low
+(ref. 11) use one small block per line of a radial network, either of the
+voltages at both ends (bus-injection) or of the sending voltage and the line
+current (branch-flow), and prove that the two are equivalent. By the corollary
+of Section 3, `IVRSDP` has the value of these relaxations on the networks they
+cover. Gan and Low also report the numerical difference between the two forms
+that Section 8 examines: with voltage limits of ±10 %, the branch-flow form
+returns rank-one blocks on the IEEE 13, 34, 37 and 123-bus feeders and on a
+2,065-bus network, and the bus-injection form only on the 13 and 37-bus
+feeders.
 
 ### Connections and devices
 
-Zhao, Dall'Anese and Low (ref. 12) add delta
-connections through a second semidefinite matrix of voltages and delta
-currents. Zhou et al. (ref. 15) observe that the relaxation then often fails
-to return a rank-one solution and trace this to non-unique solutions. Wang
-and Yu (ref. 17), Liu et al. (ref. 18) and Bazrafshan, Gatsis and Zhu
-(ref. 16) treat chordal decomposition, rank recovery and voltage regulators.
-Here a delta coil current is a coordinate of the state, and Section 3 shows
-that the separate matrix is a block of the joint one.
+Zhao, Dall'Anese and Low (ref. 12) add delta connections to the branch-flow
+form through a second block per bus, of the bus voltages and the delta
+currents. In their results the line blocks have rank one to within
+``10^{-6}`` and the delta blocks do not. Zhou et al. (ref. 15) trace this to
+non-unique solutions: any positive semidefinite term can be added to the
+current block. They prove that a rank-one voltage matrix suffices to recover a
+solution, and give two recovery algorithms. Section 3 compares these separate
+blocks with the joint lift. Liu et al. (ref. 18) and Wang and Yu (ref. 17) use
+chordal decompositions of the voltage matrix for wye networks; Wang and Yu
+add a rank-penalizing iteration. Bazrafshan, Gatsis and Zhu (ref. 16) relax
+wye, closed-delta and open-delta voltage regulators in the branch-flow form.
 
 ### Neutral conductors
 
-Most multiphase relaxations assume that the neutral
-has been removed by Kron reduction, which presumes it is grounded at every
-bus. Usman et al. (refs. 25, 26) keep the neutral in a bus-injection SDP with
-ZIP loads and grounding impedances and report numerical exactness for ranges
-of parameters. Claeys, Geth and Deconinck (ref. 24) formulate the exact
-four-wire problem in currents and voltages and show that the power–voltage
-form admits spurious solutions when a neutral voltage is zero; Geth (ref. 27)
-shows the corresponding relaxation gap and closes it on a two-bus example
-with added equalities. In the current–voltage lift those equalities are
-instances of ``AM=0`` and hold by Proposition 1.
+Refs. 11 to 18 work with three phase conductors; where the neutral is
+mentioned, it has been removed by Kron reduction. Usman et al. keep the
+neutrals as conductors, with grounding impedances and ZIP loads: first in one
+bus-injection matrix (ref. 25), which ran out of memory on a 111-bus network,
+then in branch-flow blocks per line, with delta loads (ref. 26). Their
+constant-current load term is a Taylor approximation, so their model is not a
+relaxation of the exact load law. Claeys, Geth and Deconinck (ref. 24)
+formulate the exact four-wire problem in currents and voltages and show that
+the power–voltage form admits spurious solutions in which a neutral voltage
+is zero. Geth (ref. 27) shows the corresponding gap of the branch-flow
+relaxation on a two-bus example and closes it with added equalities: the
+device currents sum to zero, and Kirchhoff's law holds as a matrix equation
+and not only on its diagonal. In our reading, both are products of a linear
+current law with the bus voltages. They are instances of ``AM=0`` and hold in
+`IVRSDP` by Proposition 1.
 
 ### Exactness results
 
-Zhou, Chen and Low (ref. 28) prove exactness for radial
-multiphase wye networks when the buses that carry cost or binding injection
-limits are not adjacent. No sufficient condition is known for networks with
-explicit neutrals, delta devices and transformers. This is why most of the
-literature reports whether the computed matrix has numerical rank one, while
-we report a gap against a local solution: the gap is defined whether or not
-the relaxation is exact.
+Zhou, Chen and Low (ref. 28) prove that the relaxation has a rank-one optimum
+for radial multiphase networks of wye devices under five assumptions. The
+central one is that critical buses are not adjacent, where a bus is critical
+if it carries cost or has an injection limit that is active at the optimum.
+The condition depends on the solution, and the authors call it restrictive.
+Usman et al. (ref. 25) state that no sufficient condition is known for
+networks with neutral conductors. We therefore report a gap, which is defined
+whether or not the relaxation is exact.
+
+### How results are judged
+
+The works above judge a solution by the ratio of the two largest eigenvalues
+of each block, by the power mismatch of a recovered point, or both. Three
+compare with a nonlinear solver: Liu et al. report Ipopt within 0.06 % to
+0.11 % of the SDP value on a 34-bus feeder, Usman et al. (ref. 26) and
+Bazrafshan et al. use a gap threshold of 1 %. Usman et al. (ref. 25) report
+that Ipopt and three other solvers failed on their four-wire nonlinear model,
+so no gap was available.
 
 ### Bounds that survive floating point
 
-Molzahn, Lesieutre and DeMarco test
-global optimality by substituting a local solution's multipliers into the
-dual of the SDP, Barzegar, Molzahn and Su (ref. 29) re-optimize part of them,
-and learned dual proxies (ref. 30) construct dual-feasible points; the
-multiplier note discusses these. They establish dual feasibility in floating
-point. We found no OPF study that bounds the effect of a dual residual over a
-box in the manner of refs. 22 and 23. That search was limited (abstracts and
-search summaries, December 2026), so this is an observation about what we
-found and not a claim of priority.
+Barzegar, Molzahn and Su (ref. 29) keep the multipliers of a local solution
+where the dual matrix is already semidefinite and re-optimize the rest in a
+reduced SDP. Qiu, Tanneau and Van Hentenryck (ref. 30) predict a dual point
+with a neural network and repair it with an eigenvalue shift. Both rest on
+weak duality at a dual point that is treated as feasible without error. None
+of refs. 11 to 18 and 24 to 31 bounds the effect of a dual residual or of
+rounding on the reported bound, as refs. 22 and 23 do for linear and
+semidefinite programs in general. This is a statement about the works cited
+here, not a claim of priority.
 
-| Work | Lifted variables | Neutral | Delta | Decomposition | Reported evidence |
+| Work | Lifted variables | Neutral | Delta | Blocks | Evidence reported |
 |:--|:--|:--|:--|:--|:--|
-| Dall'Anese et al. (ref. 13) | bus voltages | not modeled | no | areas, for distributed solution | rank of the solution |
-| Gan and Low (ref. 11) | voltages on cliques; line blocks | not modeled | no | radial cliques | numerical exactness |
-| Zhao et al. (ref. 12) | voltages, plus delta block | not modeled | yes | radial | numerical exactness |
-| Usman et al. (refs. 25, 26) | bus voltages | explicit | yes (ref. 26) | not reported in the abstracts | numerical exactness |
+| Dall'Anese et al. (refs. 13, 31) | bus voltages | Kron-reduced | no | one matrix; areas for distributed solution | rank of the solution |
+| Gan and Low (ref. 11) | voltages, or voltage and current, per line | not mentioned | no | per line | eigenvalue ratio |
+| Zhao et al. (ref. 12) | voltage and current per line; voltage and delta current per bus | not modeled | yes | per line and per bus | eigenvalue ratio; power flow check |
+| Zhou et al. (ref. 15) | as ref. 12, also with one voltage matrix | not mentioned | yes | one matrix, or per line | eigenvalue ratio; power-balance violation |
+| Liu et al. (ref. 18) | bus voltages | in phase matrices | no | per line (chordal) | rank; mismatch; Ipopt within 0.11 % |
+| Wang and Yu (ref. 17) | bus voltages | not mentioned | no | chordal, by areas | rank; objective against nonlinear solvers |
+| Bazrafshan et al. (ref. 16) | voltage and current per line | not mentioned | regulators | per line | gap below 1 % to a load flow |
+| Usman et al. (ref. 25) | bus voltages, neutrals included | explicit | no | one matrix | eigenvalue ratio; mismatch |
+| Usman et al. (ref. 26) | voltage and current per line, neutrals included | explicit | yes | per line | gap to Ipopt; mismatch |
 | `IVRSDP` | reduced currents and voltages | explicit | yes | chordal, local elimination | safe-bound gap to a local solution |
 
 ## 11. How the claims are checked
 
-- The worked example of Section 3 runs when this page is built, and the two
-  assertions compare the current–voltage and bus-injection forms.
+- The examples of Sections 3 and 6 run when this page is built, with
+  assertions on the bounds 1, 2.25 and 2.5, on the agreement of the
+  current–voltage and bus-injection forms, and on the validity of the safe
+  bound for perturbed multipliers. The [how-to guide](howto_ivrsdp_bound.md)
+  checks the package against a closed form on a two-wire service.
 - The analytical suite in `test/sdp_tests.jl` covers two-bus circuits with
   known solutions, floating neutrals with mutual impedance, delta loads,
   generator capability and fixed transformers.
@@ -841,22 +939,24 @@ unverified steps of Section 7.
 
 ## 12. Open problems
 
-- **The remaining gap.** On 2_4 and 8_2 under doubled generation the gap is
-  that of the first-order relaxation. Bound tightening, which shrinks the
-  boxes used by the cuts and by the safe bound, and second-order moment
-  blocks at a few buses are the candidates. Neither has been tested on
-  four-wire networks.
+- **The remaining gap.** On 8_2 and on 2_4 under doubled generation the gap
+  is 0.1 % to 0.4 %, and most of it is the gap of the first-order relaxation
+  (the solver's dual objective gives nearly the same value). The two-bus
+  experiment of Section 3 shows gaps of tens of percent under export against
+  a binding voltage limit. Bound tightening, which shrinks the boxes used by
+  the cuts and by the safe bound, and second-order moment blocks at a few
+  buses are the candidates. Neither has been tested on four-wire networks.
 - **The box.** The safe bound loses the residual times the box width. The
   magnitudes come from the triangle inequality and are loose for neutral
   voltages and currents.
 - **Verification.** The unverified steps of Section 7 would need an interval
   enclosure of the null space and a checked mapping from the data.
-- **Conditioning.** The effect of the basis on solver accuracy is a
-  hypothesis (Section 8). A comparison with a voltage-only basis on the same
-  feeders would test it.
-- **Joint versus separate blocks.** Section 3 shows that the joint matrix is
-  at least as tight as separate delta blocks. Whether it is strictly tighter
-  on practical feeders is not known.
+- **Coordinates.** Section 8 tests one solver on five feeders. Whether a
+  coordinate choice better than the pivoted default exists has not been
+  examined.
+- **Delta devices on feeders.** The experiment of Section 3 uses a two-bus
+  network. The feeders of Section 9 have no delta devices, so the size of the
+  gain on a feeder is not known.
 - **Nonlinear loads and controls.** Load envelopes add a relaxation that this
   note does not quantify, and tap positions are fixed.
 
@@ -894,8 +994,8 @@ unverified steps of Section 7.
     ["Convex relaxations and linear approximation for optimal power flow in multiphase radial networks"](https://arxiv.org/abs/1406.3054),
     *Power Systems Computation Conference*, 2014.
 12. C. Zhao, E. Dall'Anese and S. H. Low,
-    ["Convex relaxation of OPF in multiphase radial networks with wye and delta connections"](https://www.nrel.gov/docs/fy17osti/68859.pdf),
-    2017.
+    ["Optimal power flow in multiphase radial networks with delta connections"](https://www.osti.gov/biblio/1410967),
+    *IREP Symposium*, 2017.
 13. E. Dall'Anese, H. Zhu and G. B. Giannakis,
     ["Distributed optimal power flow for smart microgrids"](https://arxiv.org/abs/1211.5856),
     *IEEE Trans. Smart Grid*, 2013.
@@ -933,7 +1033,7 @@ unverified steps of Section 7.
     ["Optimal power flow in four-wire distribution networks: formulation and benchmarking"](https://arxiv.org/abs/2204.08126),
     *Electric Power Systems Research*, 2022.
 25. M. Usman, A. Cervi, M. Coppo, F. Bignucolo and R. Turri,
-    ["Centralized OPF in unbalanced multi-phase neutral equipped distribution networks hosting ZIP loads"](https://doaj.org/article/cdc05a0ed711438fb0e796302e3b2349),
+    ["Centralized OPF in unbalanced multi-phase neutral equipped distribution networks hosting ZIP loads"](https://doi.org/10.1109/ACCESS.2019.2958695),
     *IEEE Access*, 2019.
 26. M. Usman, A. Cervi, M. Coppo, F. Bignucolo and R. Turri,
     ["Cheap conic OPF models for low-voltage active distribution networks"](https://doi.org/10.1109/ACCESS.2020.2998054),
@@ -947,8 +1047,12 @@ unverified steps of Section 7.
 29. A. Barzegar, D. K. Molzahn and R. Su,
     ["A method for quickly bounding the optimal objective value of an OPF problem using a semidefinite relaxation and a local solution"](https://arxiv.org/abs/1808.04557),
     2019.
-30. ["Dual conic proxy for semidefinite relaxation of AC optimal power flow"](https://arxiv.org/abs/2502.06978),
-    arXiv:2502.06978, 2025.
+30. G. Qiu, M. Tanneau and P. Van Hentenryck,
+    ["Dual conic proxy for semidefinite relaxation of AC optimal power flow"](https://arxiv.org/abs/2502.06978),
+    2025.
+31. E. Dall'Anese, G. B. Giannakis and B. F. Wollenberg,
+    ["Economic dispatch in unbalanced distribution networks via semidefinite relaxation"](https://arxiv.org/abs/1207.0048),
+    2012.
 
 For the component equations see the [IVR semidefinite relaxation](sdp.md);
 for the numerical options, [SDP numerical profiles](sdp_numerics.md); for the

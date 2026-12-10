@@ -1,0 +1,49 @@
+{
+    "cases": [
+        {
+            "name": "network_13_Feeder_4.json",
+            "multiplier_bound_W": 2423.9800024669194,
+            "buses": 178,
+            "objective_W": 2423.98121357591,
+            "seconds": 5.453820833,
+            "optimal": true,
+            "multiplier_gap_percent": 4.996362941937024e-5
+        },
+        {
+            "name": "network_2_Feeder_4.json",
+            "multiplier_bound_W": 7142.153733051091,
+            "buses": 241,
+            "objective_W": 7142.154951716679,
+            "seconds": 0.840772208,
+            "optimal": true,
+            "multiplier_gap_percent": 1.7062995636198426e-5
+        },
+        {
+            "name": "Network_8_Feeder_2.json",
+            "multiplier_bound_W": 7544.546690375334,
+            "buses": 538,
+            "objective_W": 7544.5535856677925,
+            "seconds": 3.428164708,
+            "optimal": true,
+            "multiplier_gap_percent": 9.139430690317522e-5
+        },
+        {
+            "name": "lvtestcase/snapshots/lvtestcase_pmd_t500.dss",
+            "multiplier_bound_W": 26944.334084027403,
+            "buses": 907,
+            "objective_W": 26944.334473504256,
+            "seconds": 1.959382333,
+            "optimal": true,
+            "multiplier_gap_percent": 1.445487001247322e-6
+        },
+        {
+            "name": "lvtestcase/snapshots/lvtestcase_pmd_t1000.dss",
+            "multiplier_bound_W": 58848.611007788284,
+            "buses": 907,
+            "objective_W": 58848.61155192365,
+            "seconds": 2.074083458,
+            "optimal": true,
+            "multiplier_gap_percent": 9.2463585673749e-7
+        }
+    ]
+}
