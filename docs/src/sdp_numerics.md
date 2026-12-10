@@ -35,7 +35,7 @@ formulation = IVRSDP(decomposition=:chordal, current_bounds=true,
 | `clique_overlap_weight` | `1.0` | unused on dense path |
 | `chordal_ordering` | `:minimum_degree` | unused on dense path |
 | `clique_coordinates` | `:pivoted` | unused on dense path |
-| `delta_dispatch` | `:conductor` | `:conductor` |
+| `delta_dispatch` | `:coil` | `:coil` |
 | `ibr_delta_dispatch` | `:conductor` | `:conductor` |
 | `kcl_split_size` | `6` | unused on dense path |
 | `state_scaling` | `:voltage_region` | `:global` |

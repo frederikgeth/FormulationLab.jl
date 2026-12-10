@@ -16,11 +16,13 @@ the reduced order of proposed merges (default 12 instead of 32).
 `chordal_ordering` selects minimum-degree (default) or minimum-fill elimination
 for the chordal extension of the aggregate moment sparsity graph.
 `delta_dispatch` selects what the P/Q/S/I limits and costs of a three-terminal
-delta generator apply to: `:conductor` (default, conductor powers and currents)
-or `:coil` (coil powers and currents, the convention of IVRNLP, LinIVR and
-BMOPFTools). `ibr_delta_dispatch` does the same for three-leg inverters
-(default `:conductor`, which IVRNLP also uses). The two conventions define
-different OPF problems; to bound IVRNLP use `delta_dispatch=:coil`.
+delta generator apply to: `:coil` (default, coil powers and currents, the
+convention of IVRNLP, LinIVR and BMOPFTools) or `:conductor` (conductor powers
+and currents, the default before December 2026). `ibr_delta_dispatch` does the
+same for three-leg inverters (default `:conductor`, which IVRNLP also uses;
+LinIVR uses coils). The conventions define different OPF problems, so the
+defaults are those of IVRNLP. Results record the conventions in
+`numerical_diagnostics`, and validation and export read them from there.
 `clique_coordinates` chooses the independent coordinates of each clique's local
 moment: `:pivoted` (default, column-pivoted QR), `:voltages_first` or
 `:currents_first` (experimental; they prefer voltage or current coordinates and
@@ -52,7 +54,7 @@ Base.@kwdef struct SDPOptions
     clique_overlap_weight::Float64 = 1.0
     chordal_ordering::Symbol = :minimum_degree
     clique_coordinates::Symbol = :pivoted
-    delta_dispatch::Symbol = :conductor
+    delta_dispatch::Symbol = :coil
     ibr_delta_dispatch::Symbol = :conductor
     kcl_split_size::Int = 6
     state_scaling::Symbol = profile==:clarabel ? :voltage_region : :global

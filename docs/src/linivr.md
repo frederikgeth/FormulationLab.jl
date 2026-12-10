@@ -104,8 +104,10 @@ no-load voltage-uniqueness check.
 Delta generators and three-leg inverters use coil P/Q and coil current ratings,
 matching the inspected BMOPFTools implementation. Their connection voltages are
 phase differences, and terminal currents are the differences of adjacent coil
-currents. This differs from the existing FormulationLab SDP conductor-power
-convention, which remains unchanged. Raw power/current arrays cannot be compared
+currents. IVRSDP and IVRSOC use the same coil convention for delta generators by
+default, and conductor powers for three-leg inverters
+(`ibr_delta_dispatch=:conductor`, as in IVRNLP); BranchFlowSDP uses conductor
+powers for both. Raw power/current arrays cannot be compared
 across those formulations without converting conventions. Unequal delta coil
 powers are explicitly tested.
 
@@ -138,8 +140,10 @@ For a nonzero constant-power port the diagnostic identity is
 
 Use `physical_residuals(input, result)` to check independent circuit equations
 with LinIVR's coil-current convention. For a manually constructed `ACPoint`,
-pass `delta_dispatch=:coil` to the checker; its default preserves the existing
-SDP conductor convention.
+pass `delta_dispatch=:coil` to the checker; its default reads three-terminal
+delta generators by conductor, as BranchFlowSDP does. Results of IVRSDP and
+IVRSOC record their conventions, and `validate_relaxation_solution`,
+`result_dict` and `reconstruct_solution` apply them.
 For dispatch usefulness, pin modeled generator/inverter powers in BMOPFTools and replay
 its nonlinear power flow, then check the original operational limits. Small
 affine-state KCL residual alone cannot establish usefulness. The inspected

@@ -162,11 +162,27 @@ end
         family=="generator" ? (d["configuration"]="DELTA") : (d["topology"]="THREE_LEG")
         net=Dict{String,Any}("bus"=>Dict("b"=>Dict("terminal_names"=>["a","b","c"])),
             "voltage_source"=>Dict("s"=>Dict("bus"=>"b","terminal_map"=>["a","b","c"],"v_magnitude"=>abs.(v),"v_angle"=>angle.(v))),family=>Dict("g"=>d))
-        r=solve_opf(net,IVRSOC(objective=:source_import);solver_options=(verbose=false,))
+        # Delta generators default to coil dispatch (as IVRNLP); select conductors.
+        f=family=="generator" ? IVRSOC(objective=:source_import,delta_dispatch=:conductor) : IVRSOC(objective=:source_import)
+        r=solve_opf(net,f;solver_options=(verbose=false,))
         @test r.solve.optimal
         @test r.relaxed_powers[(Symbol(family),"g")] ≈ s atol=1e-3
         @test r.relaxed_powers[(:voltage_source,"s")] ≈ -s atol=1e-3
     end
+end
+
+@testset "Three-wire delta generators rate coil powers by default" begin
+    v=230cis.([0.,-2pi/3,2pi/3]);D=[1. -1 0;0 1 -1;-1 0 1];u=D*v
+    J=ComplexF64[.6+.1im,.2-.05im,-.1+.02im];sc=u.*conj.(J);terminal=transpose(D)*J
+    d=Dict{String,Any}("bus"=>"b","terminal_map"=>["a","b","c"],"configuration"=>"DELTA","s_max"=>fill(1000.,3),
+        "p_min"=>real.(sc),"p_max"=>real.(sc),"q_min"=>imag.(sc),"q_max"=>imag.(sc),"i_max"=>abs.(J).*(1+1e-6))
+    net=Dict{String,Any}("bus"=>Dict("b"=>Dict("terminal_names"=>["a","b","c"])),
+        "voltage_source"=>Dict("s"=>Dict("bus"=>"b","terminal_map"=>["a","b","c"],"v_magnitude"=>abs.(v),"v_angle"=>angle.(v))),
+        "generator"=>Dict("g"=>d))
+    r=solve_opf(net,IVRSOC(objective=:source_import);solver_options=(verbose=false,))
+    @test r.solve.optimal
+    @test r.relaxed_powers[(:generator,"g")] ≈ sc atol=1e-3
+    @test r.relaxed_powers[(:voltage_source,"s")] ≈ -v.*conj.(terminal) atol=1e-3
 end
 
 @testset "Static Kim selection is budgeted and reproducible" begin
