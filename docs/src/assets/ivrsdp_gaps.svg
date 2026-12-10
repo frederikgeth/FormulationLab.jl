@@ -108,7 +108,7 @@
 <circle cx="470.6" cy="159.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>18_6, DER ×2, i_max ×0.8: IVRSDP safe-bound gap 1.51e-06 %</title></circle>
 <rect x="455.8" y="176.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 460.3 180.5)"><title>22_4, DER ×2, i_max ×0.8: multiplier bound gap 3.66e-07 %</title></rect>
 <circle cx="484.6" cy="180.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>22_4, DER ×2, i_max ×0.8: IVRSDP safe-bound gap 1.03e-05 %</title></circle>
-<text x="518.0" y="205.5" text-anchor="middle" font-family="sans-serif" font-size="12" fill="#52514e">×</text>
+<text x="518.0" y="205.5" text-anchor="middle" font-family="sans-serif" font-size="12" fill="#52514e">×<title>13_1, DER ×2, i_max ×0.8: no candidate: Ipopt `LOCALLY_INFEASIBLE`, Clarabel `INFEASIBLE`</title></text>
 <rect x="461.2" y="218.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 465.7 222.5)"><title>18_9, DER ×2, i_max ×0.8: multiplier bound gap 7.67e-07 %</title></rect>
 <circle cx="512.4" cy="222.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>18_9, DER ×2, i_max ×0.8: IVRSDP safe-bound gap 0.000465 %</title></circle>
 <rect x="461.6" y="239.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 466.1 243.5)"><title>19_4, DER ×2, i_max ×0.8: multiplier bound gap 8.13e-07 %</title></rect>
@@ -142,7 +142,7 @@
 <circle cx="667.4" cy="159.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>18_6, load ×1.2: IVRSDP safe-bound gap 1.14e-05 %</title></circle>
 <rect x="662.3" y="176.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 666.8 180.5)"><title>22_4, load ×1.2: multiplier bound gap 1.05e-05 %</title></rect>
 <circle cx="698.2" cy="180.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>22_4, load ×1.2: IVRSDP safe-bound gap 0.000782 %</title></circle>
-<text x="700.0" y="205.5" text-anchor="middle" font-family="sans-serif" font-size="12" fill="#52514e">×</text>
+<text x="700.0" y="205.5" text-anchor="middle" font-family="sans-serif" font-size="12" fill="#52514e">×<title>13_1, load ×1.2: no candidate: Ipopt `LOCALLY_INFEASIBLE`, Clarabel `INFEASIBLE`</title></text>
 <rect x="652.2" y="218.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 656.7 222.5)"><title>18_9, load ×1.2: multiplier bound gap 2.66e-06 %</title></rect>
 <circle cx="713.5" cy="222.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>18_9, load ×1.2: IVRSDP safe-bound gap 0.00638 %</title></circle>
 <rect x="655.7" y="239.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 660.2 243.5)"><title>19_4, load ×1.2: multiplier bound gap 4.26e-06 %</title></rect>

@@ -21,8 +21,10 @@ of the solver, with floating-point error accounted for.
 *Figure 1. The method and the sections that describe each step.*
 
 The relaxation is the classical first-order one. For a network whose currents
-are all determined by its voltages, it has the same optimal value as the
-bus-injection SDP of the literature (Proposition 2). This package adds the
+are all determined by its voltages, and with the same device constraints and
+none of the strengthening rows of Section 4, it has the same optimal value as
+the bus-injection SDP of the literature (Proposition 2). With those rows, which
+the package adds by default, its value can only be higher. This package adds the
 choice of coordinates, the device and neutral models that this choice allows,
 and the safe bound. No statement on this page is a verified proof about a
 network: the safe bound has unverified steps, listed in Section 7.
@@ -219,6 +221,15 @@ current is ``I=YU`` for an admittance matrix ``Y`` read from ``N``, and the
 relaxation is the bus-injection SDP in the voltage matrix ``W`` with the same
 constraints. By Proposition 2 every other basis gives the same value.
 
+The corollary compares relaxations with the same lifted rows. A published
+bus-injection SDP and `IVRSDP` have the same value only when they impose the
+same device constraints, with the same dispatch conventions (Section 4), and
+when neither adds rows the other lacks. `IVRSDP` adds the strengthening rows of
+Section 4 by default (`current_bounds=true`, `port_rlt=true`). They hold at
+every feasible point of the QCQP, so they keep Lemma 1, but the SDP rows do not
+imply them, so they can raise the bound. The equality therefore holds for the
+unstrengthened formulation, and the default is at least as tight.
+
 The assumption of the corollary holds when each current is fixed by the
 voltages through the linear laws. That is the case for lines (Ohm's law), for
 constant-impedance devices, and for a device whose terminal currents are the
@@ -239,9 +250,10 @@ the delta currents. The two blocks share the bus-voltage entries. The joint
 lift differs from them in two ways, and the next subsection shows that only
 one of the two changes the bound.
 
-For a network of wye devices with one device per bus, the corollary shows
-that `IVRSDP` is the bus-injection SDP of the literature in other coordinates,
-with the same value. The coordinates decide which devices can be modeled
+For a network of wye devices with one device per bus and the strengthening
+rows switched off, the corollary shows that `IVRSDP` is the bus-injection SDP
+of the literature in other coordinates, with the same value when the device
+constraints match. The coordinates decide which devices can be modeled
 (Section 4) and how the solver behaves (Section 8).
 
 ### Joint and separate blocks for delta devices
@@ -261,8 +273,11 @@ voltage products, and the products with the delta currents.
 We measured the difference with `examples/oa/delta_block_experiment.jl` on 96
 instances of a two-bus, three-wire network with a delta constant-power load
 and a delta generator at the second bus. The instances vary the line
-impedance, the load, the generator capacity and the upper voltage limit. All
-values are in per unit and are Clarabel's objective values, not safe bounds.
+impedance, the load, the generator capacity and the upper voltage limit. The
+script builds both relaxations by hand rather than through `IVRSDP`; in both,
+the generator's limits apply to its coil powers, as in the exact model
+`IVRNLP` (Section 4 discusses the convention). All values are in per unit and
+are Clarabel's objective values, not safe bounds.
 
 | Comparison over the 96 instances | Result |
 |:--|:--|
@@ -279,7 +294,8 @@ the best local solution is up to 0.48 pu. The large gaps occur with tripled
 line impedance, generation above the load and a voltage limit of 1.05 pu,
 that is, under export against a binding voltage limit. The local solutions
 are the best of four Ipopt starts and are not proven global, so the gaps are
-upper estimates of the relaxation gap.
+upper estimates of the relaxation gap. The experiment compares the two
+constructions; it is not a measurement of `IVRSDP` itself.
 
 ### A worked example: one line, one load
 
@@ -481,6 +497,25 @@ enclosed by power-cone envelopes (ref. 19), which relax the load law in
 addition to dropping the rank condition. A result lists the loads concerned,
 and the size of this additional relaxation has not been quantified.
 
+### Dispatch convention for delta devices
+
+A three-terminal delta generator has three coils and three conductors, and its
+power limits can refer to either. The two choices define different OPF
+problems. `IVRNLP`, `IVROA`, LinIVR and BMOPFTools apply the limits of a delta
+generator to its coil powers; `IVRSDP` applies them to its conductor powers
+unless `delta_dispatch=:coil` is set. For three-leg inverters all of them use
+conductor powers. A relaxation bounds the exact model only if it uses the same
+convention. In a test case of `test/certificate_tests.jl`, a delta generator
+may export 1 kW on coil ab and nothing on the other coils. The exact model
+exports almost all of it; the default `IVRSDP` returns 0 W, because it
+excludes that dispatch, and a point of the exact model violates its rows by
+``6\times10^{-4}``. With `delta_dispatch=:coil` the point satisfies every row
+to ``10^{-10}`` and the safe bound lies below its objective.
+`safe_bound_portfolio` and the [bracket](certificates.md) set the coil
+convention, and the bracket refuses `sdp_options` that change it. The feeders
+of Section 9 have no delta generators, so their results do not depend on this
+choice.
+
 ### Strengthening
 
 Two families of valid rows are added to the plain relaxation. Current
@@ -675,7 +710,9 @@ coordinates.
 The safe bound states that no feasible point of the model has an objective
 below ``LB``, under the following conditions, which the code does not verify:
 
-- the mapping from the network data to the rows of the model is correct;
+- the mapping from the network data to the rows of the model is correct, and
+  the model encodes the OPF the candidate solves (the same device conventions
+  and limits, Section 4);
 - the magnitude rows used for the box hold at every feasible state, and
   feasible states lie in the computed null space (the basis ``N`` is computed
   in floating point);
@@ -713,31 +750,48 @@ needs a large coefficient.
 We tested this with `examples/oa/clique_coordinate_experiment.jl`. Each clique
 needs a set of independent coordinates. The default (`:pivoted`) takes them by
 column-pivoted QR. Two experimental policies prefer voltages or currents and
-complete the set with the other kind. The table shows the five feeders of the
-small panel that use the chordal path, in the base scenario, solved with
-Clarabel and the settings of the how-to guide. The dual gap is the solver's
-dual objective against a local solution.
+complete the set with the other kind. A preferred row is accepted only if its
+QR pivot is significant at the scale of the whole clique, and a selection is
+kept only if the chosen rows reproduce every row of the clique to relative
+residual ``10^{-10}``; otherwise that clique falls back to the pivoted
+choice. The residual is measured before the solve, so it separates errors made
+while building the model from errors made by the solver.
 
-| Feeder | Policy | Voltage share of coordinates | Largest clique-map coefficient | Status | Dual gap (%) |
-|:--|:--|--:|--:|:--|--:|
-| 22_4 | pivoted | 0.52 | 1.0 | `ALMOST_OPTIMAL` | 0.00025 |
-| 22_4 | voltages first | 0.94 | ``1.9\times10^{5}`` | `NUMERICAL_ERROR` | 34 |
-| 13_1 | pivoted | 0.51 | 1.0 | `ALMOST_OPTIMAL` | 0.0082 |
-| 13_1 | voltages first | 0.87 | ``2.0\times10^{8}`` | `ALMOST_OPTIMAL` | 3571 |
-| 18_9 | pivoted | 0.54 | 1.0 | `ALMOST_OPTIMAL` | 0.0089 |
-| 18_9 | voltages first | 0.88 | ``4.0\times10^{6}`` | `NUMERICAL_ERROR` | 63251 |
-| 19_4 | pivoted | 0.60 | 1.0 | `ALMOST_OPTIMAL` | 0.0019 |
-| 19_4 | voltages first | 0.94 | ``2.5\times10^{6}`` | `NUMERICAL_ERROR` | 2102 |
-| 3_2 | pivoted | 0.56 | 1.0 | `ALMOST_OPTIMAL` | 0.0027 |
-| 3_2 | voltages first | 0.95 | ``1.8\times10^{4}`` | `ALMOST_OPTIMAL` | 1.9 |
+The table shows the five feeders of the small panel that use the chordal
+path, in the base scenario, solved with Clarabel and the settings of the
+how-to guide. The dual gap is the solver's dual objective against a local
+solution. The pivoted rows are given once per feeder; their selection residual
+is at most ``2\times10^{-15}`` and their largest coefficient is 1.0 on every
+feeder.
 
-With voltages preferred, the clique maps contain coefficients of ``10^4`` to
-``10^8`` and the solver fails or returns a bound that is of no use on all five
-feeders. The currents-first policy selects the same share of voltages as the
+| Feeder | Policy | Voltage share | Largest clique-map coefficient | Selection residual | Fallbacks | Status | Dual gap (%) |
+|:--|:--|--:|--:|--:|--:|:--|--:|
+| 22_4 | pivoted | 0.52 | 1.0 | ``1\times10^{-15}`` | – | `ALMOST_OPTIMAL` | 0.00025 |
+| 22_4 | voltages first | 0.94 | ``1.9\times10^{5}`` | ``2.8\times10^{-11}`` | 0 | `NUMERICAL_ERROR` | 34 |
+| 13_1 | pivoted | 0.51 | 1.0 | ``2\times10^{-15}`` | – | `ALMOST_OPTIMAL` | 0.0082 |
+| 13_1 | voltages first | 0.81 | ``3.1\times10^{3}`` | ``3.2\times10^{-13}`` | 5 | `ALMOST_OPTIMAL` | 12 |
+| 18_9 | pivoted | 0.54 | 1.0 | ``2\times10^{-15}`` | – | `ALMOST_OPTIMAL` | 0.0089 |
+| 18_9 | voltages first | 0.88 | ``1.0\times10^{4}`` | ``1.5\times10^{-12}`` | 1 | `NUMERICAL_ERROR` | 9212 |
+| 19_4 | pivoted | 0.60 | 1.0 | ``2\times10^{-15}`` | – | `ALMOST_OPTIMAL` | 0.0019 |
+| 19_4 | voltages first | 0.93 | ``4.7\times10^{4}`` | ``3.0\times10^{-12}`` | 1 | `NUMERICAL_ERROR` | 376 |
+| 3_2 | pivoted | 0.56 | 1.0 | ``2\times10^{-15}`` | – | `ALMOST_OPTIMAL` | 0.0027 |
+| 3_2 | voltages first | 0.95 | ``1.8\times10^{4}`` | ``4.6\times10^{-12}`` | 0 | `ALMOST_OPTIMAL` | 1.9 |
+
+With voltages preferred, the selected coordinates reproduce the cliques to
+``3\times10^{-11}`` or better before the solve, and the clique maps contain
+coefficients of ``10^3`` to ``10^5``. The solver then fails or returns a bound
+of no use on all five feeders. A model error of ``10^{-11}`` cannot explain
+gaps of 2 % to 9,000 %, so the failure comes from the conditioning of the
+solve. The currents-first policy selects the same share of voltages as the
 default and gives dual gaps within a factor of six of it, so the default
 already keeps the currents. The experiment covers one solver, one scenario and
 five feeders. Within that domain it supports Gan and Low's explanation, and it
 is the reason the package lifts currents next to voltages.
+
+An earlier version of the preference policies estimated the rank of the
+preferred rows at their own scale, which could discard a direction of the
+clique; on 13_1 its selection residual was ``5.9\times10^{-7}``. The policies
+above replace it.
 
 The settings to use, and the steps on a network, are in the
 [how-to guide](howto_ivrsdp_bound.md).
@@ -768,7 +822,7 @@ feasible (Section 7).
 | 5_6 | 36 | 6.1e-06 | 8.3e-08 | 7.8e-08 | 9.7e-06 | 4 |
 | 18_6 | 45 | 5e-07 | 1.3e-07 | 1.5e-06 | 1.1e-05 | 12 |
 | 22_4 | 54 | 0.00069 | 0.0003 | 1e-05 | 0.00078 | 1 |
-| 13_1 | 77 | 0.0169 | 0.00054 | infeasible | infeasible | 1 |
+| 13_1 | 77 | 0.0169 | 0.00054 | (a) | (a) | 1 |
 | 18_9 | 96 | 0.0393 | 0.00047 | 0.00047 | 0.0064 | 4 |
 | 19_4 | 110 | 0.0043 | 0.0010 | 0.0017 | 0.0036 | 2 |
 | 3_2 | 140 | 0.0116 | 0.00044 | 8.7e-05 | 0.0068 | 3 |
@@ -778,9 +832,10 @@ feasible (Section 7).
 | t1000 | 907 | 2.7e-05 | 2.7e-05 | 0.00014 | 3.1e-05 | 7 |
 | t500 | 907 | 0.00038 | 0.00038 | 0.00033 | 0.00026 | 8 |
 
-Feeder 13_1 has no feasible point in two scenarios: Ipopt reports local
-infeasibility and the SDP is reported infeasible. Times are build, solve and
-repair in the base scenario, measured while two such runs shared the machine.
+(a) no candidate: Ipopt `LOCALLY_INFEASIBLE`, Clarabel `INFEASIBLE`.
+
+Times are build, solve and repair in the base scenario, measured while two
+such runs shared the machine.
 
 ![For each feeder and scenario, the gap of the IVRSDP safe bound and of the multiplier bound on a logarithmic axis.](assets/ivrsdp_gaps.svg)
 
@@ -790,8 +845,9 @@ the same local solutions.*
 
 Four observations follow.
 
-- **The safe-bound gap is at most 0.065 % in 49 of the 54 feasible cases.** The
-  five others are 8_2 in every scenario (0.087 % to 0.41 %) and 2_4 under
+- **The safe-bound gap is below 0.07 % in 49 of the 54 cases with a
+  candidate** (48 are at most 0.065 %; 13_4 under load ×1.2 has 0.0651 %).
+  The five others are 8_2 in every scenario (0.087 % to 0.41 %) and 2_4 under
   doubled generation (0.18 %).
 - **The two bounds fail in different places.** The multiplier bound is below
   ``10^{-4}`` % in 50 of the 54 cases and costs seconds. In the other four,
@@ -816,7 +872,8 @@ The outer approximation [IVROA](oa.md) gave a larger safe bound than IVRSDP on
 13_4 in every scenario of the earlier panel; `safe_bound_portfolio` returns the
 larger of the two. These results describe these feeders, scenarios and this
 objective. They are gaps against a local solution of the exact four-wire
-model, not statements that the relaxation is exact.
+model, which has not been verified feasible, so they are gaps to a candidate,
+not statements that the relaxation is exact.
 
 ## 10. Related work
 
@@ -831,9 +888,11 @@ Giannakis (ref. 13) lift the bus voltages of a three-phase network into one
 matrix; these are among the first multiphase SDP relaxations. Gan and Low
 (ref. 11) use one small block per line of a radial network, either of the
 voltages at both ends (bus-injection) or of the sending voltage and the line
-current (branch-flow), and prove that the two are equivalent. By the corollary
-of Section 3, `IVRSDP` has the value of these relaxations on the networks they
-cover. Gan and Low also report the numerical difference between the two forms
+current (branch-flow), and prove that these two relaxations, as they specify
+them, are equivalent. By the corollary of Section 3, `IVRSDP` has the value of
+these relaxations on the networks they cover when its device constraints match
+theirs and its strengthening rows are switched off; with them, its value is at
+least theirs. Gan and Low also report the numerical difference between the two forms
 that Section 8 examines: with voltage limits of ±10 %, the branch-flow form
 returns rank-one blocks on the IEEE 13, 34, 37 and 123-bus feeders and on a
 2,065-bus network, and the bus-injection form only on the 13 and 37-bus
@@ -931,6 +990,8 @@ here, not a claim of priority.
   solutions into audited dense and chordal builds and check that every row
   holds ([AC containment](ac_validation.md)). `test/certificate_tests.jl`
   checks the safe bound of an `IVRSDP` solve against a feasible objective,
+  and checks on a delta generator that the coil convention contains the exact
+  model's point and the default does not (Section 4),
   and `test/oa_safe_bound_tests.jl` checks the safe-bound arithmetic on
   small conic models with known optima ([finding 40](oa_findings.md)).
 
@@ -939,9 +1000,13 @@ unverified steps of Section 7.
 
 ## 12. Open problems
 
-- **The remaining gap.** On 8_2 and on 2_4 under doubled generation the gap
-  is 0.1 % to 0.4 %, and most of it is the gap of the first-order relaxation
-  (the solver's dual objective gives nearly the same value). The two-bus
+- **The remaining gap.** Under doubled generation, with and without derated
+  lines, the gap on 2_4 and 8_2 is 0.009 % to 0.41 %, and almost all of it is
+  the gap of the first-order relaxation: the solver's dual objective gives
+  0.008 % to 0.39 %. On 8_2 in the base and load ×1.2 scenarios it is the
+  other way round: the dual objective gives 0.014 % and 0.044 %, the safe
+  bound 0.087 % and 0.18 %, so most of the gap is the cost of making the bound
+  safe. The two-bus
   experiment of Section 3 shows gaps of tens of percent under export against
   a binding voltage limit. Bound tightening, which shrinks the boxes used by
   the cuts and by the safe bound, and second-order moment blocks at a few

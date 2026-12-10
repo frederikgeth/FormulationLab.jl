@@ -30,7 +30,9 @@ def load(d):
             for c in sdp:
                 f = short(c["name"])
                 if f not in rows: rows[f] = {}; order.append((c.get("buses", 0), f))
-                e = {"feasible": bool(c.get("nlp", {}).get("optimal")), "buses": c.get("buses")}
+                nlp = c.get("nlp", {})
+                e = {"feasible": bool(nlp.get("optimal")), "buses": c.get("buses"),
+                     "nlp_status": nlp.get("status"), "skipped": c.get("skipped"), "error": c.get("error")}
                 s = c.get("sdp", {})
                 e["safe"] = s.get("safe_gap_percent"); e["dual"] = s.get("dual_gap_percent"); e["status"] = s.get("status")
                 e["seconds"] = (s.get("build_seconds") or 0) + (s.get("solve_seconds") or 0) + (s.get("repair_seconds") or 0)
@@ -43,11 +45,27 @@ def fmt(x):
     if x is None: return "–"
     return f"{x:.2g}" if abs(x) < 0.001 else f"{x:.4f}" if abs(x) < 0.1 else f"{x:.3f}"
 
+def missing(e):
+    """Why a case has no gap, from the recorded statuses (never inferred)."""
+    if e.get("skipped"): return "skipped"
+    if e.get("error"): return "error"
+    return f"no candidate: Ipopt `{e['nlp_status']}`, Clarabel `{e['status']}`"
+
 def table(rows, order):
     out = ["| Feeder | Buses | " + " | ".join(label for _, label in SCENARIOS) + " | Time, base (s) |", "|:--|--:|" + "--:|" * (len(SCENARIOS) + 1)]
+    notes = {}
     for f in order:
-        cells = [fmt(rows[f][k]["safe"]) if rows[f][k]["feasible"] else "infeasible" for k, _ in SCENARIOS]
+        cells = []
+        for k, _ in SCENARIOS:
+            e = rows[f][k]
+            if e["feasible"]:
+                cells.append(fmt(e["safe"]))
+            else:
+                text = missing(e); mark = notes.setdefault(text, chr(ord("a") + len(notes)))
+                cells.append(f"({mark})")
         out.append(f"| {f} | {rows[f]['base']['buses']} | " + " | ".join(cells) + f" | {rows[f]['base']['seconds']:.0f} |")
+    out.append("")
+    out += [f"({m}) {t}." for t, m in notes.items()]
     return "\n".join(out)
 
 def chart(rows, order, path):
@@ -76,7 +94,7 @@ def chart(rows, order, path):
             if p == 0:
                 s.append(f'<text x="{left-10}" y="{yy+4:.1f}" text-anchor="end" font-family="sans-serif" font-size="12" fill="{MUTED}">{f}</text>')
             if not e["feasible"]:
-                s.append(f'<text x="{x0+pw/2:.1f}" y="{yy+4:.1f}" text-anchor="middle" font-family="sans-serif" font-size="12" fill="{MUTED}">×</text>'); continue
+                s.append(f'<text x="{x0+pw/2:.1f}" y="{yy+4:.1f}" text-anchor="middle" font-family="sans-serif" font-size="12" fill="{MUTED}">×<title>{f}, {label}: {missing(e)}</title></text>'); continue
             if e["multiplier"] is not None:
                 xm = x(p, e["multiplier"])
                 s.append(f'<rect x="{xm-4.5:.1f}" y="{yy-4.5:.1f}" width="9" height="9" fill="{ORANGE}" stroke="{SURFACE}" stroke-width="1.5" transform="rotate(45 {xm:.1f} {yy:.1f})"><title>{f}, {label}: multiplier bound gap {e["multiplier"]:.3g} %</title></rect>')
