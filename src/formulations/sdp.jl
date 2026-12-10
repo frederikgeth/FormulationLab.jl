@@ -15,6 +15,11 @@ of the default original-coordinate size heuristic. `clique_size` then caps
 the reduced order of proposed merges (default 12 instead of 32).
 `chordal_ordering` selects minimum-degree (default) or minimum-fill elimination
 for the chordal extension of the aggregate moment sparsity graph.
+`clique_coordinates` chooses the independent coordinates of each clique's local
+moment: `:pivoted` (default, column-pivoted QR), `:voltages_first` or
+`:currents_first` (experimental; they prefer voltage or current coordinates and
+complete the set with the others). In exact arithmetic the choice does not
+change the relaxation; it changes the coordinates the solver works in.
 For chordal models, `kcl_split_size` replaces a high-degree nodal balance by an
 exact tree of auxiliary partial-current balances. This limits the support of
 each homogeneous equation without changing the electrical state projection.
@@ -40,6 +45,7 @@ Base.@kwdef struct SDPOptions
     clique_size::Int = clique_merge==:cost ? 12 : 32
     clique_overlap_weight::Float64 = 1.0
     chordal_ordering::Symbol = :minimum_degree
+    clique_coordinates::Symbol = :pivoted
     kcl_split_size::Int = 6
     state_scaling::Symbol = profile==:clarabel ? :voltage_region : :global
     consistency::Symbol = :auto
@@ -211,6 +217,8 @@ function build_sdp_opf(input, optimizer=default_sdp_optimizer(); options::SDPOpt
     options.consistency in (:auto,:local,:shared) || throw(ArgumentError("unknown clique consistency"))
     options.clique_size>=1 || throw(ArgumentError("clique_size must be positive"))
     options.clique_merge in (:size,:cost) || throw(ArgumentError("unknown clique merge policy"))
+    options.clique_coordinates in (:pivoted,:voltages_first,:currents_first) ||
+        throw(ArgumentError("unknown clique coordinate policy"))
     options.chordal_ordering in (:minimum_degree,:minimum_fill) ||
         throw(ArgumentError("unknown chordal ordering"))
     isfinite(options.clique_overlap_weight) && options.clique_overlap_weight>=0 || throw(ArgumentError("clique_overlap_weight must be finite and nonnegative"))
@@ -331,7 +339,8 @@ function build_sdp_opf(input, optimizer=default_sdp_optimizer(); options::SDPOpt
         for line in lnc_lines
             push!(supports,unique([k for row in [line.vf;line.vt] for k in keys(row)]))
         end
-        H,N=_sdp_sparse_moment(model,A,supports,options,diagnostics;scales)
+        H,N=_sdp_sparse_moment(model,A,supports,options,diagnostics;scales,
+            voltage_coordinates=Set{Int}(i for i in values(voltage) if i!=0))
     end
     # Entry box of the safe bound: :recorded when every PSD block got one,
     # :missing otherwise (the safe bound then relies on the model's own box).

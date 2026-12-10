@@ -14,7 +14,7 @@
         @test improved.voltage_candidate[("load","a")] ≈ reference.voltage_candidate[("load","a")] rtol=2e-5
         @test solve_diagnostics(improved).numerical[:voltage_rank_ratio] < 1e-6
     end
-    for options in (SDPOptions(profile=:bad),SDPOptions(basis=:bad),SDPOptions(cone=:bad),SDPOptions(shunt_coordinates=:bad),SDPOptions(decomposition=:bad),SDPOptions(recovery=:bad),SDPOptions(clique_size=0),SDPOptions(clique_merge=:bad),SDPOptions(chordal_ordering=:bad),SDPOptions(state_scaling=:bad),SDPOptions(clique_overlap_weight=-1.),SDPOptions(clique_overlap_weight=Inf),SDPOptions(kcl_split_size=2))
+    for options in (SDPOptions(profile=:bad),SDPOptions(basis=:bad),SDPOptions(cone=:bad),SDPOptions(shunt_coordinates=:bad),SDPOptions(decomposition=:bad),SDPOptions(recovery=:bad),SDPOptions(clique_size=0),SDPOptions(clique_merge=:bad),SDPOptions(chordal_ordering=:bad),SDPOptions(state_scaling=:bad),SDPOptions(clique_overlap_weight=-1.),SDPOptions(clique_overlap_weight=Inf),SDPOptions(kcl_split_size=2),SDPOptions(clique_coordinates=:bad))
         @test_throws ArgumentError build_sdp_opf(net;options)
     end
 end
@@ -43,6 +43,23 @@ end
     @test diagnostics[:split_kcl_rows]==1
     @test diagnostics[:kcl_auxiliary_coordinates]>0
     @test maximum(diagnostics[:clique_orders])<=4
+    # The choice of clique coordinates changes the coordinates, not the
+    # relaxation: every policy must reproduce the closed-form import. The
+    # voltages-first policy has larger clique-map coefficients (it fails on
+    # feeders; docs/src/ivrsdp_method.md, Section 8). Regularised Clarabel
+    # settings: with the defaults one policy stops at ALMOST_OPTIMAL here.
+    coefficients=Dict{Symbol,Float64}()
+    for policy in (:pivoted,:voltages_first,:currents_first)
+        r=_sdp_test_solve(net;options=SDPOptions(s_base=1000.,objective=:source_import,
+            decomposition=:chordal,consistency=:local,clique_size=4,kcl_split_size=4,clique_coordinates=policy),
+            solver_options=oa_solver_options(:clarabel))
+        d=solve_diagnostics(r).numerical
+        @test r.solve.optimal
+        @test r.objective ≈ 10exact_branch_import rtol=2e-6
+        @test d[:clique_coordinates]==policy
+        coefficients[policy]=d[:clique_map_max]
+    end
+    @test coefficients[:voltages_first]>coefficients[:pivoted]
 end
 
 @testset "SDP finite shunt current coordinates retain admittance physics" begin
