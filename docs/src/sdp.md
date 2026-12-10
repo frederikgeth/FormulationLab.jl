@@ -11,6 +11,10 @@ retains a separate ``W/S/L`` block on each line. See the [formulation
 guide](formulations.md) for the comparison and [shared notation](notation.md)
 for symbols, signs and terminal ordering.
 
+For a derivation from first principles, the relation to the bus-injection
+relaxations of the literature and the safe lower bound, see the
+[tech note](ivrsdp_method.md).
+
 ## Physical state before lifting
 
 Let ``z`` collect scaled complex phasors:

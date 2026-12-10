@@ -62,6 +62,9 @@ or BFM models. It retains component currents, eliminates the homogeneous
 electrical equations, and lifts the reduced state. `BranchFlowSDP` is closer to
 the classic multiphase BFM line block, but its connection and topology closure
 machinery is implementation-specific.
+The [IVRSDP tech note](ivrsdp_method.md) proves when `IVRSDP` has the same
+value as a bus-injection SDP and compares it with the four-wire and delta
+relaxations in the literature.
 
 ## Connections, transformers and nonlinear loads
 
