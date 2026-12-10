@@ -17,12 +17,11 @@ The network is the two-wire service of the
 of 0.2 Ω and a neutral of 0.3 Ω that is grounded only at the source, and a
 2 kW load between phase and neutral.
 
-Build the relaxation and solve it. `delta_dispatch=:coil` makes the limits of
-delta generators apply to their coils, as in the exact model `IVRNLP`; without
-it the relaxation bounds a different OPF on networks with three-terminal delta
-generators ([tech note, Section 4](ivrsdp_method.md)). This service has none,
-but the setting belongs in every comparison with `IVRNLP`.
-`oa_solver_options(:clarabel)` sets the static regularization and iterative
+Build the relaxation and solve it. By default the limits of delta generators
+apply to their coils, as in the exact model `IVRNLP`; do not set
+`delta_dispatch=:conductor` when you compare with `IVRNLP`, because that
+bounds a different OPF on networks with three-terminal delta generators
+([tech note, Section 4](ivrsdp_method.md)). `oa_solver_options(:clarabel)` sets the static regularization and iterative
 refinement used for all results in the tech note.
 
 ```@example howto_ivrsdp
@@ -31,18 +30,19 @@ include(joinpath(pkgdir(FormulationLab), "examples", "tutorial_exact_ivr.jl"))
 net = ExactIVRTutorial.two_wire_case()
 
 build = build_sdp_opf(net, Clarabel.Optimizer;
-                      options = SDPOptions(objective = :source_import, delta_dispatch = :coil))
+                      options = SDPOptions(objective = :source_import))
 relaxed = solve_sdp_opf(build; solver_options = oa_solver_options(:clarabel))
 safe = relaxed.numerical_diagnostics[:safe_bound]
 @assert safe !== nothing && safe.finite && safe.unboxed == 0
 (status = relaxed.solve.termination_status, safe_bound_W = safe.bound)
 ```
 
-Check the safe bound before you use it. It is `nothing` when the solve
-returned no multipliers (the reason is in
-`relaxed.numerical_diagnostics[:safe_bound_error]`), and it is ``-\infty``
-when some variable had no finite bound where the bound needed one
-(`safe.unboxed > 0`). Then read `safe.bound`, in watts. The solver's own
+Check the safe bound before you use it. When the solver returned no
+multipliers, for example after a time limit, it is ``-\infty`` with
+`safe.finite == false` and `safe.unboxed == -1`. When some variable had no
+finite bound where the bound needed one, it is ``-\infty`` with
+`safe.unboxed > 0`. It is `nothing` only if computing it failed; the message is
+then in `relaxed.numerical_diagnostics[:safe_bound_error]`. Then read `safe.bound`, in watts. The solver's own
 objective, `relaxed.objective`, is not a bound you can rely on (see the
 comparison below).
 
@@ -94,8 +94,7 @@ result = solve_sdp_opf(build; solver_options = oa_solver_options(:clarabel),
     repair_optimizer = Clarabel.Optimizer, repair_threshold = 2e-4)
 ```
 
-`safe_bound_portfolio` wraps the build and the solve, sets
-`delta_dispatch=:coil`, and can also run the outer approximation
+`safe_bound_portfolio` wraps the build and the solve, and can also run the outer approximation
 [IVROA](oa.md) and return the larger safe bound:
 
 ```julia
@@ -110,16 +109,15 @@ bound tried first, use the [bracket](certificates.md).
 
 ## Settings
 
-These are the defaults of `IVRSDP()` and `SDPOptions()`, except for
-`delta_dispatch`, the solver options and the repair solver, which you pass as
-above. They produced the
+These are the defaults of `IVRSDP()` and `SDPOptions()`, except for the solver
+options and the repair solver, which you pass as above. They produced the
 results in Section 9 of the tech note.
 
 | Choice | Setting | Reason |
 |:--|:--|:--|
 | Decomposition | chordal, minimum-degree ordering, cliques merged up to order 32 | dense blocks do not scale (tech note, Section 5) |
 | Kirchhoff rows | split above 6 coordinates (`kcl_split_size=6`) | bounds the clique order at buses with many branches |
-| Delta generators | `delta_dispatch=:coil` (set by `safe_bound_portfolio` and the bracket) | the convention of `IVRNLP`; the default `:conductor` bounds a different OPF (tech note, Section 4) |
+| Delta generators | `delta_dispatch=:coil`, `ibr_delta_dispatch=:conductor` | the conventions of `IVRNLP`; others bound a different OPF (tech note, Section 4) |
 | Clique coordinates | `clique_coordinates=:pivoted` | a voltage-first choice makes the solver fail (tech note, Section 8) |
 | Scaling | per unit by voltage region, clique coordinates normalized | a neutral voltage can be ``10^{-12}`` of a phase voltage |
 | Cone | real symmetric embedding of the Hermitian blocks | supported by Clarabel |

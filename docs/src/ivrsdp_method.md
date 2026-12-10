@@ -501,18 +501,22 @@ and the size of this additional relaxation has not been quantified.
 
 A three-terminal delta generator has three coils and three conductors, and its
 power limits can refer to either. The two choices define different OPF
-problems. `IVRNLP`, `IVROA`, LinIVR and BMOPFTools apply the limits of a delta
-generator to its coil powers; `IVRSDP` applies them to its conductor powers
-unless `delta_dispatch=:coil` is set. For three-leg inverters all of them use
-conductor powers. A relaxation bounds the exact model only if it uses the same
-convention. In a test case of `test/certificate_tests.jl`, a delta generator
+problems. `IVRNLP`, `IVROA`, LinIVR, BMOPFTools and, by default, `IVRSDP` apply
+the limits of a delta generator to its coil powers; `IVRSDP` with
+`delta_dispatch=:conductor` (its default before December 2026) and
+`BranchFlowSDP` apply them to conductor powers. For three-leg inverters,
+`IVRNLP`, `IVROA` and `IVRSDP` use conductor powers and LinIVR uses coil
+powers. A relaxation bounds the exact model only if it uses the same
+convention, and a result records its conventions so that validation and
+export read its currents correctly. In a test case of `test/certificate_tests.jl`, a delta generator
 may export 1 kW on coil ab and nothing on the other coils. The exact model
-exports almost all of it; the default `IVRSDP` returns 0 W, because it
-excludes that dispatch, and a point of the exact model violates its rows by
-``6\times10^{-4}``. With `delta_dispatch=:coil` the point satisfies every row
-to ``10^{-10}`` and the safe bound lies below its objective.
-`safe_bound_portfolio` and the [bracket](certificates.md) set the coil
-convention, and the bracket refuses `sdp_options` that change it. The feeders
+exports almost all of it; `IVRSDP` with the conductor convention returns
+0 W, because it excludes that dispatch, and a point of the exact model
+violates its rows by ``6\times10^{-4}``. Under the coil convention the point
+satisfies every row to ``10^{-10}`` and the safe bound lies below its
+objective. `safe_bound_portfolio` and the [bracket](certificates.md) refuse
+`sdp_options` that would make IVRSDP bound a different OPF from IVROA or
+IVRNLP. The feeders
 of Section 9 have no delta generators, so their results do not depend on this
 choice.
 
@@ -754,8 +758,7 @@ complete the set with the other kind. A preferred row is accepted only if its
 QR pivot is significant at the scale of the whole clique, and a selection is
 kept only if the chosen rows reproduce every row of the clique to relative
 residual ``10^{-10}``; otherwise that clique falls back to the pivoted
-choice. The residual is measured before the solve, so it separates errors made
-while building the model from errors made by the solver.
+choice. The residual is measured before the solve.
 
 The table shows the five feeders of the small panel that use the chordal
 path, in the base scenario, solved with Clarabel and the settings of the
@@ -779,14 +782,18 @@ feeder.
 
 With voltages preferred, the selected coordinates reproduce the cliques to
 ``3\times10^{-11}`` or better before the solve, and the clique maps contain
-coefficients of ``10^3`` to ``10^5``. The solver then fails or returns a bound
-of no use on all five feeders. A model error of ``10^{-11}`` cannot explain
-gaps of 2 % to 9,000 %, so the failure comes from the conditioning of the
-solve. The currents-first policy selects the same share of voltages as the
+coefficients of ``10^3`` to ``10^5``. Clarabel then fails or returns a bound
+of no use on all five feeders. The residual shows that the selection is
+accurate in the norm used to check it. It does not bound the error that a
+perturbation of that size causes in the optimal value of an ill-conditioned
+SDP, so the experiment does not separate model-construction error from solver
+error as causes of the gap. What it shows is that, with these coordinates,
+Clarabel performs poorly on these feeders. The currents-first policy selects the same share of voltages as the
 default and gives dual gaps within a factor of six of it, so the default
 already keeps the currents. The experiment covers one solver, one scenario and
-five feeders. Within that domain it supports Gan and Low's explanation, and it
-is the reason the package lifts currents next to voltages.
+five feeders. Within that domain it is consistent with Gan and Low's
+explanation, and it is the reason the package keeps `:pivoted` as the
+default.
 
 An earlier version of the preference policies estimated the rank of the
 preferred rows at their own scale, which could discard a direction of the
