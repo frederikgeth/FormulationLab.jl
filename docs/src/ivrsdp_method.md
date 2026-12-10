@@ -1,33 +1,64 @@
 # Tech note: lower bounds from the current–voltage semidefinite relaxation
 
-A local solver returns an operating point and says nothing about how much
-cheaper another feasible point could be. `IVRSDP` answers that question with a
-convex program. It writes the multiconductor optimal power flow (OPF) problem in
-rectangular currents and voltages, eliminates Ohm's and Kirchhoff's laws
-exactly, replaces the remaining products by the entries of a positive
-semidefinite matrix, and solves the resulting semidefinite program (SDP). A
-post-processing step then turns the solver's approximate multipliers into a
-*safe bound*: a number that stays below the optimum of the nonconvex problem
-whatever the solver's termination status, with floating-point error accounted
-for.
+This note is for readers who want to know how far a local solution of a
+multiconductor optimal power flow (OPF) problem can be from the global
+optimum, and how much trust a computed lower bound deserves. It assumes
+either a background in optimization or one in power systems, not both: the
+[terms](@ref ivrsdp-terms) each group may be missing are defined below. After
+reading it you can state what `IVRSDP` computes, say when it equals the
+relaxations in the literature, and read the gap it reports.
 
-This note derives the method from first principles for readers from
-optimization and from power systems. Sections 2 and 3 give the relaxation and
-its relation to the bus-injection relaxations of the literature. Sections 4
-and 5 cover the multiconductor model and its sparsity. Section 6 derives the
-safe bound, Section 7 says what it proves, and Sections 8 to 10 give the
-configuration we recommend, the evidence, and the related work. The companion
-note of BMOPFTools.jl,
+`IVRSDP` writes the OPF in rectangular currents and voltages and eliminates
+Ohm's and Kirchhoff's laws, which are linear in these variables. It replaces
+the remaining products by the entries of a positive semidefinite matrix and
+solves the resulting semidefinite program (SDP). A post-processing step then
+turns the solver's approximate multipliers into a *safe bound*: a number that
+stays below the optimum of the nonconvex problem for any termination status
+of the solver, with floating-point error accounted for.
+
+![Five steps lead from network data to a safe bound; a local solve supplies the upper bound, and the two give the gap.](assets/ivrsdp_pipeline.svg)
+
+*Figure 1. The method and the sections that describe each step.*
+
+The relaxation is the classical first-order one. For a network whose currents
+are all determined by its voltages, it has the same optimal value as the
+bus-injection SDP of the literature (Proposition 2). This package adds the
+choice of coordinates, the device and neutral models that this choice allows,
+and the safe bound. No statement on this page is a verified proof about a
+network: the safe bound has unverified steps, listed in Section 7.
+
+The companion note of BMOPFTools.jl,
 [*Global lower bounds from local-solver multipliers*](https://frederikgeth.github.io/BMOPFTools.jl/dev/global_bound_method/),
-bounds the same problem from the multipliers of one local solve; we use its
-worked example and refer to it as the multiplier note.
+bounds the same problem from the multipliers of one local solve. We reuse its
+worked example and call it the multiplier note.
 
-The relaxation itself is the classical first-order one. For a network whose
-currents are all determined by its voltages, it has the same optimal value as
-the bus-injection SDP (Proposition 2). What this package adds is the choice of
-coordinates, the device and neutral models that this choice allows, and the
-safe bound. No statement on this page is a verified proof about a network: the
-safe bound has known unverified steps, listed in Section 7.
+## [Terms and notation](@id ivrsdp-terms)
+
+All electrical quantities are in per unit (pu): voltages are divided by the
+source voltage magnitude, powers by `s_base`, and currents by their quotient.
+
+| Term | Meaning here |
+|:--|:--|
+| Relaxation | A problem with a larger feasible set and the same objective. Its minimum is a lower bound on the original minimum. |
+| Multiplier | The dual variable of a constraint: the weight with which the constraint enters the Lagrangian. |
+| Positive semidefinite | A Hermitian matrix ``X`` with ``v^HXv\ge0`` for every vector ``v``, written ``X\succeq0``. |
+| Rank one | A matrix of the form ``xx^H``. |
+| Null space of ``A`` | The vectors ``z`` with ``Az=0``. |
+| Wye, delta | A device connected between phases and a common point (wye) or between pairs of phases (delta). A coil is one such two-terminal element. |
+| Neutral, Kron reduction | The neutral is the return conductor of a four-wire network. Kron reduction removes it from the equations by assuming its voltage is zero at every bus. |
+| ZIP load | A load whose power is a sum of constant-impedance, constant-current and constant-power parts. |
+| DER | Distributed energy resource, here rooftop generation. |
+
+| Symbol | Meaning |
+|:--|:--|
+| ``z`` | state: all complex voltages and currents |
+| ``A`` | matrix of the linear circuit laws, ``Az=0`` |
+| ``N``, ``y`` | a basis of the null space of ``A`` and the reduced state, ``z=Ny`` |
+| ``H`` | the matrix that stands for ``yy^H`` |
+| ``M`` | the matrix that stands for ``zz^H``; ``M=NHN^H`` |
+| ``W`` | the matrix that stands for ``UU^H``, with ``U`` the voltages |
+| ``f^\star``, ``LB``, ``UB`` | global optimum, a lower bound, an upper bound |
+| ``x^H`` | conjugate transpose of ``x`` |
 
 ## 1. The question
 
@@ -46,7 +77,7 @@ supplies a candidate for ``UB``. This note is about ``LB``.
 A *relaxation* supplies a lower bound by enlarging the feasible set to a convex
 one, over which the minimum can be computed. Its quality is measured by the
 gap ``(UB-LB)/|UB|``. The multiplier note obtains ``LB`` from the local
-solver's multipliers at the cost of a few factorizations; that bound closes the
+solver's multipliers at the cost of a few factorizations. That bound closes the
 gap when the Lagrangian has no negative curvature along the circuit laws and is
 too loose to use otherwise. The SDP costs a conic solve and does not depend on
 the local solution. On the feeders of Section 9 it is the bound that remains
@@ -54,8 +85,9 @@ useful in the cases where the multiplier bound fails.
 
 ## 2. From a quadratic program to a semidefinite program
 
-Write the OPF as a quadratically constrained quadratic program (QCQP) in a
-complex vector ``x\in\mathbb{C}^n``,
+Write the OPF as a quadratically constrained quadratic program (QCQP): minimize
+a quadratic cost subject to bounds ``\ell_k`` and ``u_k`` on ``m`` quadratic
+functions of a complex vector ``x\in\mathbb{C}^n``,
 
 ```math
 f^\star=\min_x\; x^H C x
@@ -68,14 +100,16 @@ magnitudes and losses are of this kind: the complex power ``u\,\bar\imath`` of
 a voltage ``u`` and a current ``i`` has real and imaginary parts that are
 Hermitian forms in ``(u,i)``.
 
-A quadratic form is linear in the outer product of its argument:
+A quadratic form is linear in the outer product of its argument. With
+``\langle Q,X\rangle=\operatorname{tr}(QX)`` the inner product of two Hermitian
+matrices,
 
 ```math
 x^H Q x=\operatorname{tr}(Q\,xx^H)=\langle Q, X\rangle,\qquad X=xx^H .
 ```
 
-The matrices of the form ``xx^H`` are exactly the positive semidefinite
-matrices of rank at most one. Substituting ``X`` therefore moves all the
+A matrix has the form ``xx^H`` if and only if it is positive semidefinite
+and has rank at most one. Substituting ``X`` therefore moves all the
 nonconvexity of the problem into a single condition,
 
 ```math
@@ -98,7 +132,9 @@ construction goes back to Shor (ref. 1); Lavaei and Low brought it to OPF
 (ref. 2), and Low's tutorial (ref. 3) and the survey of Molzahn and Hiskens
 (ref. 4) place it among the other relaxations.
 
-**The dual view.** The dual of the SDP attaches a multiplier ``y_k`` to each
+### The dual view
+
+The dual of the SDP attaches a multiplier ``y_k`` to each
 quadratic row and requires the matrix ``C-\sum_k y_kQ_k`` to be positive
 semidefinite. That matrix is the Hessian of the Lagrangian of the QCQP. The
 SDP therefore searches for the multipliers that make the Lagrangian convex and
@@ -109,7 +145,9 @@ of one local solution, and its Proposition 1 shows that the value of the
 relaxation is the ceiling of such bounds. The SDP reaches that ceiling by
 optimizing the multipliers; it cannot exceed it.
 
-**When is the bound tight?** If the relaxed problem has a solution of rank
+### Exactness
+
+If the relaxed problem has a solution of rank
 one, its factor ``x`` is feasible and optimal for the QCQP and the relaxation
 is called *exact*. Exactness is a property of an instance. Sufficient
 conditions exist for restricted classes of networks (Section 10); none covers
@@ -202,11 +240,10 @@ matrix is positive semidefinite, so with the same constraints the joint matrix
 is at least as tight as the separate blocks. We have not measured how much
 tighter it is.
 
-The corollary also says what this formulation is not. For a network of wye
-devices with one device per bus it is not a stronger relaxation than the
-bus-injection SDP of the literature; it is the same relaxation in other
-coordinates. The coordinates matter for the devices that can be modelled
-(Section 4) and for the numerics (Section 8), not for the value.
+For a network of wye devices with one device per bus, the corollary shows
+that `IVRSDP` is the bus-injection SDP of the literature in other coordinates,
+with the same value. The coordinates decide which devices can be modeled
+(Section 4) and how the solver behaves (Section 8).
 
 ### A worked example: one line, one load
 
@@ -248,7 +285,13 @@ attained at ``H=\begin{bmatrix}1&1\\1&1\end{bmatrix}``, which has rank one.
 The relaxation is exact on this example and returns the high-voltage solution
 without a starting point. Maximizing over the same set gives 3, the
 low-voltage solution, so the relaxed set is the convex hull of the two
-solutions in these coordinates.
+solutions in these coordinates (Figure 2).
+
+![The rank-one matrices form a parabola, the load row is a line, and the relaxed set is the segment of the line between its two crossings with the parabola.](assets/ivrsdp_example_set.svg)
+
+*Figure 2. The worked example in the lifted coordinates. The feasible set of
+the original problem is the two crossings. Dropping the rank condition adds
+the segment between them, and the objective is smallest at its left end.*
 
 Because a ``2\times2`` semidefinite constraint with a unit corner is a convex
 quadratic inequality, the example can be solved with the nonlinear solver
@@ -315,57 +358,103 @@ T = [1 0; 1/r -1/r]
 Both relaxations return 1, and the congruence ``TWT^H`` reproduces the matrix
 ``H`` of the current–voltage form.
 
+### A case with a gap
+
+The relaxation is not always exact, and one change to the example shows it.
+Cap the receiving voltage at ``V\le0.5``. The cap is not a realistic limit; it
+is chosen to exclude the high-voltage solution, so that the only feasible
+point is the low-voltage one and the optimum is 3. The package imposes a
+magnitude limit on the squared magnitude, here ``V^2\le0.25``, which in the
+lifted variables is the linear row
+``h_{VV}=1-2r\,h_{EI}+r^2h_{II}\le0.25``. With the load row this gives
+``h_{EI}\ge2.25``: the relaxed set is the part of the segment of Figure 2 to
+the right of 2.25, and the bound is 2.25 against an optimum of 3.
+
+A valid row can narrow the gap. Both ``V\ge0`` and ``0.5E-V\ge0`` hold, so
+their product ``0.5\,EV-V^2\ge0`` holds as well, and it is linear in the
+lifted variables. Adding it raises the bound to 2.5. This is the mechanism of
+the strengthening rows of Section 4.
+
+```@example ivrsdp_method
+function capped_relaxation(; product_row)
+    m = Model(Ipopt.Optimizer)
+    set_silent(m)
+    set_attribute(m, "tol", 1e-12)
+    @variable(m, 0 <= h_EI <= 4, start = 2.5)
+    @variable(m, 0 <= h_II <= 16, start = 7)
+    @constraint(m, h_EI - r * h_II == p)
+    @constraint(m, h_II >= h_EI^2)
+    h_EV = 1 - r * h_EI                       # stands for E*V
+    h_VV = 1 - 2r * h_EI + r^2 * h_II         # stands for V^2
+    @constraint(m, h_VV <= 0.25)              # V^2 <= 0.5^2
+    product_row && @constraint(m, 0.5 * h_EV - h_VV >= 0)   # V*(0.5E - V) >= 0
+    @objective(m, Min, h_EI)
+    optimize!(m)
+    return objective_value(m)
+end
+
+plain, strengthened = capped_relaxation(product_row = false), capped_relaxation(product_row = true)
+@assert isapprox(plain, 2.25; atol = 1e-6) && isapprox(strengthened, 2.5; atol = 1e-6)
+(optimum = 3.0, plain = round(plain; digits = 6), strengthened = round(strengthened; digits = 6))
+```
+
+The gaps are 25 % and 17 %. Both bounds are valid; each is the best that its
+set of rows can prove.
+
 ## 4. The multiconductor model
 
 This section states which parts of a distribution network enter ``A``, which
 enter as rows on ``H``, and which need a further relaxation. The
 [formulation page](sdp.md) gives the equations component by component.
 
-**State.** The vector ``z`` holds the complex voltage of every bus terminal,
-neutrals included, and the complex current of every line end, device coil,
-transformer winding, switch and grounding branch. Neutral conductors are kept
-as terminals; no Kron reduction is applied.
+### State and linear laws
 
-**Linear laws.** The matrix ``A`` holds the line voltage drops with full
-series impedance matrices, the shunt-current laws, Kirchhoff's current law at
-every terminal that is not perfectly grounded, the maps between coil and
-terminal quantities of wye and delta devices, constant-impedance device laws,
-and the equations of fixed-tap transformers. Perfectly grounded voltages are
-removed as exact zeros.
+The vector ``z`` holds the complex voltage of every bus terminal, neutrals
+included, and the complex current of every line end, device coil, transformer
+winding, switch and grounding branch. Neutral conductors are kept as
+terminals; no Kron reduction is applied.
 
-**Homogeneity.** A source prescribes voltage phasors. The ratios between
-prescribed phasors are linear homogeneous equations and enter ``A``; one
-squared magnitude is fixed by a single row on ``H``, as ``h_{EE}=1`` in the
-example. All laws and limits are then homogeneous of degree one or two, which
-is why the lift needs no constant coordinate.
+The matrix ``A`` holds the line voltage drops with full series impedance
+matrices, the shunt-current laws, Kirchhoff's current law at every terminal
+that is not perfectly grounded, the maps between coil and terminal quantities
+of wye and delta devices, constant-impedance device laws, and the equations
+of fixed-tap transformers. Perfectly grounded voltages are removed as zeros.
 
-**Rows on the lifted matrix.** With ``M=NHN^H``, the following are linear in
-``H``:
+A source prescribes voltage phasors. The ratios between prescribed phasors
+are linear homogeneous equations and enter ``A``. One squared magnitude is
+fixed by a single row on ``H``, as ``h_{EE}=1`` in the example. All laws and
+limits are then homogeneous of degree one or two, which is why the lift needs
+no constant coordinate.
 
-- the complex power of a coil, ``u\,\bar\imath``, hence constant-power loads,
-  generator dispatch boxes and linear costs;
-- squared voltage magnitudes between any two terminals (phase to neutral,
-  phase to phase, neutral to ground), with both sides of a magnitude limit
-  linear: the upper limit is a convex constraint on the original variables and
-  the lower limit is not, but both are linear in ``H``;
-- squared current magnitudes, including the total current of a line end with
-  its shunt.
+### Rows on the lifted matrix
 
-Apparent-power limits are second-order cone constraints on entries of ``H``.
+With ``M=NHN^H``, a product of two physical quantities is a linear expression
+in ``H``. The table lists the constraints of the model by how they enter.
 
-**Further relaxations.** Constant-current, ZIP and exponential loads are not
-quadratic. They are enclosed by power-cone envelopes (ref. 19), which relax
-the load law in addition to dropping the rank condition. A result lists the
-loads concerned.
+| Constraint | In the original variables | In the lifted variables |
+|:--|:--|:--|
+| Coil power: constant-power loads, dispatch boxes, linear costs | bilinear, ``u\,\bar\imath`` | linear |
+| Voltage magnitude, upper limit (any pair of terminals) | convex quadratic | linear |
+| Voltage magnitude, lower limit | nonconvex quadratic | linear |
+| Current magnitude limit, including the shunt current of a line end | convex quadratic | linear |
+| Apparent-power limit | nonconvex | second-order cone on entries of ``H`` |
+| Constant-current, ZIP and exponential loads | not quadratic | power-cone envelope |
 
-**Strengthening.** Two families of valid rows are added to the plain
-relaxation. Current magnitude bounds implied by power and voltage limits are
-imposed on the diagonal of the current block (`current_bounds`). Where a
-device's power box excludes the origin and its voltage is bounded, products of
-these bounds give linear rows on the voltage–current entries (`port_rlt`), in
-the manner of the lifted nonlinear cuts of Coffrin, Hijazi and Van Hentenryck
-(ref. 20). Both are implied by the original constraints and so keep
-Lemma 1 valid.
+The last row is a further relaxation. Loads that are not quadratic are
+enclosed by power-cone envelopes (ref. 19), which relax the load law in
+addition to dropping the rank condition. A result lists the loads concerned,
+and the size of this additional relaxation has not been quantified.
+
+### Strengthening
+
+Two families of valid rows are added to the plain relaxation. Current
+magnitude bounds implied by power and voltage limits are imposed on the
+diagonal of the current block (`current_bounds`). Where a device's power box
+excludes the origin and its voltage is bounded, products of these bounds give
+linear rows on the voltage–current entries (`port_rlt`), in the manner of the
+lifted nonlinear cuts of Coffrin, Hijazi and Van Hentenryck (ref. 20) and of
+the product row in the example of Section 3. Both families are implied by the
+original constraints, so Lemma 1 still holds.
 
 ## 5. Sparsity
 
@@ -373,8 +462,12 @@ The matrix ``M`` of a feeder with thousands of coordinates cannot be handled
 as one dense block. Only a small part of it is used: a product appears in a
 constraint or in the objective only if both factors belong to the same
 component or to the same row of ``A``. The pairs that appear form the
-*aggregate sparsity graph*. If that graph is chordal, or after it is extended
-to a chordal graph, the theorem of Grone, Johnson, Sá and Wolkowicz (ref. 6)
+*aggregate sparsity graph*, with one node per coordinate and one edge per
+pair. A *clique* is a set of nodes that are all joined to each other, and a
+graph is *chordal* if every cycle of four or more nodes has an edge between
+two nodes that are not neighbors in the cycle. A tree is chordal, and any
+graph becomes chordal after edges are added. If the graph is chordal, or
+after it is extended to a chordal graph, the theorem of Grone, Johnson, Sá and Wolkowicz (ref. 6)
 applies: a partial Hermitian matrix specified on the cliques of a chordal
 graph can be completed to a positive semidefinite matrix if and only if each
 clique submatrix is positive semidefinite. Fukuda et al. (ref. 7) turned this
@@ -422,7 +515,7 @@ Lemma 1 concerns the exact optimal value of the SDP. A solver returns
 floating-point numbers that satisfy the optimality conditions to a tolerance,
 and on these models it usually stops with the status `ALMOST_OPTIMAL`
 ([finding 37](oa_findings.md)). Its dual objective is a lower bound only if
-its multipliers are exactly dual feasible, which a floating-point solver does
+its multipliers satisfy the dual constraints without error, which a floating-point solver does
 not guarantee. The bound should therefore not depend on the solver being
 right.
 
@@ -470,12 +563,29 @@ Keil treat semidefinite programs with eigenvalue bounds (ref. 23). The lemma
 asks nothing of the multipliers except membership of the dual cones, and so
 nothing of the solver's status.
 
-On the worked example the exact multipliers are ``\nu=2`` on the load row and
-``Y=\tfrac12\begin{bmatrix}1&-1\\-1&1\end{bmatrix}`` on ``H``, with
-``\rho=0`` and ``LB=\nu p-Y_{11}=1``. Perturbing ``\nu`` to ``2+10^{-6}``
-leaves a residual of ``-10^{-6}`` on ``h_{EI}\in[0,4]`` and gives
-``LB=1-3.25\times10^{-6}``: still a bound, lower by the residual times the
-box.
+On the worked example of Section 3 the optimal multipliers are ``\nu=2`` on
+the load row and ``Y=\tfrac12\begin{bmatrix}1&-1\\-1&1\end{bmatrix}`` on
+``H``. They give ``\rho=0`` and ``LB=\nu p-Y_{11}=1``. The code below
+evaluates Lemma 2 on the box ``h_{EI}\in[0,4]``, ``h_{II}\in[0,16]`` for these
+multipliers and for two perturbed ones, as a solver might return them.
+
+```@example ivrsdp_method
+function safe_bound(nu; Y = [0.5 -0.5; -0.5 0.5], box = ((0.0, 4.0), (0.0, 16.0)))
+    rho = (1 - nu - 2 * Y[1, 2], nu * r - Y[2, 2])   # residuals on h_EI and h_II
+    constant = nu * p - Y[1, 1]
+    return constant + sum(min(c * lo, c * hi) for (c, (lo, hi)) in zip(rho, box))
+end
+
+bounds = (optimal = safe_bound(2.0), above = safe_bound(2.0 + 1e-6), below = safe_bound(2.0 - 1e-6))
+@assert bounds.optimal == 1.0
+@assert all(b <= 1.0 for b in bounds)                    # every one is a lower bound
+@assert isapprox(1 - bounds.above, 3.25e-6; rtol = 1e-6)
+bounds
+```
+
+All three values are lower bounds on the optimum 1. A perturbation of
+``10^{-6}`` in one multiplier costs 3 to 5 times ``10^{-6}``, the residual
+multiplied by the widths of the box.
 
 ### Where the box comes from
 
@@ -647,7 +757,9 @@ exactness.
 
 ## 10. Related work
 
-**The relaxation.** Dall'Anese, Zhu and Giannakis (ref. 13) lift the bus
+### The relaxation
+
+Dall'Anese, Zhu and Giannakis (ref. 13) lift the bus
 voltages of a three-phase network and obtain the first multiphase SDP
 relaxation. Gan and Low (ref. 11) restrict the voltage matrix to the cliques
 of a radial network and introduce an equivalent branch-flow form whose blocks
@@ -656,7 +768,9 @@ the equivalence of such relaxations in the single-phase case. By the
 corollary of Section 3, `IVRSDP` has the value of these relaxations on the
 networks they cover.
 
-**Connections and devices.** Zhao, Dall'Anese and Low (ref. 12) add delta
+### Connections and devices
+
+Zhao, Dall'Anese and Low (ref. 12) add delta
 connections through a second semidefinite matrix of voltages and delta
 currents. Zhou et al. (ref. 15) observe that the relaxation then often fails
 to return a rank-one solution and trace this to non-unique solutions. Wang
@@ -665,7 +779,9 @@ and Yu (ref. 17), Liu et al. (ref. 18) and Bazrafshan, Gatsis and Zhu
 Here a delta coil current is a coordinate of the state, and Section 3 shows
 that the separate matrix is a block of the joint one.
 
-**Neutral conductors.** Most multiphase relaxations assume that the neutral
+### Neutral conductors
+
+Most multiphase relaxations assume that the neutral
 has been removed by Kron reduction, which presumes it is grounded at every
 bus. Usman et al. (refs. 25, 26) keep the neutral in a bus-injection SDP with
 ZIP loads and grounding impedances and report numerical exactness for ranges
@@ -676,7 +792,9 @@ shows the corresponding relaxation gap and closes it on a two-bus example
 with added equalities. In the current–voltage lift those equalities are
 instances of ``AM=0`` and hold by Proposition 1.
 
-**Exactness.** Zhou, Chen and Low (ref. 28) prove exactness for radial
+### Exactness results
+
+Zhou, Chen and Low (ref. 28) prove exactness for radial
 multiphase wye networks when the buses that carry cost or binding injection
 limits are not adjacent. No sufficient condition is known for networks with
 explicit neutrals, delta devices and transformers. This is why most of the
@@ -684,7 +802,9 @@ literature reports whether the computed matrix has numerical rank one, while
 we report a gap against a local solution: the gap is defined whether or not
 the relaxation is exact.
 
-**Bounds that survive floating point.** Molzahn, Lesieutre and DeMarco test
+### Bounds that survive floating point
+
+Molzahn, Lesieutre and DeMarco test
 global optimality by substituting a local solution's multipliers into the
 dual of the SDP, Barzegar, Molzahn and Su (ref. 29) re-optimize part of them,
 and learned dual proxies (ref. 30) construct dual-feasible points; the
@@ -696,9 +816,9 @@ found and not a claim of priority.
 
 | Work | Lifted variables | Neutral | Delta | Decomposition | Reported evidence |
 |:--|:--|:--|:--|:--|:--|
-| Dall'Anese et al. (ref. 13) | bus voltages | not modelled | no | areas, for distributed solution | rank of the solution |
-| Gan and Low (ref. 11) | voltages on cliques; line blocks | not modelled | no | radial cliques | numerical exactness |
-| Zhao et al. (ref. 12) | voltages, plus delta block | not modelled | yes | radial | numerical exactness |
+| Dall'Anese et al. (ref. 13) | bus voltages | not modeled | no | areas, for distributed solution | rank of the solution |
+| Gan and Low (ref. 11) | voltages on cliques; line blocks | not modeled | no | radial cliques | numerical exactness |
+| Zhao et al. (ref. 12) | voltages, plus delta block | not modeled | yes | radial | numerical exactness |
 | Usman et al. (refs. 25, 26) | bus voltages | explicit | yes (ref. 26) | not reported in the abstracts | numerical exactness |
 | `IVRSDP` | reduced currents and voltages | explicit | yes | chordal, local elimination | safe-bound gap to a local solution |
 

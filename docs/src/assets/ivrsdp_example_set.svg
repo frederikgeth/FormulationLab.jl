@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="430" viewBox="0 0 720 430" role="img" aria-labelledby="title desc">
+  <title id="title">The worked example in the lifted coordinates</title>
+  <desc id="desc">Horizontal axis h_EI from 0 to 4, vertical axis h_II from 0 to 11. The rank-one matrices lie on the parabola h_II equals h_EI squared. The semidefinite matrices lie on or above it. The load row is a straight line that crosses the parabola at h_EI equal to 1, the high-voltage solution, and at h_EI equal to 3, the low-voltage solution. The relaxed set is the part of the line between the two crossings.</desc>
+  <rect width="720" height="430" rx="8" fill="#fcfcfb"/>
+  <!-- semidefinite region: on or above the parabola -->
+  <path d="M80 360Q319.25 360 558.5 43.2L80 43.2Z" fill="#eb6834" fill-opacity="0.08"/>
+  <!-- axes -->
+  <g stroke="#c9c8c2" stroke-width="1" fill="none">
+    <path d="M80 360H670M80 360V36"/>
+    <path d="M225 360v5M370 360v5M515 360v5M660 360v5M80 272.7h-5M80 185.5h-5M80 98.2h-5"/>
+  </g>
+  <g font-family="sans-serif" font-size="13" fill="#52514e">
+    <text x="80" y="380" text-anchor="middle">0</text>
+    <text x="225" y="380" text-anchor="middle">1</text>
+    <text x="370" y="380" text-anchor="middle">2</text>
+    <text x="515" y="380" text-anchor="middle">3</text>
+    <text x="660" y="380" text-anchor="middle">4</text>
+    <text x="68" y="364" text-anchor="end">0</text>
+    <text x="68" y="277" text-anchor="end">3</text>
+    <text x="68" y="190" text-anchor="end">6</text>
+    <text x="68" y="103" text-anchor="end">9</text>
+    <text x="375" y="408" text-anchor="middle">h_EI, stands for E·I (the objective)</text>
+    <text x="26" y="200" text-anchor="middle" transform="rotate(-90 26 200)">h_II, stands for I²</text>
+  </g>
+  <!-- rank-one parabola -->
+  <path d="M80 360Q319.25 360 558.5 43.2" stroke="#eb6834" stroke-width="2" fill="none"/>
+  <!-- load row h_EI - r h_II = p -->
+  <path d="M188.75 360L573 51.6" stroke="#2a78d6" stroke-width="2" fill="none" stroke-dasharray="6 5"/>
+  <!-- relaxed set -->
+  <path d="M225 330.9L515 98.2" stroke="#2a78d6" stroke-width="5" fill="none" stroke-linecap="round"/>
+  <!-- the two solutions -->
+  <g fill="#0b0b0b" stroke="#fcfcfb" stroke-width="2">
+    <circle cx="225" cy="330.9" r="6"/>
+    <circle cx="515" cy="98.2" r="6"/>
+  </g>
+  <g font-family="sans-serif" font-size="14" fill="#0b0b0b">
+    <text x="238" y="350">high-voltage solution (1, 1): the optimum</text>
+    <text x="503" y="92" text-anchor="end">low-voltage solution (3, 9)</text>
+    <text x="100" y="66">H positive semidefinite: on or above the curve</text>
+    <text x="392" y="232">relaxed set</text>
+    <text x="566" y="140">rank one:</text>
+    <text x="566" y="158">h_II = h_EI²</text>
+    <text x="250" y="262" text-anchor="end">load row</text>
+  </g>
+  <g stroke="#52514e" stroke-width="1" fill="none">
+    <path d="M388 227L372 216"/>
+    <path d="M562 140L540 104"/>
+    <path d="M254 258L290 278"/>
+  </g>
+</svg>
