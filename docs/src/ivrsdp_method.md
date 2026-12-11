@@ -47,7 +47,7 @@ source voltage magnitude, powers by `s_base`, and currents by their quotient.
 | Rank one | A matrix of the form ``xx^H``. |
 | Null space of ``A`` | The vectors ``z`` with ``Az=0``. |
 | Wye, delta | A device connected between phases and a common point (wye) or between pairs of phases (delta). A coil is one such two-terminal element. |
-| Neutral, Kron reduction | The neutral is the return conductor of a four-wire network. Kron reduction removes it from the equations by assuming its voltage is zero at every bus. |
+| Neutral, Kron reduction | The neutral is the return conductor of a four-wire network. Kron reduction is the elimination of variables by a Schur complement. Applied to line impedance matrices, it is commonly used to remove the neutral under the assumption that the neutral is grounded, at zero voltage, at every bus. |
 | ZIP load | A load whose power is a sum of constant-impedance, constant-current and constant-power parts. |
 | DER | Distributed energy resource, here rooftop generation. |
 
@@ -201,6 +201,108 @@ physical quantities ``a^Tz`` and ``b^Tz`` as the linear expression
 - The matrix ``H`` has the dimension of the null space of ``A``, which is
   smaller than the number of voltages and currents.
 
+### A two-wire example: which laws survive the relaxation
+
+The zero-voltage example of Geth (ref. 27) shows what Proposition 1 does on a
+physical circuit. A source at bus ``i`` holds the phase at ``E=1`` pu and its
+neutral at 0 V; the neutral is grounded only there. A two-wire line with series
+impedance ``Z_\ell`` connects it to bus ``j``, where a constant-power load
+draws ``S=1+j0.5`` pu between phase and neutral. The load neutral is not
+grounded. The line data (in per unit) are
+``R_\ell=0.05\begin{bmatrix}1&0.1\\0.1&1\end{bmatrix}`` and
+``X_\ell=0.04\begin{bmatrix}1&0.5\\0.5&1\end{bmatrix}``, and the phase
+voltage at ``j`` must lie between 0.9 and 1.1 pu.
+
+Let ``I`` be the load current. The load draws ``I`` on the phase and returns
+it on the neutral, and with no line shunts the line carries the same currents.
+Ohm's law then fixes the receiving voltages:
+
+```math
+I_\ell=\begin{bmatrix}I\\-I\end{bmatrix},\qquad
+U_j=\begin{bmatrix}E\\0\end{bmatrix}-Z_\ell\begin{bmatrix}I\\-I\end{bmatrix}.
+```
+
+These two equations are ``z=Ny`` written in electrical terms. The package
+starts from seven complex coordinates (source and receiving voltages, line-end
+currents and the load current) and the linear laws leave two, ``y=(E,I)``. The
+lifted matrix
+
+```math
+H=\begin{bmatrix}h_{EE}&h_{EI}\\\overline{h_{EI}}&h_{II}\end{bmatrix}\succeq0
+```
+
+has four real entries. The source fixes one, ``h_{EE}=1``. The load power is
+``(U_{j,a}-U_{j,n})\bar I=(E-2z'I)\bar I=S`` with ``z'=z_{11}-z_{12}``, which
+in the lifted variables is the linear row ``h_{EI}-2z'h_{II}=S``; it fixes two
+more real combinations. What remains is one degree of freedom, limited by
+``h_{II}\ge|h_{EI}|^2``. As in the one-line example below, the relaxation
+keeps a segment of points, and the objective selects one end. Two is the
+dimension after the linear circuit laws and before the quadratic device
+equations; it is not the number of degrees of freedom of the OPF.
+
+The example also shows why eliminating before lifting matters. Let ``r_n`` be
+the current-balance residual at the ungrounded neutral of bus ``j``. A
+formulation that keeps only the power form of Kirchhoff's law imposes
+``U_{j,n}\overline{r_n}=0``, which says nothing when ``U_{j,n}=0``. The
+off-diagonal product ``U_{j,a}\overline{r_n}=0`` still tests the balance, and
+so does the device law that the load's phase current returns through its
+neutral. Geth shows that a branch-flow relaxation that imposes only the
+diagonal power balance admits a spurious point with ``U_{j,n}=0``, 6.56 %
+below the physical import, and that the matrix form of Kirchhoff's law
+together with current conservation in the device excludes it. In `IVRSDP`
+``r_n=0`` is a row of ``A``, so every product with it holds by Proposition 1.
+
+The code below builds the case and solves it with the exact model `IVRNLP`,
+with `IVRSDP` and with the package's branch-flow relaxation, which imposes the
+matrix form of Kirchhoff's law.
+
+```@example ivrsdp_method
+using FormulationLab, Clarabel, Ipopt
+
+function zero_voltage_case()
+    t = ["a", "n"]
+    lc = Dict{String,Any}("R_series_1_1" => 0.05, "R_series_1_2" => 0.005, "R_series_2_2" => 0.05,
+                          "X_series_1_1" => 0.04, "X_series_1_2" => 0.02, "X_series_2_2" => 0.04)
+    Dict{String,Any}(
+        "terminal_conventions" => Dict{String,Any}("phase" => ["a"], "neutral" => ["n"]),
+        "bus" => Dict(
+            "i" => Dict{String,Any}("terminal_names" => copy(t), "perfectly_grounded_terminals" => ["n"]),
+            "j" => Dict{String,Any}("terminal_names" => copy(t), "perfectly_grounded_terminals" => String[],
+                                    "v_min" => [0.9, 0.0], "v_max" => [1.1, 1.1])),
+        "linecode" => Dict("lc" => lc),
+        "line" => Dict("l" => Dict{String,Any}("bus_from" => "i", "bus_to" => "j",
+            "terminal_map_from" => copy(t), "terminal_map_to" => copy(t), "linecode" => "lc")),
+        "voltage_source" => Dict("s" => Dict{String,Any}("bus" => "i", "terminal_map" => copy(t),
+            "configuration" => "SINGLE_PHASE", "v_magnitude" => [1.0, 0.0], "v_angle" => [0.0, 0.0])),
+        "load" => Dict("d" => Dict{String,Any}("bus" => "j", "terminal_map" => copy(t),
+            "configuration" => "SINGLE_PHASE", "model" => "constant_power",
+            "p_nom" => [1.0], "q_nom" => [0.5])))
+end
+
+net = zero_voltage_case()
+sdp = build_sdp_opf(net, Clarabel.Optimizer; options = SDPOptions(s_base = 1.0, objective = :source_import))
+relaxed = solve_sdp_opf(sdp; solver_options = oa_solver_options(:clarabel))
+exact = solve_ivr_nlp_opf(build_opf(net, IVRNLP(s_base = 1.0, objective = :source_import);
+                                    optimizer = Ipopt.Optimizer);
+                          solver_options = ivr_ipopt_options(tol = 1e-10, constr_viol_tol = 1e-10))
+bfm = solve_branch_flow_sdp(build_opf(net, BranchFlowSDP(s_base = 1.0, objective = :source_import);
+                                      optimizer = Clarabel.Optimizer);
+                            solver_options = oa_solver_options(:clarabel))
+d = sdp.numerical_diagnostics
+@assert (d[:state_dimension], size(sdp.nullspace, 2)) == (7, 2)
+@assert isapprox(exact.objective, 1.147226; atol = 1e-6)            # Geth, ref. 27
+@assert isapprox(relaxed.objective, exact.objective; rtol = 1e-6)
+@assert isapprox(bfm.objective, exact.objective; rtol = 1e-6)
+(coordinates = d[:state_dimension], after_linear_laws = size(sdp.nullspace, 2),
+ IVRNLP = exact.objective, IVRSDP = relaxed.objective, BranchFlowSDP = bfm.objective)
+```
+
+All three give the physical import of 1.147226 pu. Matching the optimal value
+is a narrower claim than recovering the feasible set: the relaxed set still
+contains a segment of points. The case has no current limits, so the safe
+bound of Section 6 has no finite box here and is ``-\infty``; the value shown
+for `IVRSDP` is the solver's.
+
 ### The choice of basis and the bus-injection relaxation
 
 The null space has many bases. They all give the same bound.
@@ -230,17 +332,21 @@ every feasible point of the QCQP, so they keep Lemma 1, but the SDP rows do not
 imply them, so they can raise the bound. The equality therefore holds for the
 unstrengthened formulation, and the default is at least as tight.
 
-The assumption of the corollary holds when each current is fixed by the
-voltages through the linear laws. That is the case for lines (Ohm's law), for
-constant-impedance devices, and for a device whose terminal currents are the
-only unknown currents at its terminals, since Kirchhoff's law then determines
-them. It fails in three situations that are common in distribution networks:
+The assumption of the corollary is that the voltage projection is injective on
+the null space of ``A``: the linear laws admit no nonzero change of currents
+that leaves every voltage unchanged. To check it for a device, ask whether its
+currents can change while all voltages stay fixed. That cannot happen for a
+line (Ohm's law), for a constant-impedance device, or for a single device whose
+terminal currents are the only unknown currents at its terminals, since
+Kirchhoff's law then determines them. A single phase-to-phase coil has no
+such mode either, and neither does a perfectly grounded terminal, whose
+Kirchhoff row is dropped rather than given a free current. It can happen in
+two situations that are common in distribution networks:
 
 - two dispatchable devices share a terminal, so that only the sum of their
-  currents is determined;
-- a device is delta-connected, so that its coil currents are determined by its
-  terminal currents only up to a circulating component;
-- a terminal is perfectly grounded, so that its ground current is free.
+  currents is determined: one can carry more current and the other less;
+- a closed delta device has three coils, and a current circulating around the
+  delta changes the coil currents without changing any terminal current.
 
 In these cases the reduced state contains current coordinates next to the
 voltages, and ``H`` is a joint matrix of voltages and those currents. The
@@ -584,6 +690,76 @@ currents, each row of bounded support (`kcl_split_size`). Eliminating the
 auxiliary currents returns the original row, so the feasible set of the QCQP
 is unchanged, and Proposition 3 then applies to the split system.
 
+### How large the conic program is
+
+Two reductions decide what the solver sees. Enforcing the linear laws
+restricts the lifted matrix of the ``n`` physical coordinates to a face that a
+Hermitian matrix of order ``k=n-\operatorname{rank}A`` represents
+(Proposition 1). The chordal decomposition then replaces that one block by one
+block per clique, of order ``r_{\mathcal C}=\operatorname{rank}N_{\mathcal C}``,
+with the shared entries equated. The global order ``k`` measures how much
+electrical redundancy the linear laws remove. The local orders
+``r_{\mathcal C}`` are the blocks the solver works with. Each interior-point
+iteration factorizes every block, at a cost that grows with the cube of its
+side, and solves a linear system in the equality rows.
+
+On the 538-bus feeder 8_2, with the default options:
+
+| Quantity | Value |
+|:--|--:|
+| Physical coordinates ``n`` (complex, after splitting Kirchhoff rows) | 4,734 |
+| Real entries of a dense lift of them, ``n^2`` | 22.4 million |
+| Order after the linear laws, ``k`` | 381 |
+| Real entries of one block of order ``k``, ``k^2`` | 145,161 |
+| Blocks of the chordal decomposition | 311 |
+| Their orders ``r_{\mathcal C}`` | 4 to 23 |
+| ``\sum_{\mathcal C} r_{\mathcal C}^2`` (Hermitian entries, overlaps counted) | 21,578 |
+| Scalar variables of the JuMP model (real embedding and auxiliaries) | 45,638 |
+
+To see what each reduction buys, we built the same relaxation three ways on
+five feeders and solved it with Clarabel (`examples/oa/run_ivrsdp_ablation.sh`,
+one process per run, base scenario): one block of order ``k``, the chordal
+decomposition without splitting Kirchhoff rows, and the default. By
+Propositions 1 and 3 the three have the same optimal value, so the differences
+are of cost only. A dense lift of all ``n`` coordinates, with the circuit laws
+as rows, was not built.
+
+| Feeder | Buses | ``n`` | ``k`` | Default blocks (largest ``r_{\mathcal C}``) | Sum of cubed real block sides, one block / default | Solve time (s), one block / default | Peak memory (GiB), one block / default |
+|:--|--:|--:|--:|--:|--:|--:|--:|
+| 13_1 | 77 | 672 | 59 | 41 (12) | ``1.6\times10^{6}`` / ``1.1\times10^{5}`` | 819 / 0.95 | 5.1 / 1.9 |
+| 18_9 | 96 | 829 | 64 | 46 (11) | ``2.1\times10^{6}`` / ``1.5\times10^{5}`` | 1,405 / 1.6 | 7.2 / 2.0 |
+| 2_4 | 241 | 2,070 | 145 | 117 (11) | ``2.4\times10^{7}`` / ``3.9\times10^{5}`` | not solved / 3.9 | 5.6 (build) / 2.6 |
+| 13_4 | 178 | 1,803 | 218 | 173 (20) | ``8.3\times10^{7}`` / ``1.2\times10^{6}`` | not solved / 32 | 7.9 (build) / 3.2 |
+| 8_2 | 538 | 4,734 | 381 | 311 (23) | ``4.4\times10^{8}`` / ``1.7\times10^{6}`` | not solved / 47 | 18.0 (build) / 5.3 |
+
+The single block was solved only on the two smallest feeders, where it took
+13 and 23 minutes against one to two seconds; on the others it was built and
+measured, and building it alone took 18.0 GiB on 8_2. Splitting Kirchhoff rows
+changes nothing on the first three feeders, which have no buses with more than
+six incident currents. On 13_4 the run without splitting was killed by the
+operating system. On 8_2 its largest block has order 44 instead of 23, the sum
+of cubed sides is ten times larger, peak memory was 27.2 GiB, and the solve ran
+for 14 hours of wall-clock time against 47 s; the machine may have slept during
+that run, so the time is not a measurement.
+
+The single-block solves end with status `OPTIMAL` and dual objectives within
+``10^{-8}`` of the local optimum, while the default ends `ALMOST_OPTIMAL` about
+``10^{-4}`` relative below it. On these two feeders the relaxation itself is
+therefore tight to the solver's accuracy, and the gap reported in Section 9
+comes from the chordal solve stopping early and from the step that makes the
+bound safe.
+
+The same runs include the package's branch-flow relaxation, which has one
+block per line of order at most 8 and imposes the matrix form of Kirchhoff's
+law. It was slower than `IVRSDP` on the three smaller feeders and faster on
+13_4 and 8_2 (8 s against 32 s, and 30 s against 47 s), with lower peak memory
+there, and the dual objectives of the two differ by less than 0.5 W. These
+measurements do not show that `IVRSDP` is faster than a local branch-flow
+relaxation. What `IVRSDP` adds is the safe bound, which needs the magnitude
+box it records; the branch-flow relaxation records none. The full tables,
+with iterations, equality rows and the branch-flow runs, are on the
+[SDP structure and scaling](sdp_performance.md) page.
+
 ## 6. From a solver's answer to a safe bound
 
 Lemma 1 concerns the exact optimal value of the SDP. A solver returns
@@ -817,7 +993,12 @@ snapshots (t500, t1000) of the 907-bus IEEE European low-voltage test feeder.
 The objective is the active power imported at the source. In every scenario
 the DER have a reactive capability of power factor 0.9. *DER ×2* doubles their
 active-power capacity, *``i_{max}`` ×0.8* derates the line current limits, and
-*load ×1.2* scales the loads. The gap is ``(UB-LB)/|UB|`` in percent, with
+*load ×1.2* scales the loads. On the twelve ENWL feeders the preparation also
+replaces the ``10^{10}`` S earthing shunt at the source neutral by a perfect
+ground (`OA_EXACT_GROUNDS=1`, the panel default; the lvtestcase snapshots have
+no such shunt), so these bounds refer to that slightly modified network; the
+comparison with BMOPFTools below uses the unmodified one. The gap is
+``(UB-LB)/|UB|`` in percent, with
 ``LB`` the safe bound after repair with Clarabel and ``UB`` the objective of a
 local solution at tolerance ``10^{-10}``. The local solution is not verified
 feasible (Section 7).
@@ -874,6 +1055,35 @@ Four observations follow.
   0.182 % here on 8_2 with load ×1.2, and 0.0043 % against 0.039 % on 18_9 in
   the base scenario. Both are valid safe bounds; a better dual point gives a
   tighter one.
+
+### Against BMOPFTools' IVR engine
+
+The gaps above are measured against FormulationLab's exact model `IVRNLP`. To
+check the bound against an independent implementation, we solved the same
+cases with the OPF of BMOPFTools.jl, which builds its own current–voltage
+model, at Ipopt tolerance ``10^{-10}``, and computed the IVRSDP safe bound on
+the identical, unmodified networks (`OA_EXACT_GROUNDS=0`). The script is
+`examples/oa/run_bmopf_engine_bound.sh`; the results are the `engine_*.json`
+files next to the panel's.
+
+| Scenario | Cases with a candidate | Safe bound below the engine's objective | Median gap (%) | Largest gap (%) | Largest difference engine vs `IVRNLP` (relative) |
+|:--|--:|--:|--:|--:|--:|
+| base | 14 | 14 | 0.0014 | 0.064 | ``1.5\times10^{-8}`` |
+| DER ×2 | 14 | 14 | 0.00046 | 0.41 | ``1.2\times10^{-9}`` |
+| DER ×2, ``i_{max}`` ×0.8 | 13 | 13 | 0.00033 | 0.33 | ``1.4\times10^{-9}`` |
+| load ×1.2 | 13 | 13 | 0.0010 | 0.71 | ``1.2\times10^{-7}`` |
+
+In all 54 cases with a candidate, the safe bound lies below the objective that
+BMOPFTools finds, and the two exact models agree to ``1.2\times10^{-7}``
+relative or better. On 13_1 in the two scenarios without a candidate,
+BMOPFTools reports `LOCALLY_INFEASIBLE` and Clarabel reports the relaxation
+`INFEASIBLE`. The largest gap, 0.71 % on 8_2 under load ×1.2, is larger than
+the 0.18 % of the panel above on the network with an exact source ground. The
+benchmark records only the safe bound, so we have not determined whether the
+difference comes from the relaxation or from the step that makes it safe. The engine's
+objectives are those of local solutions, so these are gaps to candidates, and
+a bound below every candidate is consistent with, but does not prove, the
+validity of the bound.
 
 The outer approximation [IVROA](oa.md) gave a larger safe bound than IVRSDP on
 13_4 in every scenario of the earlier panel; `safe_bound_portfolio` returns the
@@ -933,9 +1143,10 @@ the power–voltage form admits spurious solutions in which a neutral voltage
 is zero. Geth (ref. 27) shows the corresponding gap of the branch-flow
 relaxation on a two-bus example and closes it with added equalities: the
 device currents sum to zero, and Kirchhoff's law holds as a matrix equation
-and not only on its diagonal. In our reading, both are products of a linear
-current law with the bus voltages. They are instances of ``AM=0`` and hold in
-`IVRSDP` by Proposition 1.
+and not only on its diagonal. Section 3 works through that example. In our
+reading, both equalities are products of a linear current law with the bus
+voltages, so they are instances of ``AM=0`` and hold in `IVRSDP` by
+Proposition 1.
 
 ### Exactness results
 
@@ -986,9 +1197,11 @@ here, not a claim of priority.
 ## 11. How the claims are checked
 
 - The examples of Sections 3 and 6 run when this page is built, with
-  assertions on the bounds 1, 2.25 and 2.5, on the agreement of the
-  current–voltage and bus-injection forms, and on the validity of the safe
-  bound for perturbed multipliers. The [how-to guide](howto_ivrsdp_bound.md)
+  assertions on the two-wire case of ref. 27 (seven coordinates reduced to
+  two, and the import 1.147226 pu from `IVRNLP`, `IVRSDP` and `BranchFlowSDP`),
+  on the bounds 1, 2.25 and 2.5, on the agreement of the current–voltage and
+  bus-injection forms, and on the validity of the safe bound for perturbed
+  multipliers. The [how-to guide](howto_ivrsdp_bound.md)
   checks the package against a closed form on a two-wire service.
 - The analytical suite in `test/sdp_tests.jl` covers two-bus circuits with
   known solutions, floating neutrals with mutual impedance, delta loads,
@@ -1001,6 +1214,9 @@ here, not a claim of priority.
   model's point and the default does not (Section 4),
   and `test/oa_safe_bound_tests.jl` checks the safe-bound arithmetic on
   small conic models with known optima ([finding 40](oa_findings.md)).
+- Section 9 compares the safe bound with the independent IVR model of
+  BMOPFTools on 54 feeder cases, and Section 5 with a branch-flow relaxation
+  on five.
 
 These checks establish consistency on their cases. They do not prove the
 unverified steps of Section 7.
@@ -1013,7 +1229,8 @@ unverified steps of Section 7.
   0.008 % to 0.39 %. On 8_2 in the base and load ×1.2 scenarios it is the
   other way round: the dual objective gives 0.014 % and 0.044 %, the safe
   bound 0.087 % and 0.18 %, so most of the gap is the cost of making the bound
-  safe. The two-bus
+  safe; on 13_1 and 18_9 a single-block solve shows that the relaxation itself
+  is tight (Section 5). The two-bus
   experiment of Section 3 shows gaps of tens of percent under export against
   a binding voltage limit. Bound tightening, which shrinks the boxes used by
   the cuts and by the safe bound, and second-order moment blocks at a few
@@ -1029,6 +1246,11 @@ unverified steps of Section 7.
 - **Delta devices on feeders.** The experiment of Section 3 uses a two-bus
   network. The feeders of Section 9 have no delta devices, so the size of the
   gain on a feeder is not known.
+- **Memory.** Assembly stores the electrical equations as a dense complex
+  matrix of rows by coordinates before elimination, about 0.3 GB on 8_2, and
+  peak memory there was 5.3 GiB, of which about 1.9 GiB is the Julia process
+  itself. How much of the rest a sparse assembly and recovery would save has
+  not been measured.
 - **Nonlinear loads and controls.** Load envelopes add a relaxation that this
   note does not quantify, and tap positions are fixed.
 
