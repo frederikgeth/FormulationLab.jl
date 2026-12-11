@@ -201,7 +201,7 @@ function reconstruct_solution(p::PreparedNetwork,r;build=nothing,warn::Bool=true
     end
     switch_assignments=String[]
     if !isempty(collapsed)
-        balance=physical_residuals(net,ACPoint(;voltage,currents)).nodal_balance
+        balance=physical_residuals(net,ACPoint(;voltage,currents);_dispatch_conventions(r)...).nodal_balance
         graph=Dict{String,Vector{Tuple{String,String}}}()
         for e in collapsed
             id=e["element_id"];sw=net["switch"][id];f,t=sw["bus_from"],sw["bus_to"]
@@ -233,7 +233,7 @@ function reconstruct_solution(p::PreparedNetwork,r;build=nothing,warn::Bool=true
         end
     end
     point=ACPoint(;voltage,currents)
-    residuals=physical_residuals(net,point)
+    residuals=physical_residuals(net,point;_dispatch_conventions(r)...)
     buses=Dict{String,Any}(b=>Dict(t=>Dict("vr"=>real(voltage[(b,t)]),"vi"=>imag(voltage[(b,t)]),"vm"=>abs(voltage[(b,t)]),"va"=>angle(voltage[(b,t)]),
         "provenance"=>haskey(seed.voltage,(b,t)) ? "retained_candidate" : "reconstructed") for t in d["terminal_names"]) for (b,d) in net["bus"])
     diagnostics=Dict{String,Any}("reduction"=>reduction_report(p),"boundary_current_mismatch_A"=>mismatch,

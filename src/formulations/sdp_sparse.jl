@@ -409,7 +409,44 @@ function _sdp_merge_cliques(cliques,parents,limit;N=nothing,weight=1.0)
     bags[order],outparents
 end
 
-function _sdp_sparse_moment(model,A,supports,options,diagnostics;scales=ones(size(A,2)))
+# Independent coordinates of a clique (rows of C = N[clique,:], numerical rank r
+# relative to the scale of the whole clique). `:pivoted` is column-pivoted QR
+# over all rows. The two preference policies first take preferred rows
+# (voltages or currents) whose QR pivots are significant at the scale of the
+# whole clique, then complete the set with the other rows, pivoting on what the
+# chosen rows do not already span. A preference selection is kept only if the
+# chosen rows reproduce every row of the clique to relative residual
+# `_SDP_CLIQUE_SELECTION_TOL`; otherwise the pivoted selection is used.
+# Returns (selected row positions, used_fallback, relative residual).
+const _SDP_CLIQUE_SELECTION_TOL=1e-10
+function _sdp_selection_residual(C,rows)
+    isempty(rows) && return norm(C)==0 ? 0.0 : 1.0
+    norm(C-(C/C[rows,:])*C[rows,:])/max(norm(C),floatmin())
+end
+function _sdp_clique_selection(C,r,policy,is_voltage)
+    pick(M,k)=k==0 ? Int[] : qr(Matrix{ComplexF64}(M'),ColumnNorm()).p[1:k]
+    pivoted=pick(C,r)
+    policy==:pivoted && return pivoted,false,_sdp_selection_residual(C,pivoted)
+    smax=maximum(svdvals(C);init=0.0);tol=maximum(size(C))*eps(Float64)*smax
+    first=findall(policy==:voltages_first ? is_voltage : .!is_voltage)
+    chosen=Int[]
+    if !isempty(first)
+        F=qr(Matrix{ComplexF64}(C[first,:]'),ColumnNorm())
+        d=abs.(diag(F.R));r1=min(r,count(>(tol),d))
+        chosen=first[F.p[1:r1]]
+    end
+    if length(chosen)<r
+        Q=isempty(chosen) ? zeros(ComplexF64,size(C,2),0) : Matrix(qr(Matrix{ComplexF64}(C[chosen,:]')).Q)[:,1:length(chosen)]
+        others=setdiff(axes(C,1),chosen)
+        R=C[others,:]-(C[others,:]*Q)*Q'
+        chosen=vcat(chosen,others[pick(R,r-length(chosen))])
+    end
+    res=_sdp_selection_residual(C,chosen)
+    res<=_SDP_CLIQUE_SELECTION_TOL && return chosen,false,res
+    pivoted,true,_sdp_selection_residual(C,pivoted)
+end
+
+function _sdp_sparse_moment(model,A,supports,options,diagnostics;scales=ones(size(A,2)),voltage_coordinates=Set{Int}())
     N=_sdp_scaled_basis(A,options.basis,scales;diagnostics);m=size(N,2)
     diagnostics[:basis]=options.basis==:auto ? (m<=32 ? :physical_sparse : :sparse) : options.basis
     n=size(A,2)
@@ -425,12 +462,17 @@ function _sdp_sparse_moment(model,A,supports,options,diagnostics;scales=ones(siz
     diagnostics[:clique_merge]=options.clique_merge
     cliques,parents=_sdp_merge_cliques(cliques,parents,options.clique_size;
         N=options.clique_merge==:cost ? N : nothing,weight=options.clique_overlap_weight)
-    selections=Vector{Int}[]
+    selections=Vector{Int}[];fallbacks=0;selection_residual=0.0
     for clique in cliques
         C=N[clique,:];singular=svdvals(C)
         r=count(>(maximum(size(C))*eps(Float64)*maximum(singular;init=0.0)),singular)
-        push!(selections,clique[qr(Matrix{ComplexF64}(C'),ColumnNorm()).p[1:r]])
+        sel,fell_back,res=_sdp_clique_selection(C,r,options.clique_coordinates,[i in voltage_coordinates for i in clique])
+        push!(selections,clique[sel]);fallbacks+=fell_back;selection_residual=max(selection_residual,res)
     end
+    diagnostics[:clique_coordinates]=options.clique_coordinates
+    diagnostics[:clique_selection_fallbacks]=fallbacks
+    diagnostics[:clique_selection_residual]=selection_residual
+    diagnostics[:clique_voltage_fraction]=sum(count(in(voltage_coordinates),s) for s in selections;init=0)/max(1,sum(length,selections;init=0))
     separator_ranks=Int[]
     for (k,p) in enumerate(parents)
         p==0 && continue
@@ -526,7 +568,7 @@ end
 
 function _sdp_local_cliques(model,A,N,cliques,parents,selections,supports,
                             options,diagnostics)
-    grams=Any[];entries=Dict{Tuple{Int,Int},Any}();projection_residual=0.0
+    grams=Any[];entries=Dict{Tuple{Int,Int},Any}();projection_residual=0.0;coefficient=0.0
     required=Dict{Int,Set{Int}}()
     require!(i,j)=push!(get!(required,i,Set{Int}()),j)
     for support in supports,i in support,j in support
@@ -556,6 +598,7 @@ function _sdp_local_cliques(model,A,N,cliques,parents,selections,supports,
         # A neutral voltage behind a large grounding admittance can be 1e-12
         # of a phase voltage. Normalize local coordinates BEFORE imposing PSD.
         scales=[norm(N[i,:]) for i in selected]
+        coefficient=max(coefficient,maximum(abs,T;init=0.0))
         T=T*Diagonal(scales)
         mz=get(model.ext,:sdp_magnitudes,nothing)
         # Local coordinates h with z_i = scales[k]·h_k for the selected i: |h_k| ≤ m_i/scales[k].
@@ -585,6 +628,8 @@ function _sdp_local_cliques(model,A,N,cliques,parents,selections,supports,
     end
     diagnostics[:clique_orders]=length.(selections);diagnostics[:cliques]=length(cliques)
     diagnostics[:clique_basis_residual]=projection_residual
+    # Largest coefficient expressing a clique coordinate in its selected ones.
+    diagnostics[:clique_map_max]=coefficient
     diagnostics[:electrical_residual]=norm(A*N,Inf);diagnostics[:reduced_dimension]=size(N,2)
     SDPSparseMoment(size(A,2),cliques,grams,parents,entries)
 end

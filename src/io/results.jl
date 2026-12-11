@@ -224,8 +224,9 @@ function result_dict(input::Union{AbstractDict,BMOPFInput,AbstractString,PowerIO
         # Exact IVR THREE_LEG exports conductor PCC currents natively, but also
         # retains filter coil currents. Recover the original coil including its
         # circulation; never choose a pseudoinverse of delta incidence.
-        conductor=(family=="ibr" && cfg=="DELTA" && length(tm)==3 && !(r isa LinIVRResult)) ||
-            (family=="generator" && cfg=="DELTA" && length(tm)==3 && r isa Union{SDPResult,SOCResult,BranchFlowSDPResult})
+        conventions=merge((delta_dispatch=:conductor,ibr_delta_dispatch=:conductor),_dispatch_conventions(r))
+        conductor=cfg=="DELTA" && length(tm)==3 && family in ("generator","ibr") &&
+            (family=="ibr" ? conventions.ibr_delta_dispatch : conventions.delta_dispatch)==:conductor
         if conductor
             coil=family=="ibr" && haskey(currents,(:ibr_internal,id)) ?
                 I(:ibr_internal,id,n).-im*get(d,"b_filter_shunt",0.)*u : fill(_RESULT_NAN,n)

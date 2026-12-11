@@ -1,0 +1,82 @@
+{
+    "cases": [
+        {
+            "name": "network_23_Feeder_3.json",
+            "multiplier_bound_W": -1249.1377463596605,
+            "buses": 5,
+            "objective_W": -1249.1377457970684,
+            "seconds": 4.668082,
+            "optimal": true,
+            "multiplier_gap_percent": 4.5038443273805275e-8
+        },
+        {
+            "name": "network_9_Feeder_4.json",
+            "multiplier_bound_W": -38.105269857859,
+            "buses": 24,
+            "objective_W": -38.10524966075996,
+            "seconds": 0.0646675,
+            "optimal": true,
+            "multiplier_gap_percent": 5.3003455495566606e-5
+        },
+        {
+            "name": "network_5_Feeder_6.json",
+            "multiplier_bound_W": 731.4977807909978,
+            "buses": 36,
+            "objective_W": 731.4978099201426,
+            "seconds": 0.055037041,
+            "optimal": true,
+            "multiplier_gap_percent": 3.982123312762156e-6
+        },
+        {
+            "name": "network_18_Feeder_6.json",
+            "multiplier_bound_W": 1254.8729495298371,
+            "buses": 45,
+            "objective_W": 1254.8729943090736,
+            "seconds": 0.056963458,
+            "optimal": true,
+            "multiplier_gap_percent": 3.568427768626512e-6
+        },
+        {
+            "name": "network_22_Feeder_4.json",
+            "multiplier_bound_W": 586.886062110057,
+            "buses": 54,
+            "objective_W": 586.886123705122,
+            "seconds": 0.076456042,
+            "optimal": true,
+            "multiplier_gap_percent": 1.049523281941957e-5
+        },
+        {
+            "name": "network_13_Feeder_1.json",
+            "buses": 77,
+            "objective_W": null,
+            "optimal": false
+        },
+        {
+            "name": "network_18_Feeder_9.json",
+            "multiplier_bound_W": 8864.799722669291,
+            "buses": 96,
+            "objective_W": 8864.799958230626,
+            "seconds": 0.160995583,
+            "optimal": true,
+            "multiplier_gap_percent": 2.6572662073631136e-6
+        },
+        {
+            "name": "network_19_Feeder_4.json",
+            "multiplier_bound_W": 6559.769856826326,
+            "buses": 110,
+            "objective_W": 6559.770136449236,
+            "seconds": 0.383348916,
+            "optimal": true,
+            "multiplier_gap_percent": 4.262693731034288e-6
+        },
+        {
+            "name": "network_3_Feeder_2.json",
+            "multiplier_bound_W": 4743.420612797285,
+            "buses": 140,
+            "objective_W": 4743.42102528443,
+            "seconds": 0.263966417,
+            "optimal": true,
+            "multiplier_gap_percent": 8.69598424407586e-6
+        }
+    ]
+}

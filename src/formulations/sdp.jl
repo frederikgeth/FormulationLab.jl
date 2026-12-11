@@ -15,6 +15,19 @@ of the default original-coordinate size heuristic. `clique_size` then caps
 the reduced order of proposed merges (default 12 instead of 32).
 `chordal_ordering` selects minimum-degree (default) or minimum-fill elimination
 for the chordal extension of the aggregate moment sparsity graph.
+`delta_dispatch` selects what the P/Q/S/I limits and costs of a three-terminal
+delta generator apply to: `:coil` (default, coil powers and currents, the
+convention of IVRNLP, LinIVR and BMOPFTools) or `:conductor` (conductor powers
+and currents, the default before December 2026). `ibr_delta_dispatch` does the
+same for three-leg inverters (default `:conductor`, which IVRNLP also uses;
+LinIVR uses coils). The conventions define different OPF problems, so the
+defaults are those of IVRNLP. Results record the conventions in
+`numerical_diagnostics`, and validation and export read them from there.
+`clique_coordinates` chooses the independent coordinates of each clique's local
+moment: `:pivoted` (default, column-pivoted QR), `:voltages_first` or
+`:currents_first` (experimental; they prefer voltage or current coordinates and
+complete the set with the others). In exact arithmetic the choice does not
+change the relaxation; it changes the coordinates the solver works in.
 For chordal models, `kcl_split_size` replaces a high-degree nodal balance by an
 exact tree of auxiliary partial-current balances. This limits the support of
 each homogeneous equation without changing the electrical state projection.
@@ -40,6 +53,9 @@ Base.@kwdef struct SDPOptions
     clique_size::Int = clique_merge==:cost ? 12 : 32
     clique_overlap_weight::Float64 = 1.0
     chordal_ordering::Symbol = :minimum_degree
+    clique_coordinates::Symbol = :pivoted
+    delta_dispatch::Symbol = :coil
+    ibr_delta_dispatch::Symbol = :conductor
     kcl_split_size::Int = 6
     state_scaling::Symbol = profile==:clarabel ? :voltage_region : :global
     consistency::Symbol = :auto
@@ -211,6 +227,10 @@ function build_sdp_opf(input, optimizer=default_sdp_optimizer(); options::SDPOpt
     options.consistency in (:auto,:local,:shared) || throw(ArgumentError("unknown clique consistency"))
     options.clique_size>=1 || throw(ArgumentError("clique_size must be positive"))
     options.clique_merge in (:size,:cost) || throw(ArgumentError("unknown clique merge policy"))
+    options.delta_dispatch in (:conductor,:coil) || throw(ArgumentError("unknown delta dispatch convention"))
+    options.ibr_delta_dispatch in (:conductor,:coil) || throw(ArgumentError("unknown IBR delta dispatch convention"))
+    options.clique_coordinates in (:pivoted,:voltages_first,:currents_first) ||
+        throw(ArgumentError("unknown clique coordinate policy"))
     options.chordal_ordering in (:minimum_degree,:minimum_fill) ||
         throw(ArgumentError("unknown chordal ordering"))
     isfinite(options.clique_overlap_weight) && options.clique_overlap_weight>=0 || throw(ArgumentError("clique_overlap_weight must be finite and nonnegative"))
@@ -223,7 +243,8 @@ function build_sdp_opf(input, optimizer=default_sdp_optimizer(); options::SDPOpt
     net = _l3f_input(input)
     _sdp_check(net)
     electrical = _ivr_electrical_data(net; s_base=options.s_base,
-        shunt_coordinates=options.shunt_coordinates, line_records=options.lnc==:lines)
+        shunt_coordinates=options.shunt_coordinates, line_records=options.lnc==:lines,
+        delta_dispatch=options.delta_dispatch, ibr_delta_dispatch=options.ibr_delta_dispatch)
     (; voltage, equations, kcl, devices, limits, lnc_lines, terminal_rows,
        values_for, coordinate_count, newvar, fixed_source_coordinates,
        vs, anchor_k, anchor, source_v, vb, sb, ib, zb) = electrical
@@ -287,7 +308,7 @@ function build_sdp_opf(input, optimizer=default_sdp_optimizer(); options::SDPOpt
     for r in axes(A,1)
         scale=norm(A[r,:]);iszero(scale) || (A[r,:]./=scale)
     end
-    diagnostics=Dict{Symbol,Any}(:basis=>options.basis,:cone=>options.cone,
+    diagnostics=Dict{Symbol,Any}(:delta_dispatch=>options.delta_dispatch,:ibr_delta_dispatch=>options.ibr_delta_dispatch,:basis=>options.basis,:cone=>options.cone,
         :decomposition=>options.decomposition,:state_dimension=>size(A,2),
         :bound_report=>bound_info,:face_equations=>face_rows,:derived_current_bounds=>length(derived),
         :max_kcl_support=>max_kcl_support,:split_kcl_rows=>split_kcl_rows,
@@ -331,7 +352,8 @@ function build_sdp_opf(input, optimizer=default_sdp_optimizer(); options::SDPOpt
         for line in lnc_lines
             push!(supports,unique([k for row in [line.vf;line.vt] for k in keys(row)]))
         end
-        H,N=_sdp_sparse_moment(model,A,supports,options,diagnostics;scales)
+        H,N=_sdp_sparse_moment(model,A,supports,options,diagnostics;scales,
+            voltage_coordinates=Set{Int}(i for i in values(voltage) if i!=0))
     end
     # Entry box of the safe bound: :recorded when every PSD block got one,
     # :missing otherwise (the safe bound then relies on the model's own box).

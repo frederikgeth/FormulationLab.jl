@@ -34,6 +34,9 @@ formulation = IVRSDP(decomposition=:chordal, current_bounds=true,
 | `clique_size` | `32` for `:size`, `12` for `:cost` | unused on dense path |
 | `clique_overlap_weight` | `1.0` | unused on dense path |
 | `chordal_ordering` | `:minimum_degree` | unused on dense path |
+| `clique_coordinates` | `:pivoted` | unused on dense path |
+| `delta_dispatch` | `:coil` | `:coil` |
+| `ibr_delta_dispatch` | `:conductor` | `:conductor` |
 | `kcl_split_size` | `6` | unused on dense path |
 | `state_scaling` | `:voltage_region` | `:global` |
 
@@ -254,6 +257,21 @@ moment to supply all clique entries. It eliminates overlap equalities, but can
 produce a much denser solver system. Its larger clique restrictions use real
 symmetric PSD embeddings; the `cone` choice applies to local moments and the dense
 fallback.
+
+### Clique coordinates
+
+Each clique of the chordal path needs a set of independent coordinates for its
+local moment. `clique_coordinates=:pivoted` (default) takes them by
+column-pivoted QR. `:voltages_first` and `:currents_first` are experimental
+policies that prefer one kind of coordinate; a preferred row counts only if
+its pivot is significant at the scale of the whole clique, and a clique whose
+selected rows do not reproduce it to relative residual ``10^{-10}`` falls back
+to the pivoted choice. In exact arithmetic the choice
+does not change the relaxation. Numerically, the voltages-first policy fails
+on feeders; the experiment is in the
+[tech note, Section 8](ivrsdp_method.md). Diagnostics report
+`clique_coordinates`, `clique_voltage_fraction`, `clique_map_max`,
+`clique_selection_residual` and `clique_selection_fallbacks`.
 
 ### High-degree KCL aggregation
 

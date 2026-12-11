@@ -5,6 +5,13 @@
 # (line-terminal PSD blocks) wins on some (e.g. 13_4). Running both and
 # reporting the larger safe bound takes the better of each.
 
+# IVROA is built from IVRNLP's model, which applies the P/Q/S/I limits of a
+# three-terminal delta generator to its coils and those of a three-leg inverter
+# to its conductors. IVRSDP uses the same conventions here, so both methods
+# bound the same problem and the larger bound is valid. A run that combines
+# both methods refuses `sdp_options` that change these conventions.
+const _PORTFOLIO_SDP_DISPATCH=(delta_dispatch=:coil,ibr_delta_dispatch=:conductor)
+
 """
     safe_bound_portfolio(input, optimizer; s_base, objective=:source_import,
                         methods=(:ivrsdp, :ivroa), solver_options=oa_solver_options(:clarabel),
@@ -19,20 +26,31 @@ data is not verified). `results[method]` holds `(; bound, seconds, status,
 error)`; a method that throws contributes `-Inf` with the message in `error`
 (and a one-time warning), a method whose safe bound failed keeps its status
 and reports the safe-bound error.
-`sdp_options` / `oa_options` are passed to `SDPOptions` / `IVROA`. With
+`sdp_options` / `oa_options` are passed to `SDPOptions` / `IVROA`. IVRSDP uses
+`delta_dispatch=:coil, ibr_delta_dispatch=:conductor` (the conventions of
+IVRNLP and IVROA) unless `sdp_options` overrides them; an override is refused
+(`ArgumentError`) when both methods run, because the two bounds would then
+refer to different OPFs. With
 `repair_optimizer` (an LP solver) each safe bound's linear multipliers are
 repaired when it trails the dual objective by more than `repair_threshold`.
 """
 function safe_bound_portfolio(input,optimizer;s_base,objective=:source_import,methods=(:ivrsdp,:ivroa),
         solver_options=oa_solver_options(:clarabel),repair_optimizer=nothing,repair_solver_options=(),
         repair_threshold=2e-4,sdp_options=(;),oa_options=(;))
+    sdp=try SDPOptions(;s_base,objective,_PORTFOLIO_SDP_DISPATCH...,sdp_options...) catch e;e end
+    if sdp isa SDPOptions && :ivrsdp in methods && :ivroa in methods &&
+            (sdp.delta_dispatch,sdp.ibr_delta_dispatch)!=values(_PORTFOLIO_SDP_DISPATCH)
+        throw(ArgumentError("sdp_options set delta_dispatch=:$(sdp.delta_dispatch), ibr_delta_dispatch=:$(sdp.ibr_delta_dispatch); "*
+            "IVROA bounds the OPF with delta_dispatch=:coil, ibr_delta_dispatch=:conductor, so the larger of the two bounds would not be valid"))
+    end
     results=Dict{Symbol,NamedTuple}()
     for method in methods
         method in (:ivrsdp,:ivroa) || throw(ArgumentError("unknown portfolio method :$method"))
         t0=time()
         try
             if method==:ivrsdp
-                b=build_sdp_opf(input,optimizer;options=SDPOptions(;s_base,objective,sdp_options...))
+                sdp isa SDPOptions || throw(sdp)
+                b=build_sdp_opf(input,optimizer;options=sdp)
                 r=solve_sdp_opf(b;solver_options,repair_optimizer,repair_solver_options,repair_threshold)
                 s=r.numerical_diagnostics[:safe_bound]
                 results[method]=(bound=s===nothing ? -Inf : s.bound,seconds=time()-t0,

@@ -1,0 +1,163 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="804" height="424" viewBox="0 0 804 424" role="img" aria-labelledby="title desc">
+<title id="title">Gap of two lower bounds on 14 feeders in four scenarios</title>
+<desc id="desc">For each feeder and scenario, the gap of the IVRSDP safe bound and of the multiplier bound against a local solution, in percent on a logarithmic axis. The multiplier bound is below one hundred-thousandth of a percent except in a few cases with doubled generation, where it exceeds one percent and the IVRSDP gap stays below half a percent.</desc>
+<rect width="804" height="424" rx="8" fill="#fcfcfb"/>
+<g font-family="sans-serif" font-size="13" fill="#0b0b0b">
+<circle cx="76" cy="22" r="5" fill="#2a78d6"/><text x="88" y="26">IVRSDP safe bound</text>
+<rect x="240" y="17" width="9" height="9" fill="#eb6834" transform="rotate(45 244.5 21.5)"/><text x="258" y="26">multiplier bound</text>
+<text x="390" y="26" fill="#52514e">gap to a local solution, percent (log scale); × = no local solution</text>
+</g>
+<text x="70" y="56" font-family="sans-serif" font-size="13" font-weight="600" fill="#0b0b0b">base</text>
+<path d="M103.6 80V380" stroke="#dddcd6" stroke-width="1"/>
+<text x="103.6" y="74" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#52514e">10⁻⁶</text>
+<path d="M154.0 80V380" stroke="#dddcd6" stroke-width="1"/>
+<text x="154.0" y="74" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#52514e">10⁻³</text>
+<path d="M204.4 80V380" stroke="#dddcd6" stroke-width="1"/>
+<text x="204.4" y="74" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#52514e">1</text>
+<text x="60" y="100.5" text-anchor="end" font-family="sans-serif" font-size="12" fill="#52514e">23_3</text>
+<rect x="74.2" y="92.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 78.7 96.5)"><title>23_3, base: multiplier bound gap 3.3e-08 %</title></rect>
+<circle cx="94.4" cy="96.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>23_3, base: IVRSDP safe-bound gap 2.83e-07 %</title></circle>
+<text x="60" y="121.5" text-anchor="end" font-family="sans-serif" font-size="12" fill="#52514e">9_4</text>
+<rect x="93.7" y="113.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 98.2 117.5)"><title>9_4, base: multiplier bound gap 4.79e-07 %</title></rect>
+<circle cx="103.4" cy="117.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>9_4, base: IVRSDP safe-bound gap 9.76e-07 %</title></circle>
+<text x="60" y="142.5" text-anchor="end" font-family="sans-serif" font-size="12" fill="#52514e">5_6</text>
+<rect x="99.1" y="134.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 103.6 138.5)"><title>5_6, base: multiplier bound gap 1.01e-06 %</title></rect>
+<circle cx="116.7" cy="138.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>5_6, base: IVRSDP safe-bound gap 6.06e-06 %</title></circle>
+<text x="60" y="163.5" text-anchor="end" font-family="sans-serif" font-size="12" fill="#52514e">18_6</text>
+<rect x="101.5" y="155.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 106.0 159.5)"><title>18_6, base: multiplier bound gap 1.39e-06 %</title></rect>
+<circle cx="98.6" cy="159.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>18_6, base: IVRSDP safe-bound gap 5.02e-07 %</title></circle>
+<text x="60" y="184.5" text-anchor="end" font-family="sans-serif" font-size="12" fill="#52514e">22_4</text>
+<rect x="101.5" y="176.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 106.0 180.5)"><title>22_4, base: multiplier bound gap 1.39e-06 %</title></rect>
+<circle cx="151.3" cy="180.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>22_4, base: IVRSDP safe-bound gap 0.000695 %</title></circle>
+<text x="60" y="205.5" text-anchor="end" font-family="sans-serif" font-size="12" fill="#52514e">13_1</text>
+<rect x="115.7" y="197.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 120.2 201.5)"><title>13_1, base: multiplier bound gap 9.79e-06 %</title></rect>
+<circle cx="174.6" cy="201.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>13_1, base: IVRSDP safe-bound gap 0.0169 %</title></circle>
+<text x="60" y="226.5" text-anchor="end" font-family="sans-serif" font-size="12" fill="#52514e">18_9</text>
+<rect x="118.9" y="218.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 123.4 222.5)"><title>18_9, base: multiplier bound gap 1.5e-05 %</title></rect>
+<circle cx="180.8" cy="222.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>18_9, base: IVRSDP safe-bound gap 0.0393 %</title></circle>
+<text x="60" y="247.5" text-anchor="end" font-family="sans-serif" font-size="12" fill="#52514e">19_4</text>
+<rect x="112.3" y="239.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 116.8 243.5)"><title>19_4, base: multiplier bound gap 6.07e-06 %</title></rect>
+<circle cx="164.6" cy="243.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>19_4, base: IVRSDP safe-bound gap 0.00429 %</title></circle>
+<text x="60" y="268.5" text-anchor="end" font-family="sans-serif" font-size="12" fill="#52514e">3_2</text>
+<rect x="111.0" y="260.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 115.5 264.5)"><title>3_2, base: multiplier bound gap 5.13e-06 %</title></rect>
+<circle cx="171.9" cy="264.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>3_2, base: IVRSDP safe-bound gap 0.0116 %</title></circle>
+<text x="60" y="289.5" text-anchor="end" font-family="sans-serif" font-size="12" fill="#52514e">13_4</text>
+<rect x="111.9" y="281.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 116.4 285.5)"><title>13_4, base: multiplier bound gap 5.77e-06 %</title></rect>
+<circle cx="173.0" cy="285.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>13_4, base: IVRSDP safe-bound gap 0.0136 %</title></circle>
+<text x="60" y="310.5" text-anchor="end" font-family="sans-serif" font-size="12" fill="#52514e">2_4</text>
+<rect x="114.7" y="302.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 119.2 306.5)"><title>2_4, base: multiplier bound gap 8.51e-06 %</title></rect>
+<circle cx="161.1" cy="306.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>2_4, base: IVRSDP safe-bound gap 0.00265 %</title></circle>
+<text x="60" y="331.5" text-anchor="end" font-family="sans-serif" font-size="12" fill="#52514e">8_2</text>
+<rect x="118.6" y="323.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 123.1 327.5)"><title>8_2, base: multiplier bound gap 1.46e-05 %</title></rect>
+<circle cx="186.6" cy="327.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>8_2, base: IVRSDP safe-bound gap 0.087 %</title></circle>
+<text x="60" y="352.5" text-anchor="end" font-family="sans-serif" font-size="12" fill="#52514e">t1000</text>
+<rect x="99.3" y="344.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 103.8 348.5)"><title>t1000, base: multiplier bound gap 1.03e-06 %</title></rect>
+<circle cx="127.8" cy="348.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>t1000, base: IVRSDP safe-bound gap 2.74e-05 %</title></circle>
+<text x="60" y="373.5" text-anchor="end" font-family="sans-serif" font-size="12" fill="#52514e">t500</text>
+<rect x="103.0" y="365.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 107.5 369.5)"><title>t500, base: multiplier bound gap 1.7e-06 %</title></rect>
+<circle cx="147.0" cy="369.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>t500, base: IVRSDP safe-bound gap 0.000383 %</title></circle>
+<text x="252" y="56" font-family="sans-serif" font-size="13" font-weight="600" fill="#0b0b0b">DER ×2</text>
+<path d="M285.6 80V380" stroke="#dddcd6" stroke-width="1"/>
+<text x="285.6" y="74" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#52514e">10⁻⁶</text>
+<path d="M336.0 80V380" stroke="#dddcd6" stroke-width="1"/>
+<text x="336.0" y="74" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#52514e">10⁻³</text>
+<path d="M386.4 80V380" stroke="#dddcd6" stroke-width="1"/>
+<text x="386.4" y="74" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#52514e">1</text>
+<rect x="252.5" y="92.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 257.0 96.5)"><title>23_3, DER ×2: multiplier bound gap 1.99e-08 %</title></rect>
+<circle cx="269.1" cy="96.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>23_3, DER ×2: IVRSDP safe-bound gap 1.05e-07 %</title></circle>
+<rect x="266.7" y="113.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 271.2 117.5)"><title>9_4, DER ×2: multiplier bound gap 1.39e-07 %</title></rect>
+<circle cx="278.5" cy="117.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>9_4, DER ×2: IVRSDP safe-bound gap 3.8e-07 %</title></circle>
+<rect x="270.9" y="134.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 275.4 138.5)"><title>5_6, DER ×2: multiplier bound gap 2.47e-07 %</title></rect>
+<circle cx="267.4" cy="138.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>5_6, DER ×2: IVRSDP safe-bound gap 8.28e-08 %</title></circle>
+<rect x="272.6" y="155.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 277.1 159.5)"><title>18_6, DER ×2: multiplier bound gap 3.11e-07 %</title></rect>
+<circle cx="270.7" cy="159.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>18_6, DER ×2: IVRSDP safe-bound gap 1.29e-07 %</title></circle>
+<rect x="273.8" y="176.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 278.3 180.5)"><title>22_4, DER ×2: multiplier bound gap 3.66e-07 %</title></rect>
+<circle cx="327.2" cy="180.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>22_4, DER ×2: IVRSDP safe-bound gap 0.0003 %</title></circle>
+<rect x="277.6" y="197.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 282.1 201.5)"><title>13_1, DER ×2: multiplier bound gap 6.22e-07 %</title></rect>
+<circle cx="331.5" cy="201.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>13_1, DER ×2: IVRSDP safe-bound gap 0.000543 %</title></circle>
+<rect x="279.0" y="218.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 283.5 222.5)"><title>18_9, DER ×2: multiplier bound gap 7.47e-07 %</title></rect>
+<circle cx="330.5" cy="222.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>18_9, DER ×2: IVRSDP safe-bound gap 0.000469 %</title></circle>
+<rect x="279.6" y="239.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 284.1 243.5)"><title>19_4, DER ×2: multiplier bound gap 8.13e-07 %</title></rect>
+<circle cx="336.2" cy="243.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>19_4, DER ×2: IVRSDP safe-bound gap 0.00103 %</title></circle>
+<rect x="282.6" y="260.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 287.1 264.5)"><title>3_2, DER ×2: multiplier bound gap 1.23e-06 %</title></rect>
+<circle cx="330.1" cy="264.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>3_2, DER ×2: IVRSDP safe-bound gap 0.000443 %</title></circle>
+<rect x="294.6" y="281.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 299.1 285.5)"><title>13_4, DER ×2: multiplier bound gap 6.39e-06 %</title></rect>
+<circle cx="353.2" cy="285.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>13_4, DER ×2: IVRSDP safe-bound gap 0.0105 %</title></circle>
+<rect x="405.4" y="302.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 409.9 306.5)"><title>2_4, DER ×2: multiplier bound gap 24.9 %</title></rect>
+<circle cx="373.9" cy="306.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>2_4, DER ×2: IVRSDP safe-bound gap 0.179 %</title></circle>
+<rect x="412.0" y="323.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 416.5 327.5)"><title>8_2, DER ×2: multiplier bound gap 61.7 %</title></rect>
+<circle cx="379.9" cy="327.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>8_2, DER ×2: IVRSDP safe-bound gap 0.408 %</title></circle>
+<rect x="281.3" y="344.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 285.8 348.5)"><title>t1000, DER ×2: multiplier bound gap 1.03e-06 %</title></rect>
+<circle cx="309.8" cy="348.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>t1000, DER ×2: IVRSDP safe-bound gap 2.74e-05 %</title></circle>
+<rect x="285.0" y="365.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 289.5 369.5)"><title>t500, DER ×2: multiplier bound gap 1.7e-06 %</title></rect>
+<circle cx="329.0" cy="369.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>t500, DER ×2: IVRSDP safe-bound gap 0.000383 %</title></circle>
+<text x="434" y="56" font-family="sans-serif" font-size="13" font-weight="600" fill="#0b0b0b">DER ×2, i_max ×0.8</text>
+<path d="M467.6 80V380" stroke="#dddcd6" stroke-width="1"/>
+<text x="467.6" y="74" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#52514e">10⁻⁶</text>
+<path d="M518.0 80V380" stroke="#dddcd6" stroke-width="1"/>
+<text x="518.0" y="74" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#52514e">10⁻³</text>
+<path d="M568.4 80V380" stroke="#dddcd6" stroke-width="1"/>
+<text x="568.4" y="74" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#52514e">1</text>
+<rect x="434.5" y="92.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 439.0 96.5)"><title>23_3, DER ×2, i_max ×0.8: multiplier bound gap 1.99e-08 %</title></rect>
+<circle cx="455.6" cy="96.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>23_3, DER ×2, i_max ×0.8: IVRSDP safe-bound gap 1.93e-07 %</title></circle>
+<rect x="448.7" y="113.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 453.2 117.5)"><title>9_4, DER ×2, i_max ×0.8: multiplier bound gap 1.39e-07 %</title></rect>
+<circle cx="478.5" cy="117.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>9_4, DER ×2, i_max ×0.8: IVRSDP safe-bound gap 4.47e-06 %</title></circle>
+<rect x="452.9" y="134.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 457.4 138.5)"><title>5_6, DER ×2, i_max ×0.8: multiplier bound gap 2.47e-07 %</title></rect>
+<circle cx="449.0" cy="138.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>5_6, DER ×2, i_max ×0.8: IVRSDP safe-bound gap 7.85e-08 %</title></circle>
+<rect x="455.3" y="155.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 459.8 159.5)"><title>18_6, DER ×2, i_max ×0.8: multiplier bound gap 3.43e-07 %</title></rect>
+<circle cx="470.6" cy="159.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>18_6, DER ×2, i_max ×0.8: IVRSDP safe-bound gap 1.51e-06 %</title></circle>
+<rect x="455.8" y="176.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 460.3 180.5)"><title>22_4, DER ×2, i_max ×0.8: multiplier bound gap 3.66e-07 %</title></rect>
+<circle cx="484.6" cy="180.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>22_4, DER ×2, i_max ×0.8: IVRSDP safe-bound gap 1.03e-05 %</title></circle>
+<text x="518.0" y="205.5" text-anchor="middle" font-family="sans-serif" font-size="12" fill="#52514e">×<title>13_1, DER ×2, i_max ×0.8: no candidate: Ipopt `LOCALLY_INFEASIBLE`, Clarabel `INFEASIBLE`</title></text>
+<rect x="461.2" y="218.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 465.7 222.5)"><title>18_9, DER ×2, i_max ×0.8: multiplier bound gap 7.67e-07 %</title></rect>
+<circle cx="512.4" cy="222.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>18_9, DER ×2, i_max ×0.8: IVRSDP safe-bound gap 0.000465 %</title></circle>
+<rect x="461.6" y="239.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 466.1 243.5)"><title>19_4, DER ×2, i_max ×0.8: multiplier bound gap 8.13e-07 %</title></rect>
+<circle cx="522.0" cy="243.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>19_4, DER ×2, i_max ×0.8: IVRSDP safe-bound gap 0.00172 %</title></circle>
+<rect x="465.1" y="260.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 469.6 264.5)"><title>3_2, DER ×2, i_max ×0.8: multiplier bound gap 1.32e-06 %</title></rect>
+<circle cx="500.1" cy="264.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>3_2, DER ×2, i_max ×0.8: IVRSDP safe-bound gap 8.65e-05 %</title></circle>
+<rect x="478.0" y="281.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 482.5 285.5)"><title>13_4, DER ×2, i_max ×0.8: multiplier bound gap 7.68e-06 %</title></rect>
+<circle cx="537.8" cy="285.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>13_4, DER ×2, i_max ×0.8: IVRSDP safe-bound gap 0.015 %</title></circle>
+<rect x="577.5" y="302.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 582.0 306.5)"><title>2_4, DER ×2, i_max ×0.8: multiplier bound gap 6.44 %</title></rect>
+<circle cx="534.2" cy="306.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>2_4, DER ×2, i_max ×0.8: IVRSDP safe-bound gap 0.00916 %</title></circle>
+<rect x="593.6" y="323.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 598.1 327.5)"><title>8_2, DER ×2, i_max ×0.8: multiplier bound gap 58.5 %</title></rect>
+<circle cx="560.7" cy="327.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>8_2, DER ×2, i_max ×0.8: IVRSDP safe-bound gap 0.347 %</title></circle>
+<rect x="458.0" y="344.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 462.5 348.5)"><title>t1000, DER ×2, i_max ×0.8: multiplier bound gap 4.97e-07 %</title></rect>
+<circle cx="503.9" cy="348.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>t1000, DER ×2, i_max ×0.8: IVRSDP safe-bound gap 0.000145 %</title></circle>
+<rect x="460.9" y="365.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 465.4 369.5)"><title>t500, DER ×2, i_max ×0.8: multiplier bound gap 7.42e-07 %</title></rect>
+<circle cx="510.0" cy="369.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>t500, DER ×2, i_max ×0.8: IVRSDP safe-bound gap 0.000335 %</title></circle>
+<text x="616" y="56" font-family="sans-serif" font-size="13" font-weight="600" fill="#0b0b0b">load ×1.2</text>
+<path d="M649.6 80V380" stroke="#dddcd6" stroke-width="1"/>
+<text x="649.6" y="74" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#52514e">10⁻⁶</text>
+<path d="M700.0 80V380" stroke="#dddcd6" stroke-width="1"/>
+<text x="700.0" y="74" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#52514e">10⁻³</text>
+<path d="M750.4 80V380" stroke="#dddcd6" stroke-width="1"/>
+<text x="750.4" y="74" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#52514e">1</text>
+<rect x="622.5" y="92.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 627.0 96.5)"><title>23_3, load ×1.2: multiplier bound gap 4.5e-08 %</title></rect>
+<circle cx="638.7" cy="96.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>23_3, load ×1.2: IVRSDP safe-bound gap 2.26e-07 %</title></circle>
+<rect x="674.1" y="113.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 678.6 117.5)"><title>9_4, load ×1.2: multiplier bound gap 5.3e-05 %</title></rect>
+<circle cx="679.1" cy="117.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>9_4, load ×1.2: IVRSDP safe-bound gap 5.7e-05 %</title></circle>
+<rect x="655.2" y="134.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 659.7 138.5)"><title>5_6, load ×1.2: multiplier bound gap 3.98e-06 %</title></rect>
+<circle cx="666.2" cy="138.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>5_6, load ×1.2: IVRSDP safe-bound gap 9.68e-06 %</title></circle>
+<rect x="654.4" y="155.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 658.9 159.5)"><title>18_6, load ×1.2: multiplier bound gap 3.57e-06 %</title></rect>
+<circle cx="667.4" cy="159.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>18_6, load ×1.2: IVRSDP safe-bound gap 1.14e-05 %</title></circle>
+<rect x="662.3" y="176.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 666.8 180.5)"><title>22_4, load ×1.2: multiplier bound gap 1.05e-05 %</title></rect>
+<circle cx="698.2" cy="180.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>22_4, load ×1.2: IVRSDP safe-bound gap 0.000782 %</title></circle>
+<text x="700.0" y="205.5" text-anchor="middle" font-family="sans-serif" font-size="12" fill="#52514e">×<title>13_1, load ×1.2: no candidate: Ipopt `LOCALLY_INFEASIBLE`, Clarabel `INFEASIBLE`</title></text>
+<rect x="652.2" y="218.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 656.7 222.5)"><title>18_9, load ×1.2: multiplier bound gap 2.66e-06 %</title></rect>
+<circle cx="713.5" cy="222.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>18_9, load ×1.2: IVRSDP safe-bound gap 0.00638 %</title></circle>
+<rect x="655.7" y="239.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 660.2 243.5)"><title>19_4, load ×1.2: multiplier bound gap 4.26e-06 %</title></rect>
+<circle cx="709.4" cy="243.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>19_4, load ×1.2: IVRSDP safe-bound gap 0.00361 %</title></circle>
+<rect x="660.9" y="260.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 665.4 264.5)"><title>3_2, load ×1.2: multiplier bound gap 8.7e-06 %</title></rect>
+<circle cx="714.0" cy="264.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>3_2, load ×1.2: IVRSDP safe-bound gap 0.00682 %</title></circle>
+<rect x="673.6" y="281.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 678.1 285.5)"><title>13_4, load ×1.2: multiplier bound gap 5e-05 %</title></rect>
+<circle cx="730.5" cy="285.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>13_4, load ×1.2: IVRSDP safe-bound gap 0.0651 %</title></circle>
+<rect x="665.8" y="302.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 670.3 306.5)"><title>2_4, load ×1.2: multiplier bound gap 1.71e-05 %</title></rect>
+<circle cx="714.5" cy="306.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>2_4, load ×1.2: IVRSDP safe-bound gap 0.00727 %</title></circle>
+<rect x="678.0" y="323.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 682.5 327.5)"><title>8_2, load ×1.2: multiplier bound gap 9.14e-05 %</title></rect>
+<circle cx="738.0" cy="327.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>8_2, load ×1.2: IVRSDP safe-bound gap 0.182 %</title></circle>
+<rect x="644.5" y="344.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 649.0 348.5)"><title>t1000, load ×1.2: multiplier bound gap 9.25e-07 %</title></rect>
+<circle cx="674.7" cy="348.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>t1000, load ×1.2: IVRSDP safe-bound gap 3.13e-05 %</title></circle>
+<rect x="647.8" y="365.0" width="9" height="9" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5" transform="rotate(45 652.3 369.5)"><title>t500, load ×1.2: multiplier bound gap 1.45e-06 %</title></rect>
+<circle cx="690.2" cy="369.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>t500, load ×1.2: IVRSDP safe-bound gap 0.000259 %</title></circle>
+<text x="70" y="410" font-family="sans-serif" font-size="12" fill="#52514e">Feeders ordered by number of buses. Markers left of 10⁻⁸ are drawn at the axis edge.</text>
+</svg>

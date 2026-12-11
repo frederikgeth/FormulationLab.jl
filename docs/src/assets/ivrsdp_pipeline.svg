@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="270" viewBox="0 0 800 270" role="img" aria-labelledby="title desc">
+  <title id="title">From network data to a gap</title>
+  <desc id="desc">Five steps in a row: write the network as a state z with linear laws A z equals zero and quadratic rows; eliminate the linear laws with z equals N y; lift to one semidefinite matrix per clique; solve the conic program, which returns approximate multipliers; compute the safe bound LB. Separately, a local solve of the exact model gives the upper bound UB. LB and UB give the gap.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0L10 5L0 10z" fill="#52514e"/>
+    </marker>
+  </defs>
+  <rect width="800" height="270" rx="8" fill="#fcfcfb"/>
+  <g fill="#fcfcfb" stroke="#0b0b0b" stroke-width="1.5">
+    <rect x="12" y="34" width="136" height="76" rx="6"/>
+    <rect x="170" y="34" width="136" height="76" rx="6"/>
+    <rect x="328" y="34" width="136" height="76" rx="6"/>
+    <rect x="486" y="34" width="136" height="76" rx="6"/>
+    <rect x="644" y="34" width="144" height="76" rx="6" stroke="#2a78d6" stroke-width="2.5"/>
+    <rect x="328" y="176" width="136" height="64" rx="6"/>
+    <rect x="644" y="176" width="144" height="64" rx="6"/>
+  </g>
+  <g stroke="#52514e" stroke-width="1.5" fill="none" marker-end="url(#arrow)">
+    <path d="M148 72H168"/>
+    <path d="M306 72H326"/>
+    <path d="M464 72H484"/>
+    <path d="M622 72H642"/>
+    <path d="M716 110V174"/>
+    <path d="M464 208H642"/>
+  </g>
+  <g font-family="sans-serif" font-size="14" fill="#0b0b0b" text-anchor="middle">
+    <text x="80" y="60">Network</text>
+    <text x="80" y="78">state z, laws</text>
+    <text x="80" y="96">Az = 0</text>
+    <text x="238" y="60">Eliminate</text>
+    <text x="238" y="78">z = Ny</text>
+    <text x="396" y="60">Lift</text>
+    <text x="396" y="78">Matrix H in place</text>
+    <text x="396" y="96">of yyᴴ, per clique</text>
+    <text x="554" y="60">Conic solve</text>
+    <text x="554" y="78">approximate</text>
+    <text x="554" y="96">multipliers</text>
+    <text x="716" y="60">Safe bound</text>
+    <text x="716" y="78">LB, valid for any</text>
+    <text x="716" y="96">solver status</text>
+    <text x="396" y="204">Local solve of the</text>
+    <text x="396" y="222">exact model: UB</text>
+    <text x="716" y="204">Gap</text>
+    <text x="716" y="222">(UB − LB) / |UB|</text>
+  </g>
+  <g font-family="sans-serif" font-size="12" fill="#52514e" text-anchor="middle">
+    <text x="80" y="128">Section 4</text>
+    <text x="238" y="128">Section 3</text>
+    <text x="396" y="128">Sections 2 and 5</text>
+    <text x="554" y="128">Section 8</text>
+    <text x="700" y="145" text-anchor="end">Section 6</text>
+    <text x="553" y="200">Section 7</text>
+  </g>
+</svg>

@@ -1,5 +1,20 @@
 # Independent SI evaluation. This file deliberately never calls the formulation's
 # _sdp_* stamping, connection, bound-propagation or matrix-decoding helpers.
+# Delta dispatch conventions (three-terminal delta generators, three-leg
+# inverters) under which a formulation's limits and its recovered currents are
+# expressed: (; delta_dispatch, ibr_delta_dispatch). Validation, reconstruction
+# and export must read a point with the convention that produced it.
+_sdp_dispatch(d)=(delta_dispatch=get(d,:delta_dispatch,:conductor),ibr_delta_dispatch=get(d,:ibr_delta_dispatch,:conductor))
+_dispatch_conventions(b::SDPBuild)=(delta_dispatch=b.options.delta_dispatch,ibr_delta_dispatch=b.options.ibr_delta_dispatch)
+_dispatch_conventions(r::SDPResult)=_sdp_dispatch(r.numerical_diagnostics)
+_dispatch_conventions(b::SOCBuild)=_dispatch_conventions(b.electrical)
+_dispatch_conventions(r::SOCResult)=_sdp_dispatch(get(r.metadata,:numerics,Dict{Symbol,Any}()))
+_dispatch_conventions(::Union{BranchFlowSDPBuild,BranchFlowSDPResult})=(delta_dispatch=:conductor,ibr_delta_dispatch=:conductor)
+_dispatch_conventions(::LinIVRResult)=(delta_dispatch=:coil,ibr_delta_dispatch=:coil)
+_dispatch_conventions(::IVRNLPResult)=(delta_dispatch=:coil,ibr_delta_dispatch=:conductor)
+# A bare point carries no convention: keep physical_residuals' own defaults.
+_dispatch_conventions(_)=(;)
+
 """Check a LinIVR candidate using its delta coil-power/current convention."""
 physical_residuals(input,result::LinIVRResult;kwargs...)=physical_residuals(input,
     ACPoint(voltage=result.voltage_candidate,currents=result.current_candidate);

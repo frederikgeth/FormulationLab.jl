@@ -14,9 +14,25 @@
         @test improved.voltage_candidate[("load","a")] ≈ reference.voltage_candidate[("load","a")] rtol=2e-5
         @test solve_diagnostics(improved).numerical[:voltage_rank_ratio] < 1e-6
     end
-    for options in (SDPOptions(profile=:bad),SDPOptions(basis=:bad),SDPOptions(cone=:bad),SDPOptions(shunt_coordinates=:bad),SDPOptions(decomposition=:bad),SDPOptions(recovery=:bad),SDPOptions(clique_size=0),SDPOptions(clique_merge=:bad),SDPOptions(chordal_ordering=:bad),SDPOptions(state_scaling=:bad),SDPOptions(clique_overlap_weight=-1.),SDPOptions(clique_overlap_weight=Inf),SDPOptions(kcl_split_size=2))
+    for options in (SDPOptions(profile=:bad),SDPOptions(basis=:bad),SDPOptions(cone=:bad),SDPOptions(shunt_coordinates=:bad),SDPOptions(decomposition=:bad),SDPOptions(recovery=:bad),SDPOptions(clique_size=0),SDPOptions(clique_merge=:bad),SDPOptions(chordal_ordering=:bad),SDPOptions(state_scaling=:bad),SDPOptions(clique_overlap_weight=-1.),SDPOptions(clique_overlap_weight=Inf),SDPOptions(kcl_split_size=2),SDPOptions(clique_coordinates=:bad))
         @test_throws ArgumentError build_sdp_opf(net;options)
     end
+end
+
+@testset "Preferred clique coordinates never drop a significant direction" begin
+    # Voltage rows 1e-18*e1, 1e-18*e2 and current rows e1, e3 (PR #24 review):
+    # the clique has rank two, spanned by the current rows. A voltages-first
+    # selection must not keep the two tiny voltage rows and lose e3.
+    C=ComplexF64[1e-18 0 0;0 1e-18 0;1 0 0;0 0 1]
+    for policy in (:pivoted,:voltages_first,:currents_first)
+        rows,fell_back,residual=FormulationLab._sdp_clique_selection(C,2,policy,[true,true,false,false])
+        @test sort(rows)==[3,4]
+        @test residual<1e-15
+    end
+    # A well-scaled clique keeps the preferred rows without falling back.
+    W=ComplexF64[1 0 0;0 1 0;1 1 0;0 0 1]
+    rows,fell_back,residual=FormulationLab._sdp_clique_selection(W,3,:voltages_first,[true,true,true,false])
+    @test count(<=(3),rows)==2 && 4 in rows && !fell_back && residual<1e-14
 end
 
 @testset "Chordal KCL aggregation preserves high-degree stars" begin
@@ -43,6 +59,25 @@ end
     @test diagnostics[:split_kcl_rows]==1
     @test diagnostics[:kcl_auxiliary_coordinates]>0
     @test maximum(diagnostics[:clique_orders])<=4
+    # The choice of clique coordinates changes the coordinates, not the
+    # relaxation: under every policy the safe bound (valid for any solver
+    # status) must lie below the closed-form import and close to it. Solver
+    # statuses differ across platforms here, so they are not asserted. The
+    # voltages-first policy has larger clique-map coefficients (it fails on
+    # feeders; docs/src/ivrsdp_method.md, Section 8).
+    coefficients=Dict{Symbol,Float64}()
+    for policy in (:pivoted,:voltages_first,:currents_first)
+        r=_sdp_test_solve(net;options=SDPOptions(s_base=1000.,objective=:source_import,
+            decomposition=:chordal,consistency=:local,clique_size=4,kcl_split_size=4,clique_coordinates=policy),
+            solver_options=oa_solver_options(:clarabel))
+        d=solve_diagnostics(r).numerical;s=d[:safe_bound]
+        @test s!==nothing && s.finite
+        @test s.bound<=10exact_branch_import*(1+1e-12)
+        @test s.bound>=10exact_branch_import*(1-1e-5)
+        @test d[:clique_coordinates]==policy && d[:clique_selection_residual]<1e-10
+        coefficients[policy]=d[:clique_map_max]
+    end
+    @test coefficients[:voltages_first]>coefficients[:pivoted]
 end
 
 @testset "SDP finite shunt current coordinates retain admittance physics" begin

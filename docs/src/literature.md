@@ -62,12 +62,15 @@ or BFM models. It retains component currents, eliminates the homogeneous
 electrical equations, and lifts the reduced state. `BranchFlowSDP` is closer to
 the classic multiphase BFM line block, but its connection and topology closure
 machinery is implementation-specific.
+The [IVRSDP tech note](ivrsdp_method.md) proves when `IVRSDP` has the same
+value as a bus-injection SDP and compares it with the four-wire and delta
+relaxations in the literature.
 
 ## Connections, transformers and nonlinear loads
 
 - Zhao, Dall'Anese and Low,
-  [*Convex Relaxation of OPF in Multiphase Radial Networks with Wye and Delta
-  Connections*](https://www.nrel.gov/docs/fy17osti/68859.pdf), motivate explicit
+  [*Optimal Power Flow in Multiphase Radial Networks with Delta
+  Connections*](https://www.osti.gov/biblio/1410967), motivate explicit
   delta connection variables in multiphase SDP models. FormulationLab likewise
   keeps coil currents and never replaces a delta device by a nominal wye
   allocation.

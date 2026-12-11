@@ -156,7 +156,8 @@ function validate_relaxation_solution(
     candidate = _relaxation_candidate(result)
     if candidate !== nothing
         try
-            physical = physical_residuals(build.network, candidate; atol=physical_atol)
+            physical = physical_residuals(build.network, candidate; atol=physical_atol,
+                _dispatch_conventions(build)...)
         catch err
             physical_error = sprint(showerror, err)
         end

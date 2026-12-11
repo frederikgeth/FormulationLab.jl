@@ -60,7 +60,8 @@ constant-power/impedance loads, wye/delta generation and static single-phase,
 three-leg and four-leg inverters, with affine power products and SOC limits. It does
 not inherit the full SDP device-law coverage merely by sharing its assembler.
 LinIVR's delta generator/three-leg inverter powers and current ratings use the
-BMOPFTools coil convention; the existing SDP conductor convention is retained.
+BMOPFTools coil convention. IVRSDP/IVRSOC use coil quantities for delta generators
+by default and conductor quantities for three-leg inverters (see the field table below).
 Its inverter filter/internal-power extensions are independently tested, but are
 not implemented by the inspected BMOPFTools nonlinear comparator.
 Read it after the [formulation guide](formulations.md); symbols such as series
@@ -82,7 +83,7 @@ as a proposal. The proposal revision inspected during migration is
 | Valid-inequality strengthening | — | Explicit/line-derived voltage LNCs; dispatch P/Q-box port cuts; implied switch and multiwinding-coil currents | Explicit/line-derived voltage LNCs; dispatch P/Q-box port cuts; implied physical-current bounds |
 | Load `p_nom`, `q_nom`, connections | Fixed-reference channel allocation | Wye/single-phase and two-/three-terminal delta incidence with local moments | Physical incidence and channel currents |
 | Load `model`, `v_nom`, ZIP/exponents | P/Z/ZP; documented projections for I/exponential | P/Z exact laws; I/ZIP/exponential power-cone envelopes | P/Z current/power laws; I/ZIP/exponential power-cone envelopes |
-| Generator P/Q bounds, `s_max`, `i_max`, `cost` | Affine/SOC with restricted controls | Wye/delta conductor P/Q/S/I capability and linear cost | Conductor powers for three-terminal delta; coil powers otherwise; coil/terminal current maps, including neutral |
+| Generator P/Q bounds, `s_max`, `i_max`, `cost` | Affine/SOC with restricted controls | Wye/delta conductor P/Q/S/I capability and linear cost | Coil powers and currents for three-terminal delta generators by default (`delta_dispatch=:conductor` selects conductor quantities); conductor quantities for three-leg inverters (`ibr_delta_dispatch`); coil powers otherwise; coil/terminal current maps, including neutral |
 | Fixed source phasors, bounds, costs | Per radial island | Multiple complete-map sources with shared relative phasors | Multiple fixed sources; grounded-source ampacity extension rejected |
 | Fixed shunt G/B matrices | Affine voltage-product closure | Full bus-map moment law | Full linear current law |
 | Switches, capacitors | Documented fixed-state lowering | Fixed-state electrical laws | Fixed-state electrical laws |
