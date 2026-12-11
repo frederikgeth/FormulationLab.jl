@@ -224,7 +224,9 @@ function result_dict(input::Union{AbstractDict,BMOPFInput,AbstractString,PowerIO
         # Exact IVR THREE_LEG exports conductor PCC currents natively, but also
         # retains filter coil currents. Recover the original coil including its
         # circulation; never choose a pseudoinverse of delta incidence.
-        conventions=merge((delta_dispatch=:conductor,ibr_delta_dispatch=:conductor),_dispatch_conventions(r))
+        # Results that record no convention keep the exporter's earlier rule:
+        # coil generators, conductor inverters.
+        conventions=merge((delta_dispatch=:coil,ibr_delta_dispatch=:conductor),_dispatch_conventions(r))
         conductor=cfg=="DELTA" && length(tm)==3 && family in ("generator","ibr") &&
             (family=="ibr" ? conventions.ibr_delta_dispatch : conventions.delta_dispatch)==:conductor
         if conductor
