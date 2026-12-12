@@ -66,10 +66,49 @@ Its inverter filter/internal-power extensions are independently tested, but are
 not implemented by the inspected BMOPFTools nonlinear comparator.
 Read it after the [formulation guide](formulations.md); symbols such as series
 and total endpoint current follow the shared [notation](notation.md).
-The local PowerIO 0.11 source identifies 0.1.0 as the accepted schema and 0.2.0
-as a proposal. The proposal revision inspected during migration is
-`fe8671a74d2fc1a15a499c5b1f66cbb80fc22e12`, SHA-256
-`74d6c6de3637d52e42a26c4cb0584f51df70d69f360b236cf5e23afaf7669462`.
+The field names in this page are FormulationLab's internal names, which follow the
+BMOPFTools draft schema. PowerIO 0.12 (the minimum is 0.12.5) reads and writes only
+the dsopt-schema BMOPF 0.2.0 proposal, so `read_bmopf` translates PowerIO's output
+into the internal names and sign conventions. It records every translation it
+applies in `BMOPFInput.dialect`:
+
+| BMOPF 0.2.0 | Internal | Translation |
+|---|---|---|
+| `bus.vpg_min`, `vpg_max` | `bus.v_min`, `v_max` | Renamed. A 0.2.0 array has one entry per phase; the formulations accept per-phase and per-terminal arrays. |
+| `bus.vng_max` | `bus.vn_max` | Renamed. |
+| Regulator `voltage_ratio[_min\|_max]` | `tap_ratio[_min\|_max]` | Renamed. In 0.2.0 the ratio is regulated over source voltage for both arrangements; internally a type-A ratio is source over regulated, so a type-A ratio is inverted and its bounds swapped. |
+| `control_profile.*.power_factor.pf` | same field | 0.2.0 follows OpenDSS: `pf > 0` puts Q on the same side as P. Internally `pf > 0` absorbs Q while exporting P, so the value is negated. |
+| `energy_cost_rate` | `cost` | Renamed on generators, voltage sources and IBRs; conflicting values are refused. Every formulation also reads either spelling in a hand-built dictionary. |
+
+PowerIO reads an older draft document, relabels it as 0.2.0 and renames its fields,
+but passes the power factor and regulator ratio values through unchanged. When PowerIO
+reports that the source was such a draft (`READ.BMOPF.SCHEMA_LEGACY`), `read_bmopf`
+renames the fields and leaves those two values unconverted. A document that states a
+field under both names with different values is refused.
+
+By default `read_bmopf` also refuses a document from which PowerIO's writer dropped
+a field (`EMIT.BMOPF.FIELD_DROPPED`), because a dropped rating or bound changes the
+optimization problem. An example is the per-phase line `s_max` of an older draft on a
+four-wire line. The voltage-source `configuration` is the only exception, because 0.2.0
+has no such field and no formulation reads it. `read_bmopf(...; strict=false)` reads
+the document anyway and keeps the diagnostics.
+
+Under PowerIO 0.11, `read_bmopf` returned a draft document essentially unchanged.
+Under 0.12 it returns PowerIO's 0.2.0 rewrite, translated back, which differs in
+three ways:
+- Annotations outside the schema (`_slack`, `v_declared`) are dropped, so strict
+  reading refuses them. Pass the dictionary to the builder directly to keep them.
+- A two-winding transformer without a positive `s_rating` loses its series impedance,
+  because PowerIO refers that impedance to the rating. Strict reading refuses it.
+- A line needs a stated `length`.
+
+Because the returned network is no longer the input dictionary, export a result with
+the input it was solved from (`result_dict(input, result)`).
+
+`test/bmopf_dialect_tests.jl` writes one feeder in both dialects and checks that both
+give the same internal values and the same IVRSDP optimum. It also checks that reading
+the type-A ratio uninverted makes the case infeasible, and that the power factor sign
+decides which way the inverter's reactive power flows under LinDist3Flow.
 
 | Fields / behavior | LinDist3Flow | BranchFlowSDP | Dense IVRSDP / IVRSOC |
 |---|---|---|---|

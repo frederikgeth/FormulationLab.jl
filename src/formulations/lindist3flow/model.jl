@@ -392,7 +392,7 @@ function _l3f_open_delta_limits!(model, constraints, edge, transformer,
 end
 
 function _l3f_cost_coefficient(component, k::Int, kind::String, id::String)
-    cost = get(component, "cost", nothing)
+    cost = _bmopf_price(component, "$kind/$id")
     cost === nothing && return 0.0
     cost isa AbstractVector || throw(ArgumentError("$kind '$id' cost must be a per-phase vector"))
     length(cost) >= k || throw(ArgumentError("$kind '$id' cost does not cover phase $k"))

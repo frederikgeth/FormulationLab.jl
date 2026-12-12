@@ -183,8 +183,8 @@ does not infer the intended phase count of an OpenDSS switch or remove isolated
 conductors.
 
 The IEEE 8500/9500 import work requires the local PowerIO branch
-`codex/ieee-service-imports`; the installed PowerIO.jl 0.11.0 artifact does not
-contain those fixes. Select the built library explicitly with `POWERIO_CAPI`.
+`codex/ieee-service-imports`; the PowerIO.jl 0.11.0 artifact installed when this
+work was done did not contain those fixes (not rechecked against 0.12). Select the built library explicitly with `POWERIO_CAPI`.
 The branch resolves initial `XfmrCode` templates, scalar series reactors,
 case-insensitive DSS references and default whole-terminal ideal-switch
 Open/Close commands. Late/repeated templates and unsupported reactor profiles

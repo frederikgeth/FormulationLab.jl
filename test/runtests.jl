@@ -2,6 +2,7 @@ using Test
 using OpenDSSDirect
 @testset "FormulationLab" begin
     include("boundary_tests.jl")
+    include("bmopf_dialect_tests.jl")
     include("ivr_expression_tests.jl")
     include("ivr_neutral_index_tests.jl")
     include("ivr_line_passivity_tests.jl")
