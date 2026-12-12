@@ -22,9 +22,9 @@ formulation builders read (see [`BMOPFInput`](@ref)). Programmatic dictionaries 
 also be passed directly to formulation builders; they are not represented as
 schema-validated inputs and are not translated.
 
-With `strict=true` (the default) a field PowerIO dropped while writing the
-document is an error rather than a warning: a dropped rating or bound would
-silently change the optimization problem.
+With `strict=true` (the default) a field or record PowerIO dropped while writing
+the document is an error rather than a warning: a dropped rating, bound or
+element would silently change the optimization problem.
 """
 function read_bmopf(input::Union{AbstractString,IO}; strict::Bool=true)
     module_value = if input isa IO
@@ -62,13 +62,14 @@ const _BMOPF_BENIGN_DROPPED_FIELDS = ("configuration",)
 function _refuse_dropped_bmopf_fields(diagnostics)
     dropped = String[]
     for d in diagnostics
-        d.code == "EMIT.BMOPF.FIELD_DROPPED" || continue
-        field = d.details isa AbstractDict ? get(d.details, "field", nothing) : nothing
+        d.code in ("EMIT.BMOPF.FIELD_DROPPED", "EMIT.BMOPF.RECORD_DROPPED") || continue
+        field = d.code == "EMIT.BMOPF.FIELD_DROPPED" && d.details isa AbstractDict ?
+            get(d.details, "field", nothing) : nothing
         field in _BMOPF_BENIGN_DROPPED_FIELDS && continue
         push!(dropped, d.message)
     end
     isempty(dropped) || throw(ArgumentError(
-        "PowerIO dropped fields while writing the BMOPF document, which would change " *
+        "PowerIO dropped fields or records while writing the BMOPF document, which would change " *
         "the problem: " * join(dropped, "; ") * ". Pass strict=false to read it anyway."))
     nothing
 end

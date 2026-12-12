@@ -87,8 +87,8 @@ renames the fields and leaves those two values unconverted. A document that stat
 field under both names with different values is refused.
 
 By default `read_bmopf` also refuses a document from which PowerIO's writer dropped
-a field (`EMIT.BMOPF.FIELD_DROPPED`), because a dropped rating or bound changes the
-optimization problem. An example is the per-phase line `s_max` of an older draft on a
+a field or a whole record (`EMIT.BMOPF.FIELD_DROPPED`, `EMIT.BMOPF.RECORD_DROPPED`),
+because a dropped rating, bound or element changes the optimization problem. An example is the per-phase line `s_max` of an older draft on a
 four-wire line. The voltage-source `configuration` is the only exception, because 0.2.0
 has no such field and no formulation reads it. `read_bmopf(...; strict=false)` reads
 the document anyway and keeps the diagnostics.
@@ -98,9 +98,11 @@ Under 0.12 it returns PowerIO's 0.2.0 rewrite, translated back, which differs in
 three ways:
 - Annotations outside the schema (`_slack`, `v_declared`) are dropped, so strict
   reading refuses them. Pass the dictionary to the builder directly to keep them.
-- A two-winding transformer without a positive `s_rating` loses its series impedance,
-  because PowerIO refers that impedance to the rating. Strict reading refuses it.
-- A line needs a stated `length`.
+- Both schemas require a positive `s_rating` on a two-winding transformer. PowerIO
+  reads the impedances of one without it as zero and drops the record, so strict
+  reading refuses it.
+- Both schemas require a `length` on a line that uses a linecode. PowerIO writes a
+  missing one as 0, which makes the line a short circuit.
 
 Because the returned network is no longer the input dictionary, export a result with
 the input it was solved from (`result_dict(input, result)`).

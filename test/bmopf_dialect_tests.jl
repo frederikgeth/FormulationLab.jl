@@ -114,6 +114,13 @@ end
     loose = read_bmopf(JSON3.write(rated); strict=false)
     @test !haskey(loose.network["line"]["l1"], "s_max")
     @test any(d -> d.code == "EMIT.BMOPF.FIELD_DROPPED", loose.diagnostics)
+    # A whole dropped record (an element missing from the network) is refused too;
+    # only a dropped voltage-source configuration field is benign.
+    diag(code, field) = (; code, message="$code $field", details=Dict{String,Any}("field" => field))
+    refuse = FormulationLab._refuse_dropped_bmopf_fields
+    @test refuse([diag("EMIT.BMOPF.FIELD_DROPPED", "configuration")]) === nothing
+    @test_throws ArgumentError refuse([diag("EMIT.BMOPF.RECORD_DROPPED", "configuration")])
+    @test_throws ArgumentError refuse([diag("EMIT.BMOPF.FIELD_DROPPED", "s_max")])
 end
 
 @testset "Both BMOPF dialects state the same optimization problem" begin
