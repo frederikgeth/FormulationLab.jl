@@ -25,19 +25,28 @@ schema-validated inputs and are not translated.
 With `strict=true` (the default) a field or record PowerIO dropped while writing
 the document is an error rather than a warning: a dropped rating, bound or
 element would silently change the optimization problem.
+
+A PowerIO module read from an older BMOPF draft needs its source document,
+`source` (JSON text), whenever it has a power factor or regulator ratio to
+translate, because only the source shows whether the draft states a value (copied
+unchanged by PowerIO) or PowerIO rebuilt it from retained source data (0.2.0
+meaning). Paths, JSON strings and IO supply it themselves.
 """
 function read_bmopf(input::Union{AbstractString,IO}; strict::Bool=true)
-    module_value = if input isa IO
-        PowerIO.parse(input; format="bmopf-json")
+    if input isa IO
+        text = read(input, String)
+        return read_bmopf(PowerIO.parse(IOBuffer(text); format="bmopf-json"); strict, source=text)
     elseif startswith(lstrip(input), "{")
-        PowerIO.parse(IOBuffer(input); format="bmopf-json")
-    else
-        PowerIO.parse(input; format="bmopf-json")
+        return read_bmopf(PowerIO.parse(IOBuffer(input); format="bmopf-json"); strict, source=input)
     end
-    read_bmopf(module_value; strict)
+    module_value = PowerIO.parse(input; format="bmopf-json")
+    read_bmopf(module_value; strict, source=_bmopf_is_legacy(module_value) ? read(input, String) : nothing)
 end
 
-function read_bmopf(input::PowerIO.PioModule{PowerIO.MulticonductorNetwork}; strict::Bool=true)
+_bmopf_is_legacy(m) = any(d -> d.code == "READ.BMOPF.SCHEMA_LEGACY", m.diagnostics)
+
+function read_bmopf(input::PowerIO.PioModule{PowerIO.MulticonductorNetwork}; strict::Bool=true,
+        source::Union{Nothing,AbstractString}=nothing)
     emitted = PowerIO.emit(input, "bmopf-json")
     raw = emitted.text
     raw === nothing && throw(ArgumentError("PowerIO did not emit a single BMOPF document"))
@@ -45,13 +54,54 @@ function read_bmopf(input::PowerIO.PioModule{PowerIO.MulticonductorNetwork}; str
     net = JSON3.read(raw, Dict{String,Any})
     meta = get(net, "meta", Dict())
     version = get(meta, "schema_version", nothing)
-    # PowerIO relabels an older draft as 0.2.0 but passes same-named values
-    # through unchanged, so the source's dialect, not the label, decides what a
-    # power factor sign or a type-A regulator ratio means.
-    draft_source = any(d -> d.code == "READ.BMOPF.SCHEMA_LEGACY", input.diagnostics)
-    dialect = _bmopf_to_internal_dialect!(net; draft_source)
+    legacy = _bmopf_is_legacy(input)
+    draft_stated = Set{String}()
+    if legacy
+        if source === nothing
+            pending = _bmopf_translated_values(net)
+            isempty(pending) || throw(ArgumentError(
+                "PowerIO read an older BMOPF draft, and what " * join(pending, ", ") *
+                " mean depends on whether the source states them or PowerIO rebuilt them from " *
+                "retained source data; pass the document as a path, JSON string or IO, or pass source="))
+        else
+            draft_stated = _bmopf_draft_stated(JSON3.read(source, Dict{String,Any}))
+        end
+    end
+    dialect = _bmopf_to_internal_dialect!(net; draft_stated)
+    dialect["source_dialect"] = legacy ? "draft" : "0.2.0"
     BMOPFInput(net, vcat(input.diagnostics, emitted.diagnostics),
         version === nothing ? nothing : String(version), bytes2hex(SHA.sha256(raw)), dialect)
+end
+
+# Records of PowerIO's emission whose value translation depends on the source dialect.
+function _bmopf_translated_values(net::AbstractDict)
+    out = String[]
+    for (id, profile) in _bmopf_records(net, "control_profile")
+        law = profile isa AbstractDict ? get(profile, "power_factor", nothing) : nothing
+        law isa AbstractDict && get(law, "pf", nothing) isa Real && push!(out, "control_profile/$id")
+    end
+    transformers = _bmopf_records(net, "transformer")
+    for subtype in _BMOPF_REGULATOR_SUBTYPES, (id, tx) in _bmopf_records(transformers, subtype)
+        tx isa AbstractDict && any(s -> haskey(tx, "voltage_ratio" * s), ("", "_min", "_max")) &&
+            push!(out, "transformer/$subtype/$id")
+    end
+    sort!(out)
+end
+
+# Records an older-draft source states in the draft dialect: a top-level power
+# factor, or a regulator `tap_ratio` field. PowerIO copies these values unchanged.
+function _bmopf_draft_stated(source::AbstractDict)
+    out = Set{String}()
+    for (id, profile) in _bmopf_records(source, "control_profile")
+        law = profile isa AbstractDict ? get(profile, "power_factor", nothing) : nothing
+        law isa AbstractDict && get(law, "pf", nothing) isa Real && push!(out, "control_profile/$id")
+    end
+    transformers = _bmopf_records(source, "transformer")
+    for subtype in _BMOPF_REGULATOR_SUBTYPES, (id, tx) in _bmopf_records(transformers, subtype)
+        tx isa AbstractDict && any(s -> haskey(tx, "tap_ratio" * s), ("", "_min", "_max")) &&
+            push!(out, "transformer/$subtype/$id")
+    end
+    out
 end
 
 # Fields PowerIO's BMOPF writer may drop without changing any constraint the
@@ -114,10 +164,14 @@ _bmopf_records(net, family) = (t = get(net, family, nothing); t isa AbstractDict
   internally `pf > 0` absorbs reactive power while exporting active power, so a 0.2.0
   power factor is negated.
 
-`draft_source=true` (PowerIO read an older draft) skips the two value conversions,
-because PowerIO passes those values through unchanged.
+A record in `draft_stated` (`"control_profile/<id>"` or
+`"transformer/<subtype>/<id>"`) skips its value conversion: an older draft states it
+in the draft dialect and PowerIO copies the value unchanged. Being a legacy document
+is not enough, because PowerIO also rebuilds records from retained source data (a
+file written by PowerIO 0.11 keeps OpenDSS inverters only as source extras), and
+those come out in the 0.2.0 dialect.
 """
-function _bmopf_to_internal_dialect!(net::AbstractDict; draft_source::Bool)
+function _bmopf_to_internal_dialect!(net::AbstractDict; draft_stated::AbstractSet{<:AbstractString}=Set{String}())
     renamed = String[]; inverted = String[]; negated = String[]
     for (id, bus) in _bmopf_records(net, "bus")
         bus isa AbstractDict || continue
@@ -139,7 +193,7 @@ function _bmopf_to_internal_dialect!(net::AbstractDict; draft_source::Bool)
         any(s -> haskey(tx, "tap_ratio" * s), ("", "_min", "_max")) && throw(ArgumentError(
             "$label states both voltage_ratio and tap_ratio fields, whose meanings differ"))
         type_a = uppercase(String(get(tx, "regulator_type", "B"))) == "A"
-        if type_a && !draft_source
+        if type_a && !("transformer/$subtype/$id" in draft_stated)
             haskey(tx, "voltage_ratio") && (tx["tap_ratio"] = _bmopf_inv_ratio(pop!(tx, "voltage_ratio")))
             # The inverse of an upper bound is a lower bound.
             haskey(tx, "voltage_ratio_max") && (tx["tap_ratio_min"] = _bmopf_inv_ratio(pop!(tx, "voltage_ratio_max")))
@@ -152,15 +206,14 @@ function _bmopf_to_internal_dialect!(net::AbstractDict; draft_source::Bool)
         end
         append!(renamed, ["transformer.$subtype.$id.voltage_ratio$s" for s in stated])
     end
-    if !draft_source
-        for (id, profile) in _bmopf_records(net, "control_profile")
-            law = profile isa AbstractDict ? get(profile, "power_factor", nothing) : nothing
-            law isa AbstractDict && get(law, "pf", nothing) isa Real || continue
-            law["pf"] = -law["pf"]
-            push!(negated, "control_profile.$id.power_factor.pf")
-        end
+    for (id, profile) in _bmopf_records(net, "control_profile")
+        "control_profile/$id" in draft_stated && continue
+        law = profile isa AbstractDict ? get(profile, "power_factor", nothing) : nothing
+        law isa AbstractDict && get(law, "pf", nothing) isa Real || continue
+        law["pf"] = -law["pf"]
+        push!(negated, "control_profile.$id.power_factor.pf")
     end
-    Dict{String,Any}("source_dialect" => draft_source ? "draft" : "0.2.0",
+    Dict{String,Any}("draft_stated_records" => sort!(collect(String, draft_stated)),
         "renamed_fields" => sort!(renamed),
         "inverted_regulator_ratios" => sort!(inverted),
         "negated_power_factors" => sort!(negated))

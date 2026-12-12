@@ -1,0 +1,8 @@
+Clear
+New Circuit.pfcheck basekv=0.4 pu=1.0 phases=3 bus1=src
+New Line.l1 bus1=src bus2=pv phases=3 length=0.05 units=km r1=0.2 x1=0.08 r0=0.4 x0=0.2
+New Load.ld bus1=pv phases=3 kv=0.4 kw=6 kvar=2 model=1
+New PVSystem.pv bus1=pv phases=3 kv=0.4 kva=12 pmpp=10 irradiance=1 pf=0.9
+Set voltagebases=[0.4]
+Calcvoltagebases
+Solve

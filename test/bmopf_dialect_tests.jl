@@ -84,6 +84,9 @@ end
         @test net["control_profile"]["fixed"]["power_factor"]["pf"] ≈ 0.9
     end
     # Only a 0.2.0 source has its values converted.
+    @test draft.dialect["draft_stated_records"] ==
+        ["control_profile/fixed", "transformer/single_phase_autotransformer/reg"]
+    @test current.dialect["draft_stated_records"] == String[]
     @test draft.dialect["inverted_regulator_ratios"] == String[]
     @test draft.dialect["negated_power_factors"] == String[]
     @test current.dialect["inverted_regulator_ratios"] == ["transformer.single_phase_autotransformer.reg"]
@@ -100,10 +103,10 @@ end
 
     # Ambiguous documents are refused, never resolved by preference.
     conflict = Dict{String,Any}("bus" => Dict("b" => Dict{String,Any}("v_min" => [1.0], "vpg_min" => [2.0])))
-    @test_throws ArgumentError FormulationLab._bmopf_to_internal_dialect!(conflict; draft_source=false)
+    @test_throws ArgumentError FormulationLab._bmopf_to_internal_dialect!(conflict)
     mixed = Dict{String,Any}("transformer" => Dict("single_phase_autotransformer" => Dict(
         "r" => Dict{String,Any}("voltage_ratio" => 1.0, "tap_ratio_max" => 1.1))))
-    @test_throws ArgumentError FormulationLab._bmopf_to_internal_dialect!(mixed; draft_source=false)
+    @test_throws ArgumentError FormulationLab._bmopf_to_internal_dialect!(mixed)
 
     # PowerIO reads a draft per-phase line rating on a 4-wire line per conductor,
     # with the neutral unbounded, then cannot write the unbounded entry and drops
@@ -121,6 +124,35 @@ end
     @test refuse([diag("EMIT.BMOPF.FIELD_DROPPED", "configuration")]) === nothing
     @test_throws ArgumentError refuse([diag("EMIT.BMOPF.RECORD_DROPPED", "configuration")])
     @test_throws ArgumentError refuse([diag("EMIT.BMOPF.FIELD_DROPPED", "s_max")])
+end
+
+@testset "A legacy file PowerIO 0.11 wrote keeps the OpenDSS power factor sign" begin
+    # PowerIO 0.11 wrote `bmopf-json@0.1.0` from fixtures/pv_pf.dss (PVSystem pf=0.9,
+    # which OpenDSS solves to +4.84 kvar injected). The inverter sits only in
+    # `extras`; PowerIO 0.12 reads the file as a legacy draft and rebuilds the
+    # inverter with the 0.2.0 (OpenDSS) sign, so it must be negated like any 0.2.0 value.
+    path = joinpath(@__DIR__, "fixtures", "pv_pf_powerio_0_11.json")
+    text = read(path, String)
+    for input in (read_bmopf(path), read_bmopf(text), read_bmopf(IOBuffer(text)))
+        @test input.dialect["source_dialect"] == "draft"
+        @test input.dialect["draft_stated_records"] == String[]
+        @test input.dialect["negated_power_factors"] == ["control_profile.pv_pf.power_factor.pf"]
+        # Internal dialect: pf < 0 injects reactive power while exporting active power.
+        @test input.network["control_profile"]["pv_pf"]["power_factor"]["pf"] == -0.9
+    end
+    # A module without its source can't be told apart from a BMOPFTools draft, whose
+    # top-level power factor keeps the draft sign; it is refused, not guessed.
+    module_value = PowerIO.parse(path; format="bmopf-json")
+    @test_throws ArgumentError read_bmopf(module_value)
+    @test read_bmopf(module_value; source=text).network["control_profile"]["pv_pf"]["power_factor"]["pf"] == -0.9
+    # The same refusal for a BMOPFTools draft module; with its source the draft's
+    # top-level power factor and type-A ratio keep their draft meaning.
+    draft_text = JSON3.write(_dialect_case(:draft))
+    draft_module = PowerIO.parse(IOBuffer(draft_text); format="bmopf-json")
+    @test_throws ArgumentError read_bmopf(draft_module)
+    kept = read_bmopf(draft_module; source=draft_text).network
+    @test kept["control_profile"]["fixed"]["power_factor"]["pf"] == 0.9
+    @test kept["transformer"]["single_phase_autotransformer"]["reg"]["tap_ratio"] ≈ 1 / 1.05
 end
 
 @testset "Both BMOPF dialects state the same optimization problem" begin

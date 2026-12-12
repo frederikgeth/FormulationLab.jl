@@ -80,10 +80,20 @@ applies in `BMOPFInput.dialect`:
 | `control_profile.*.power_factor.pf` | same field | 0.2.0 follows OpenDSS: `pf > 0` puts Q on the same side as P. Internally `pf > 0` absorbs Q while exporting P, so the value is negated. |
 | `energy_cost_rate` | `cost` | Renamed on generators, voltage sources and IBRs; conflicting values are refused. Every formulation also reads either spelling in a hand-built dictionary. |
 
-PowerIO reads an older draft document, relabels it as 0.2.0 and renames its fields,
-but passes the power factor and regulator ratio values through unchanged. When PowerIO
-reports that the source was such a draft (`READ.BMOPF.SCHEMA_LEGACY`), `read_bmopf`
-renames the fields and leaves those two values unconverted. A document that states a
+PowerIO reads an older draft document (`READ.BMOPF.SCHEMA_LEGACY`), relabels it as
+0.2.0 and renames its fields. It passes a power factor or regulator ratio that the draft
+states through unchanged. It also rebuilds records from retained source data, and those
+come out with the 0.2.0 meaning. For example, a file PowerIO 0.11 wrote keeps an OpenDSS
+PVSystem only under `extras`, with the OpenDSS power factor sign. So `read_bmopf` decides
+per record, from the source document:
+- A top-level `power_factor.pf`, or a regulator that states `tap_ratio` fields, keeps
+  its draft value.
+- Every other power factor and regulator ratio is converted as a 0.2.0 value.
+
+`BMOPFInput.dialect["draft_stated_records"]` lists the records kept as stated. A
+PowerIO module read from a legacy draft carries no source document, so pass it as
+`read_bmopf(module; source=json_text)`. Without that, `read_bmopf` refuses a module
+that has a power factor or regulator ratio to translate. A document that states a
 field under both names with different values is refused.
 
 By default `read_bmopf` also refuses a document from which PowerIO's writer dropped
@@ -110,7 +120,9 @@ the input it was solved from (`result_dict(input, result)`).
 `test/bmopf_dialect_tests.jl` writes one feeder in both dialects and checks that both
 give the same internal values and the same IVRSDP optimum. It also checks that reading
 the type-A ratio uninverted makes the case infeasible, and that the power factor sign
-decides which way the inverter's reactive power flows under LinDist3Flow.
+decides which way the inverter's reactive power flows under LinDist3Flow. A fixture
+written by PowerIO 0.11.12 from `test/fixtures/pv_pf.dss` checks that a power factor
+rebuilt from retained OpenDSS data is converted, not kept as a draft value.
 
 | Fields / behavior | LinDist3Flow | BranchFlowSDP | Dense IVRSDP / IVRSOC |
 |---|---|---|---|
