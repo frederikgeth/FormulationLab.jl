@@ -1235,6 +1235,7 @@ unverified steps of Section 7.
   a binding voltage limit. Bound tightening, which shrinks the boxes used by
   the cuts and by the safe bound, and second-order moment blocks at a few
   buses are the candidates. Neither has been tested on four-wire networks.
+  Options that already exist do not close it (see the sweep below).
 - **The box.** The safe bound loses the residual times the box width. The
   magnitudes come from the triangle inequality and are loose for neutral
   voltages and currents.
@@ -1253,6 +1254,66 @@ unverified steps of Section 7.
   not been measured.
 - **Nonlinear loads and controls.** Load envelopes add a relaxation that this
   note does not quantify, and tap positions are fixed.
+
+### What the existing options change
+
+Before new machinery, we asked whether options that already exist move these
+gaps. The sweep solves IVRSDP on the five feeders of the Section 5 ablation,
+in the base and DER ×2 scenarios, under nine settings. The settings are the
+default, three clique-size caps, cost-based clique merging
+(`clique_merge=:cost`), minimum-fill ordering
+(`chordal_ordering=:minimum_fill`), both together, and line-voltage cuts
+(`lnc=:lines`) with and without the last pair. The setup is that of Section 9:
+Clarabel, LP dual repair, and gaps to the local IVRNLP objective of the panel.
+Every one of the 90 solves ended `ALMOST_OPTIMAL`, so none of these options
+fixes solve accuracy.
+
+| Setting | Safe gap vs default (geometric mean) | Worst ratio | At least as good | Time vs default |
+|:--|--:|--:|--:|--:|
+| `clique_size=16` | 2.11 | 12.3 | 1 / 10 | 1.7 |
+| `clique_size=24` | 1.33 | 7.3 | 6 / 10 | 1.1 |
+| `clique_size=48` | 0.95 | 3.4 | 6 / 10 | 0.9 |
+| `clique_merge=:cost` | 0.95 | 5.8 | 6 / 10 | 2.5 |
+| `chordal_ordering=:minimum_fill` | 0.88 | 6.7 | 5 / 10 | 2.6 |
+| minimum fill and cost merging | 0.55 | 2.0 | 6 / 10 | 3.1 |
+| `lnc=:lines` | 2.64 | 15.7 | 0 / 10 | 1.2 |
+| minimum fill, cost merging, `lnc=:lines` | 2.04 | 35.0 | 4 / 10 | 4.0 |
+
+The table supports four observations.
+
+- **Line-voltage cuts do not help.** They never gave a better safe bound. On
+  the two DER ×2 cases with a real gap they leave the dual objective where it
+  was, and the extra rows enlarge the dual residual that the safe bound pays
+  for.
+- **On 2_4 under DER ×2 the gap belongs to the relaxation.** All nine
+  settings agree within 0.001 percentage points on primal objective, dual
+  objective and safe bound (0.178 % to 0.184 %). Only a tighter relaxation
+  can close it.
+- **On 8_2 under DER ×2 the setting matters.** The safe gap is 0.408 % with
+  the default, 0.362 % with `clique_size=24` and 0.363 % with minimum fill.
+  Within each setting, primal and dual objectives agree within 0.01 points,
+  yet they differ by 0.05 points between settings. Solve inaccuracy and the
+  per-clique magnitude rows, which change with the cliques, could each cause
+  this. We have not separated the two.
+- **On the base scenarios ordering and merging matter most.** Minimum fill
+  with cost merging cuts the safe gap on 8_2 from 0.087 % to 0.012 %, and on
+  13_1 and 18_9 by a factor of about five. It does not help on 13_4 and 2_4,
+  and it triples the time, mostly in the ordering. Smaller cliques are worse
+  throughout, so merging is not too aggressive.
+
+No setting wins on every case, so the default stays. Every safe bound is a
+valid bound, so the larger of two bounds is also valid. Where the bound
+matters, solving with the default and with minimum fill plus cost merging and
+reporting the larger safe bound came within 0.001 points of the best value
+of the sweep on 8 of the 10 cases. It missed by 0.02 points on 8_2 under
+DER ×2 (0.382 % against 0.362 %) and by 0.001 points on 13_1 in the base
+case. The option `consistency=:shared` is left
+out: it assembles one reduced matrix entry by entry, which did not finish on
+the smallest of these feeders.
+
+The sweep is `examples/oa/ivrsdp_option_sweep.jl`, run by
+`examples/oa/run_ivrsdp_option_sweep.sh`. Results are under
+`examples/results/ivrsdp_note_2026-12-10/sweep/`.
 
 ## References
 
