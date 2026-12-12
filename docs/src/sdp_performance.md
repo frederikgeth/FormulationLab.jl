@@ -1,5 +1,75 @@
 # SDP structure and scaling studies
 
+## IVRSDP ablation and a matched branch-flow comparison, 11 December 2026
+
+This study supports the size discussion in the
+[IVRSDP tech note, Section 5](ivrsdp_method.md). It builds the same `IVRSDP`
+relaxation three ways on five reduced ENWL feeders: one PSD block of order
+``k`` over the reduced state (`decomposition=:dense`), the chordal
+decomposition without splitting high-degree Kirchhoff rows
+(`kcl_split_size=10^9`), and the default. In exact arithmetic the three have
+the same optimal value. It also runs `BranchFlowSDP` on the same networks; to
+build, that formulation needs the source to cover every terminal of its bus,
+so the grounded source neutral is added to the source with a zero phasor,
+which does not change the network.
+
+Each row is one Julia process (`examples/oa/run_ivrsdp_ablation.sh`), warmed
+up on the smallest feeder first, so peak memory (`Sys.maxrss`) belongs to that
+run; it includes the Julia process and its compiled code, about 1.9 GiB.
+Networks are prepared as in the panel of the tech note (base scenario, exact
+source-neutral ground). Clarabel uses `oa_solver_options(:clarabel)` with a
+900 s limit, which it checks only between iterations. Results are in
+`examples/results/ivrsdp_note_2026-12-10/ablation.jsonl`. Real sides are those
+of the real symmetric embedding (twice the Hermitian order).
+
+| Feeder | Formulation | Blocks | Largest real side | Sum of cubed sides | Variables | Equality rows | Build (s) | Solve (s) | Iterations | Status | Peak memory (GB) | Dual objective (W) |
+|:--|:--|--:|--:|--:|--:|--:|--:|--:|--:|:--|--:|--:|
+| 13_1 | one block | 1 | 118 | 1.64e+06 | 7,021 | 93 | 1.5 | 818.7 | 24 | `OPTIMAL` | 5.1 | 1,531.455 |
+| 13_1 | chordal, no split | 41 | 24 | 1.07e+05 | 3,941 | 1,217 | 0.6 | 0.9 | 17 | `ALMOST_OPTIMAL` | 1.9 | 1,531.329 |
+| 13_1 | default | 41 | 24 | 1.07e+05 | 3,941 | 1,217 | 0.6 | 1.0 | 17 | `ALMOST_OPTIMAL` | 1.9 | 1,531.329 |
+| 13_1 | BranchFlowSDP | 134 | 16 | 3.69e+05 | 14,766 | 4,644 | 0.4 | 4.3 | 46 | `ALMOST_OPTIMAL` | 1.9 | 1,531.425 |
+| 18_9 | one block | 1 | 128 | 2.10e+06 | 8,256 | 101 | 2.4 | 1,404.8 | 26 | `OPTIMAL` | 7.2 | -1,296.864 |
+| 18_9 | chordal, no split | 46 | 22 | 1.55e+05 | 5,270 | 1,743 | 0.9 | 1.6 | 18 | `ALMOST_OPTIMAL` | 2.0 | -1,296.980 |
+| 18_9 | default | 46 | 22 | 1.55e+05 | 5,270 | 1,743 | 0.9 | 1.6 | 18 | `ALMOST_OPTIMAL` | 2.0 | -1,296.980 |
+| 18_9 | BranchFlowSDP | 158 | 16 | 4.52e+05 | 17,929 | 5,690 | 0.5 | 2.6 | 21 | `ALMOST_OPTIMAL` | 2.0 | -1,296.933 |
+| 2_4 | one block (built only) | 1 | 290 | 2.44e+07 | 42,195 | 231 | 27.8 | – | – | `NOT_SOLVED` | 5.6 | – |
+| 2_4 | chordal, no split | 117 | 22 | 3.86e+05 | 13,480 | 4,606 | 2.0 | 4.2 | 20 | `ALMOST_OPTIMAL` | 2.6 | -13,116.080 |
+| 2_4 | default | 117 | 22 | 3.86e+05 | 13,480 | 4,606 | 2.1 | 3.9 | 20 | `ALMOST_OPTIMAL` | 2.6 | -13,116.080 |
+| 2_4 | BranchFlowSDP | 384 | 16 | 1.13e+06 | 44,424 | 14,170 | 1.7 | 9.3 | 29 | `ALMOST_OPTIMAL` | 2.2 | -13,116.001 |
+| 13_4 | one block (built only) | 1 | 436 | 8.29e+07 | 95,266 | 347 | 42.2 | – | – | `NOT_SOLVED` | 7.9 | – |
+| 13_4 | chordal, no split | – | – | – | – | – | – | – | – | killed by the OS | – | – |
+| 13_4 | default | 173 | 40 | 1.19e+06 | 29,553 | 10,898 | 2.7 | 32.2 | 25 | `ALMOST_OPTIMAL` | 3.2 | -23,582.131 |
+| 13_4 | BranchFlowSDP | 394 | 16 | 9.42e+05 | 38,863 | 11,740 | 1.3 | 8.4 | 32 | `ALMOST_OPTIMAL` | 2.2 | -23,581.691 |
+| 8_2 | one block (built only) | 1 | 762 | 4.42e+08 | 290,703 | 609 | 444.6 | – | – | `NOT_SOLVED` | 18.0 | – |
+| 8_2 | chordal, no split | 360 | 88 | 1.67e+07 | 132,698 | 57,812 | 11.2 | (51,320) | 27 | `ALMOST_OPTIMAL` | 27.2 | -44,126.430 |
+| 8_2 | default | 311 | 46 | 1.67e+06 | 45,638 | 16,084 | 6.9 | 47.0 | 23 | `ALMOST_OPTIMAL` | 5.3 | -44,131.095 |
+| 8_2 | BranchFlowSDP | 915 | 16 | 2.58e+06 | 102,488 | 32,332 | 6.4 | 29.9 | 39 | `ALMOST_OPTIMAL` | 3.0 | -44,131.108 |
+
+The one-block rung was solved only on the two smallest feeders; on the others
+it was built and measured, since one solve would take hours. On 13_4 the
+chordal run without Kirchhoff splitting was killed by the operating system.
+On 8_2 that run took 51,320 s of wall-clock time; the machine may have slept
+during it, so the figure is not a solve time. The dual objective is the
+solver's, not a safe bound; `BranchFlowSDP` records no magnitude box, so it
+has no safe bound.
+
+Three observations:
+
+- **The decomposition, not the elimination alone, makes the solve fast.** One
+  block of order ``k`` already removes most of the physical redundancy (on
+  8_2, ``k=381`` against ``n=4{,}734``), but it is still too large to solve
+  routinely. The chordal decomposition reduces the sum of cubed block sides by a
+  further factor of 14 to 265, growing with feeder size.
+- **Splitting high-degree Kirchhoff rows matters only where such buses
+  exist.** It changes nothing on 13_1, 18_9 and 2_4, and on 8_2 it reduces the
+  largest real block side from 88 to 46 and peak memory from 27.2 to 5.3 GiB.
+- **Against the branch-flow relaxation the result is mixed.** `IVRSDP` solved
+  faster on 13_1, 18_9 and 2_4, `BranchFlowSDP` on 13_4 and 8_2, where it also
+  used less memory. The branch-flow model has 1.3 to 3.7 times as many scalar
+  variables but blocks of real side at most 16. The dual objectives
+  differ by less than 0.5 W. One solver and five feeders do not support a
+  ranking of the two formulations.
+
 ## Reliability and scale ladder, 22 September 2026
 
 The completed ENWL panel extends the radial ladder to 96, 134, 178, 244, 302,

@@ -1,0 +1,169 @@
+{
+    "meta": {
+        "bench_imax_scale": "0.8",
+        "exact_grounds": false,
+        "bmopftools_revision": "b37658f841ee18a8274943e8c4ca5460e9807ff1",
+        "nlp_tol": "1e-10",
+        "bench_load_scale": "1",
+        "bench_q_pf": "0.9",
+        "bench_der_scale": "2"
+    },
+    "cases": [
+        {
+            "name": "network_13_Feeder_4.json",
+            "bmopftools": {
+                "solve_seconds": 0.494338,
+                "max_model_residual": 9.298117831235686e-16,
+                "variables": 3282,
+                "build_seconds": 6.537182375,
+                "status": "LOCALLY_SOLVED",
+                "source_W": -36482.43884033955,
+                "error_findings": [
+                ]
+            },
+            "buses": 178,
+            "changes": [
+                "remove source generator grid",
+                "stress: DER generator p_min/p_max x2.0",
+                "stress: i_max x0.8",
+                "reactive limits |q| <= p_max*tan(acos 0.9) on 44 generators (EN 50549-1, as BMOPFTools augment_case)"
+            ],
+            "gap_to_engine_percent": 0.005172088816795515,
+            "bound_below_engine": true,
+            "ivrnlp": {
+                "status": "LOCALLY_SOLVED",
+                "objective_W": -36482.43886980707
+            },
+            "ivrsdp": {
+                "safe_bound_W": -36484.325744478905,
+                "status": "ALMOST_OPTIMAL",
+                "error": null,
+                "seconds": 52.087729542
+            }
+        },
+        {
+            "name": "network_2_Feeder_4.json",
+            "bmopftools": {
+                "solve_seconds": 0.226006667,
+                "max_model_residual": 1.939163348126105e-16,
+                "variables": 4144,
+                "build_seconds": 0.071429791,
+                "status": "LOCALLY_SOLVED",
+                "source_W": -70742.79651605537,
+                "error_findings": [
+                ]
+            },
+            "buses": 241,
+            "changes": [
+                "remove source generator grid",
+                "stress: DER generator p_min/p_max x2.0",
+                "stress: i_max x0.8",
+                "reactive limits |q| <= p_max*tan(acos 0.9) on 29 generators (EN 50549-1, as BMOPFTools augment_case)"
+            ],
+            "gap_to_engine_percent": 0.00882973667237345,
+            "bound_below_engine": true,
+            "ivrnlp": {
+                "status": "LOCALLY_SOLVED",
+                "objective_W": -70742.796519043
+            },
+            "ivrsdp": {
+                "safe_bound_W": -70749.04291870241,
+                "status": "ALMOST_OPTIMAL",
+                "error": null,
+                "seconds": 23.856673209
+            }
+        },
+        {
+            "name": "Network_8_Feeder_2.json",
+            "bmopftools": {
+                "solve_seconds": 0.7436365,
+                "max_model_residual": 2.1394019368570216e-16,
+                "variables": 9368,
+                "build_seconds": 0.289429542,
+                "status": "LOCALLY_SOLVED",
+                "source_W": -213272.31393528613,
+                "error_findings": [
+                ]
+            },
+            "buses": 538,
+            "changes": [
+                "remove source generator grid",
+                "stress: DER generator p_min/p_max x2.0",
+                "stress: i_max x0.8",
+                "reactive limits |q| <= p_max*tan(acos 0.9) on 76 generators (EN 50549-1, as BMOPFTools augment_case)"
+            ],
+            "gap_to_engine_percent": 0.33146545823294843,
+            "bound_below_engine": true,
+            "ivrnlp": {
+                "status": "LOCALLY_SOLVED",
+                "objective_W": -213272.31422726283
+            },
+            "ivrsdp": {
+                "safe_bound_W": -213979.23798795574,
+                "status": "ALMOST_OPTIMAL",
+                "error": null,
+                "seconds": 190.807418375
+            }
+        },
+        {
+            "name": "lvtestcase/snapshots/lvtestcase_pmd_t500.dss",
+            "bmopftools": {
+                "solve_seconds": 0.064397625,
+                "max_model_residual": 2.220446049250313e-16,
+                "variables": 11236,
+                "build_seconds": 1.146070375,
+                "status": "LOCALLY_SOLVED",
+                "source_W": 22418.515508894405,
+                "error_findings": [
+                ]
+            },
+            "buses": 907,
+            "changes": [
+                "stress: DER generator p_min/p_max x2.0",
+                "stress: i_max x0.8"
+            ],
+            "gap_to_engine_percent": 0.000334874891270272,
+            "bound_below_engine": true,
+            "ivrnlp": {
+                "status": "LOCALLY_SOLVED",
+                "objective_W": 22418.515508893943
+            },
+            "ivrsdp": {
+                "safe_bound_W": 22418.44043491497,
+                "status": "ALMOST_OPTIMAL",
+                "error": null,
+                "seconds": 6.662878875
+            }
+        },
+        {
+            "name": "lvtestcase/snapshots/lvtestcase_pmd_t1000.dss",
+            "bmopftools": {
+                "solve_seconds": 0.063450584,
+                "max_model_residual": 2.220446049250313e-16,
+                "variables": 11236,
+                "build_seconds": 0.119825709,
+                "status": "LOCALLY_SOLVED",
+                "source_W": 48869.90783895909,
+                "error_findings": [
+                ]
+            },
+            "buses": 907,
+            "changes": [
+                "stress: DER generator p_min/p_max x2.0",
+                "stress: i_max x0.8"
+            ],
+            "gap_to_engine_percent": 0.00014461330901190995,
+            "bound_below_engine": true,
+            "ivrnlp": {
+                "status": "LOCALLY_SOLVED",
+                "objective_W": 48869.907838959094
+            },
+            "ivrsdp": {
+                "safe_bound_W": 48869.83716656825,
+                "status": "ALMOST_OPTIMAL",
+                "error": null,
+                "seconds": 5.644015709
+            }
+        }
+    ]
+}
