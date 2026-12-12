@@ -82,12 +82,13 @@ end
         end
         for policy in (:ignore,:bmopftools),lifting in (:off,:bounded_observations)
             _,r=_equipment_correspondence(net,p;transformer_nameplate=policy,lifting)
-            @test length(r.inactive_nameplates)==(policy==:ignore ? 1 : 0)
+            # A center tap also rates each LV half winding (s_rating/2).
+            @test length(r.inactive_nameplates)==(policy==:ignore ? (kind=="center_tap" ? 2 : 1) : 0)
             caps=filter(q->last(q.source_path)=="s_rating",r.equipment)
             @test isempty(caps)==(policy==:ignore)
             for q in caps
                 @test q.current_basis==(kind in ("delta_wye","wye_delta") ? :wye_phase_terminal : :series_coil)
-                @test q.divisor==(kind in ("delta_wye","wye_delta") ? 3 : 1)
+                @test q.divisor==(kind in ("delta_wye","wye_delta") ? 3 : kind=="center_tap" && q.side==:to ? 2 : 1)
             end
             for q in filter(q->q.family==:transformer && q.field=="i_max",r.equipment)
                 delta=(kind=="delta_wye" && q.side==:from)||(kind=="wye_delta" && q.side==:to)

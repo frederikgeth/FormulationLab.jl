@@ -157,6 +157,9 @@ function _expected(build)
                         (1:(kind=="open_delta_regulator" ? 2 : 1))
                     add((path...,"s_rating"),d["s_rating"],channels,:equipment_limit,:transformer,key;
                         side,divisor=three ? 3 : 1)
+                    # Each center-tap LV half winding carries s_rating/2.
+                    kind=="center_tap" && add((path...,"s_rating"),d["s_rating"],1:2,:equipment_limit,:transformer,key;
+                        side=:to,divisor=2)
                 end
             end
             regulator=kind in ("single_phase_autotransformer","open_delta_regulator")

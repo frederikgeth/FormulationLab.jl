@@ -217,7 +217,7 @@ function _ivrn_nameplate_limits!(net,e,policy)
         enforced=policy==:bmopftools
         if enforced
             push!(e.limits,(u,j,Dict("s_max"=>fill(per,length(u)))))
-            _sdp_record_limit!(e.limit_metadata,e.limits;label="transformer/$kind/$id",
+            _sdp_record_limit!(e.limit_metadata,e.limits;label="transformer/$kind/$id"*(half ? "/half_winding" : ""),
                 family=:transformer,id=key,side,channels,voltage_basis=:connection_coil,
                 current_basis=Symbol(current_basis),sources=Dict("s_max"=>_sdp_limit_source(
                     ("transformer",kind,id,"s_rating"),rating;

@@ -339,9 +339,10 @@ function result_dict(input::Union{AbstractDict,BMOPFInput,AbstractString,PowerIO
         get!(out["ground"],b,Dict{String,Any}())[t]=_result_ground(balance[(b,t)])
     end
     # `p_loss_dc` is the reference's DC-branch share of `p_loss`. FormulationLab
-    # models no DC conductors, so on a network without DC branches the share is
-    # exactly zero. A network that carries DC branches has a DC loss this result
-    # does not contain: report it as unavailable (NaN, listed below) rather than 0.
+    # models no DC conductors and its formulations refuse `dc_branch` tables, so
+    # the share is exactly zero. Should a network with DC branches ever reach
+    # this export, its DC loss is not in the result: report NaN (listed as
+    # unavailable below) rather than 0.
     pdc=isempty(get(net,"dc_branch",Dict())) ? 0.0 : NaN
     out["losses"]=Dict("p_loss"=>totalp,"q_loss"=>totalq,"p_loss_dc"=>pdc)
     native=hasproperty(r,:relaxed_powers) ? r.relaxed_powers : hasproperty(r,:powers) ? r.powers : Dict()
