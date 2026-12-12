@@ -21,7 +21,7 @@ restored = read_result("result.json")
 ## Compatibility contract
 
 The reference is BMOPFTools revision
-`39523e8a5cc5543e0f644ab2d135dd43ef4d8c01`, specifically its result extractor,
+`ffac4ae27512839f1e7d3519e34f73c9ded954c2`, specifically its result extractor,
 result documentation and JSON I/O. BMOPFTools is an optional integration-test
 dependency, not a FormulationLab runtime dependency. The top-level dictionary
 and the following shared static-AC fields follow its names and conventions:
@@ -41,7 +41,7 @@ and the following shared static-AC fields follow its names and conventions:
 | `ground[bus][terminal]` | `cg_r`, `cg_i`, `cgm`; identifiable ideal-ground reaction, positive into the bus |
 | `line/transformer[id][ground]` | `cg_r`, `cg_i`, `cgm`; device net current into earth |
 | `line/transformer[id][loss]` | `p_loss`, `q_loss`, `s_through`; sum of terminal powers and throughput scale |
-| `losses` | `p_loss`, `q_loss` summed over lines and transformers, as in the reference |
+| `losses` | `p_loss`, `q_loss` summed over lines and transformers, as in the reference; `p_loss_dc` [W], the DC-branch share of `p_loss`, is 0 because FormulationLab models no DC conductors, and NaN (listed as unavailable) when the network has DC branches |
 | `initialisation[bus][terminal]` | `vr_init`, `vi_init`, `vm_init`, `va_init`; physical starts when available |
 
 Top-level `termination_status`, `primal_status`, `result_count`, `feasible`,

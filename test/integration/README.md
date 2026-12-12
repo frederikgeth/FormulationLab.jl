@@ -70,8 +70,9 @@ julia --project=test/integration --startup-file=no test/integration/ivr_nwinding
 
 The limits panel asserts single/three-phase all-wye scalar-cap agreement. The
 connections panel retains mixed wye/delta outcomes under two stopping policies.
-The equality and excitation panels retain both the original reference fixed-Q
-inequalities and an exact equality intervention on a private model. The non-star
+The equality and excitation panels compare the reference's native fixed-Q
+equality rows (BMOPFTools #490) with a private split of each into the zero-width
+inequality pair earlier reference revisions stamped. The non-star
 panel adds four windings, pair leakage, excitation and bound perturbations.
 The reference checkout is not modified by the intervention.
 

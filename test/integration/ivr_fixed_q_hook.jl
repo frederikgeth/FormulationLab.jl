@@ -1,27 +1,46 @@
 # Diagnostic only: mutate a privately built BMOPFTools model, never its source
-# network or checkout. Fixed-Q inequalities remain the unmodified control.
-function _fixed_q_equalities!(ctx)
-    replaced=0
-    for lower in collect(BMOPFTools.opf_object_keys(ctx;kind=:constraint))
-        lower.family==:generator_q_lower || continue
-        upper=BMOPFTools.OpfModelKey(:constraint,:generator_q_upper,lower.index)
-        haskey(ctx.objects,upper) || continue
-        lo=BMOPFTools.opf_object(ctx,lower);hi=BMOPFTools.opf_object(ctx,upper)
-        a=JuMP.constraint_object(lo);b=JuMP.constraint_object(hi)
-        a.set isa JuMP.MOI.GreaterThan && b.set isa JuMP.MOI.LessThan || continue
-        a.set.lower==b.set.upper || continue
-        JuMP.isequal_canonical(a.func,b.func) || error("Coincident Q limits have different functions")
+# network or checkout.
+#
+# Since BMOPFTools 602992e29 (#490) a generator whose static q_min equals q_max
+# is stamped natively as one `:generator_q_equality` row. That native row is now
+# the reference for the exact equality representation. The original zero-width
+# pair of inequalities, which earlier reference revisions stamped, is retained as
+# the control by splitting each native equality back into a pair.
+
+"Number of native fixed-Q equality rows in a built reference model."
+_native_fixed_q_equalities(ctx)=count(k->k.family==:generator_q_equality,
+    BMOPFTools.opf_object_keys(ctx;kind=:constraint))
+
+"Reference keys of the Q-limit rows the diagnostic multiplier summaries read."
+const _FIXED_Q_FAMILIES=(:generator_q_lower,:generator_q_upper,:generator_q_equality,
+    :diagnostic_generator_q_lower,:diagnostic_generator_q_upper)
+
+"""
+Replace each native `:generator_q_equality` row by the zero-width pair
+`f >= q, f <= q` and return the number of rows split. The pair is registered
+under `:diagnostic_generator_q_lower/_upper`, so it is never mistaken for the
+reference's own rows. Ranged limits and parameter-bound rows are left alone.
+"""
+function _fixed_q_pairs!(ctx)
+    split=0
+    for key in collect(BMOPFTools.opf_object_keys(ctx;kind=:constraint))
+        key.family==:generator_q_equality || continue
         # This experiment supports static constraints only. Do not invalidate a
-        # parameter binding or pretend the equality retains inequality duals.
-        any(haskey(ctx.parameter_bindings,k) for k in (lower,upper)) &&
+        # parameter binding or pretend the pair retains the equality dual.
+        haskey(ctx.parameter_bindings,key) &&
             error("Diagnostic fixed-Q hook does not support parameter-bound limits")
-        equality=JuMP.add_constraint(ctx.model,JuMP.ScalarConstraint(a.func,JuMP.MOI.EqualTo(a.set.lower)))
-        JuMP.delete(ctx.model,lo);JuMP.delete(ctx.model,hi)
+        ref=BMOPFTools.opf_object(ctx,key);c=JuMP.constraint_object(ref)
+        c.set isa JuMP.MOI.EqualTo || error("Native fixed-Q row is not an equality")
+        q=c.set.value
+        lo=JuMP.add_constraint(ctx.model,JuMP.ScalarConstraint(c.func,JuMP.MOI.GreaterThan(q)))
+        hi=JuMP.add_constraint(ctx.model,JuMP.ScalarConstraint(c.func,JuMP.MOI.LessThan(q)))
+        JuMP.delete(ctx.model,ref)
         # Registry removal currently needs the context dictionary; this hook is
         # version-pinned integration infrastructure, not a public compiler API.
-        delete!(ctx.objects,lower);delete!(ctx.objects,upper)
-        BMOPFTools.register_opf_constraint!(ctx,:diagnostic_generator_q_fixed,lower.index,equality)
-        replaced+=1
+        delete!(ctx.objects,key)
+        BMOPFTools.register_opf_constraint!(ctx,:diagnostic_generator_q_lower,key.index,lo)
+        BMOPFTools.register_opf_constraint!(ctx,:diagnostic_generator_q_upper,key.index,hi)
+        split+=1
     end
-    replaced
+    split
 end

@@ -1,4 +1,6 @@
-# Adapted from BMOPFTools.jl src/network/simplify.jl, revision ddd588f7143ae218142e4176e8086199179722c3.
+# Adapted from BMOPFTools.jl src/network/simplify.jl, revision ddd588f7143ae218142e4176e8086199179722c3;
+# outputs re-audited against revision ffac4ae27 (declared terminal roles from 1cfa5d03e ported;
+# the later pass refactors 9cffee6cf, d10a4ac2a and 6923c70c5 keep walk order, mutations and log).
 # Copyright 2026 Frederik Geth @ The University of Queensland.
 # BSD-3-Clause terms: see THIRD_PARTY_BMOPFTOOLS_LICENSE.md at repository root.
 module _BMOPFReduction
@@ -606,7 +608,32 @@ function _remove_open_switches!(net)
     end
 end
 
+# Neutral terminal of a bus under the case's terminal roles (upstream #511,
+# BMOPFTools 1cfa5d03e). An explicit string `neutral_terminal` wins. When the
+# case declares `terminal_conventions`, the declaration is authoritative: the
+# neutral is the terminal carrying a declared neutral label, or none, so a
+# conductor declared a phase is never a neutral because of its name. Otherwise
+# the `n`/`N` naming convention applies. Upstream stamps the resolved value onto
+# each bus as a derived in-memory field (stripped by `write_bmopf`); this port
+# resolves it in place and leaves the bus records unchanged.
+function _declared_neutral_labels(net)
+    tc = get(net, "terminal_conventions", nothing)
+    tc isa AbstractDict || return nothing
+    labels = get(tc, "neutral", String[])
+    labels isa AbstractVector && all(x -> x isa AbstractString, labels) || return nothing
+    Set{String}(String.(labels))
+end
+function _bus_neutral_terminal(bus, labels)
+    nt = get(bus, "neutral_terminal", nothing)
+    nt isa AbstractString && return String(nt)
+    tn = String.(get(bus, "terminal_names", String[]))
+    labels === nothing || return (i = findfirst(in(labels), tn); i === nothing ? nothing : tn[i])
+    haskey(bus, "neutral_terminal") && return nothing
+    _neutral_terminal(tn)
+end
+
 function _collapse_closed_switches!(net)
+    neutral_labels = _declared_neutral_labels(net)
     changed = true
     while changed
         changed = false
@@ -677,8 +704,7 @@ function _collapse_closed_switches!(net)
             # differently.
             _phases(bus) = begin
                 tn = String.(get(bus, "terminal_names", String[]))
-                nt = get(bus, "neutral_terminal", nothing)
-                nt === nothing && (nt = _neutral_terminal(tn))
+                nt = _bus_neutral_terminal(bus, neutral_labels)
                 [t for t in tn if t != nt]
             end
             ph_f = _phases(bus_f)

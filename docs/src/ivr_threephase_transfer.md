@@ -12,7 +12,8 @@ solver-admission preflight**, not a timing comparison.
 
 Use `IVRNLP(transformer_nameplate=:bmopftools)` when preserving the inspected
 reference's ordinary-transformer nameplate caps. Single-phase and center-tap
-units rate the from coil; Yd/Dy units rate each wye phase at one third of the
+units rate the from coil, and each center-tap LV half winding carries half the
+rating; Yd/Dy units rate each wye phase at one third of the
 bank VA; regulators rate each from-side through coil at the undivided rating.
 The [complete contract](ivr_nlp.md#Explicit-transformer-nameplate-policy)
 distinguishes series current from wye phase-terminal current, documents missing

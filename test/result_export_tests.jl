@@ -27,6 +27,13 @@ _export_at(d,path)=foldl((x,k)->x isa AbstractVector ? x[parse(Int,k)] : x[k],pa
             @test d["line"]["l1"]["a"]["cr_fr"] ≈ real(r.current_candidate[(:line_from,"l1")][1])
             @test d["load"]["d3"]["a"]["pd"] ≈ net["load"]["d3"]["p_nom"][1] atol=1e-5
             @test d["losses"]["p_loss"] ≈ sum(real(sum(r.powers[(:line_from,id)])+sum(r.powers[(:line_to,id)])) for id in keys(net["line"])) atol=1e-8
+            @test d["losses"]["p_loss_dc"]===0.0
+            if specialization===:off && elimination===:off
+                # A DC branch FormulationLab does not model makes the DC loss share unavailable, not 0.
+                dc=result_dict(merge(net,Dict("dc_branch"=>Dict("x"=>Dict{String,Any}()))),r)
+                @test isnan(dc["losses"]["p_loss_dc"])
+                @test any(e->e["path"]==["losses","p_loss_dc"],dc["_formulationlab"]["unavailable"])
+            end
             if m!=3
                 @test isnan(d["ground"]["b0"]["n"]["cgm"])
                 @test isnan(d["_formulationlab"]["devices"]["voltage_source"]["source"]["terminal_current"][end]["cm"])

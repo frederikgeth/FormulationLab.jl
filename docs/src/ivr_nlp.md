@@ -734,9 +734,13 @@ ordinary-transformer rating and whether it is enforced.
 | Transformer | Rated voltage/current | Per-channel limit |
 |---|---|---|
 | Single phase, center tap | From-side coil voltage and series current | `s_rating` |
+| Center tap, each LV half winding | To-side coil voltage and series current | `s_rating / 2` |
 | Delta/wye, wye/delta | Wye phase-neutral voltage and total phase-terminal current | `s_rating / 3` |
 | Single-phase autotransformer, open-delta regulator | From-side through-coil voltage and series current | `s_rating` per regulator |
 
+The center-tap half-winding cap follows IEEE C57.12.00-2021 Table 7 and
+BMOPFTools from revision `ffac4ae27`; before 13 December 2026 only the HV coil
+was capped, so a leg loaded beyond half the nameplate was accepted.
 No aggregate three-phase norm or nominal-voltage current approximation replaces
 these products. Wye phase current includes excitation; regulator bond/ground
 currents are not substituted for the through-coil current. Missing ratings add

@@ -538,7 +538,9 @@ function _l3f_build_model(net, topology, reference, report, optimizer, options;
             if edge.subtype == "center_tap"
                 # The two child channels are the two physical LV legs. Their
                 # lossless parent map is the single aggregate primary power.
-                # BMOPFTools applies the scalar nameplate to that whole HV coil.
+                # BMOPFTools applies the scalar nameplate to that whole HV coil
+                # and s_rating/2 to each LV half winding (IEEE C57.12.00-2021
+                # Table 7; BMOPFTools ffac4ae27).
                 parent_p, parent_q = only(parent_power)
                 _l3f_add_power_circle!(model, constraints,
                     :transformer_apparent_power,
@@ -555,6 +557,11 @@ function _l3f_build_model(net, topology, reference, report, optimizer, options;
                     child_ep, child_eq = _l3f_total_endpoint_power(
                         child_p[phi], child_q[phi], -1.0,
                         JuMP.AffExpr(0.0), JuMP.AffExpr(0.0))
+                    half = get(transformer, "s_rating", nothing)
+                    _l3f_add_power_circle!(model, constraints,
+                        :transformer_apparent_power,
+                        (edge.subtype, edge.id, "to", phi), child_ep, child_eq,
+                        half === nothing ? nothing : Float64(half) / 2)
                     _l3f_add_current_cone!(model, constraints, :transformer_current,
                         (edge.subtype, edge.id, "to", phi), child_ep, child_eq,
                         w[(to_bus, to_tm[phi])],

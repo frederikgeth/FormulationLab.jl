@@ -45,9 +45,11 @@ variable bounds, handled by Ipopt's fixed-variable treatment. Its other dispatch
 families already emit an equality when their declared lower and upper powers
 coincide. No native production equation or default is changed by this study.
 
-The optional `ivr_fixed_q_hook.jl` acts on a privately built reference model. It
-requires identical constraint functions and exactly equal bound values, removes
-both inequalities, and registers a new equality with its own semantic key.
+The optional `ivr_fixed_q_hook.jl` acts on a privately built reference model. At
+the revision of this study it required identical constraint functions and exactly
+equal bound values, removed both inequalities, and registered a new equality with
+its own semantic key. The reference now emits the equality itself; see the
+[reference update](@ref nwinding-fixed-q-reference-update) for the inverted hook.
 It refuses parameter-bound replacements. Removing obsolete keys uses the
 reference context dictionary, so this is version-pinned diagnostic infrastructure,
 not a general extension API for mutable models. Tests cover zero and nonzero
@@ -171,6 +173,44 @@ not an all-rows-passed claim. The dependency remains BMOPFTools revision
 `a8b52e069bfd4a7a57434c91bc0470ac03cfdd55`. Inputs, source hashes, outputs,
 initial writer/audit failures and their corrections are retained outside Git in
 `NWINDING_EQUALITIES_20261006`.
+
+## [Reference update — 13 December 2026](@id nwinding-fixed-q-reference-update)
+
+BMOPFTools revision `602992e29` (#490) stamps a generator whose static
+`q_min` equals `q_max` as one `:generator_q_equality` row. The reference's own
+model is therefore the equality treatment above. The diagnostic hook is inverted
+to keep the comparison: the `:pairs` representation now splits each native
+equality into the zero-width pair ``q(x)\geq q_0``, ``q(x)\leq q_0``,
+registered under `:diagnostic_generator_q_lower/_upper`. The `:equality`
+representation is the unmodified reference model. Reports record
+`split_equalities` in place of `replaced_pairs`. Before this change the panel
+expected three replaceable pairs, found none, and every equality row failed its
+assertion. That was an expected consequence of the reference change, not a
+FormulationLab regression.
+
+Rerun against BMOPFTools `ffac4ae27`, with the same cases and settings:
+
+| Physical panel | Q representation | Stopping | Strict reference solves | Fully admitted reference cases |
+|:--|:--|:--|--:|--:|
+| Zero excitation | Split pair | Baseline | 40/40 | 38/40 |
+| Zero excitation | Split pair | Absolute | 14/40 | 14/40 |
+| Zero excitation | Native equality | Baseline | 40/40 | 40/40 |
+| Zero excitation | Native equality | Absolute | 40/40 | 40/40 |
+| Explicit excitation | Split pair | Baseline | 57/60 | 57/60 |
+| Explicit excitation | Split pair | Absolute | 24/60 | 24/60 |
+| Explicit excitation | Native equality | Baseline | 60/60 | 60/60 |
+| Explicit excitation | Native equality | Absolute | 60/60 | 60/60 |
+
+The equality rows reproduce the October results: every case is admitted, and
+the largest Q multipliers are about ``2.28\times10^{-8}`` without excitation and
+3.00 with excitation, in model units. The split-pair counts differ from the
+October inequality control (19/40, 55/60 and 32/60 become 14/40, 57/60 and
+24/60). The pair is now appended to the model after it is built, not stamped in
+place, and the reference itself has changed in the meantime, so the two
+controls are not the same Ipopt problem. Both show the same mechanism: the
+largest pair multipliers reach about ``1.2\times10^{14}`` and
+``6.1\times10^{15}``, and absolute stopping fails mainly with `SLOW_PROGRESS` and
+`ALMOST_LOCALLY_SOLVED`.
 
 Subsequent work adds [four-winding non-star comparisons](ivr_nwinding_nonstar.md),
 [multiwinding-current elimination](ivr_nwinding_elimination.md), and
