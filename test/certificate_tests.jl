@@ -251,3 +251,28 @@ end
     @test_throws ArgumentError safe_bound_portfolio(net,Clarabel.Optimizer;s_base=1e3,objective=:source_import,
         sdp_options=(ibr_delta_dispatch=:coil,))
 end
+
+@testset "Portfolio applies its own objective and s_base to every method" begin
+    net=_cert_delta_generator_case()
+    for (key,opts) in ((:sdp_options,(objective=:source_import,)),(:oa_options,(objective=:source_import,)),
+                       (:sdp_options,(s_base=1.0,)),(:oa_options,(s_base=1.0,)))
+        @test_throws ArgumentError safe_bound_portfolio(net,Clarabel.Optimizer;s_base=1e4,objective=:cost,
+            NamedTuple{(key,)}((opts,))...)
+    end
+end
+
+@testset "LinDist3Flow delta generators export their coil values" begin
+    # PR #24 review: an L3F result records no convention and must keep the
+    # exporter's coil reading of delta generators.
+    net=_cert_delta_generator_case()
+    net["load"]=Dict("d"=>Dict{String,Any}("bus"=>"gen","terminal_map"=>["a","b","c"],"configuration"=>"WYE",
+        "model"=>"constant_power","p_nom"=>fill(2000.0,3),"q_nom"=>fill(500.0,3)))
+    g=net["generator"]["pv"];g["p_min"]=fill(5000.0,3);g["p_max"]=fill(5000.0,3);g["q_min"]=zeros(3);g["q_max"]=zeros(3)
+    delete!(g,"i_max");delete!(net["linecode"]["lc"],"i_max")   # 5 kW per coil exceeds the fixture ratings
+    r=solve_opf(net,LinDist3Flow(objective=:source_import))
+    @test r.solve.optimal
+    @test r.generators["pv"]["pg"] ≈ fill(5000.0,3) rtol=1e-6
+    exported=result_dict(net,r)["generator"]["pv"]
+    @test sort([x["pg"] for x in values(exported)]) ≈ fill(5000.0,3) rtol=1e-6
+    @test all(isfinite(x["qg"]) && isfinite(x["crg"]) && isfinite(x["cig"]) for x in values(exported))
+end
