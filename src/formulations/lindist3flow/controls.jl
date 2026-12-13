@@ -163,7 +163,7 @@ function _l3f_lower_restricted_controls!(findings, net)
         try
             supported = Set(("bus", "terminal_map", "topology", "prime_mover",
                 "s_max", "i_max", "p_avail", "p_min", "p_max", "q_min", "q_max",
-                "cost", "control_profile", "dc_link_coupled", "p_dc_min", "p_dc_max",
+                "cost", "energy_cost_rate", "control_profile", "dc_link_coupled", "p_dc_min", "p_dc_max",
                 "aggregate_p_min", "aggregate_p_max", "aggregate_q_min",
                 "aggregate_q_max", "aggregate_s_max", "v_target", "fixed_pf",
                 "grid_forming"))
@@ -215,8 +215,9 @@ function _l3f_lower_restricted_controls!(findings, net)
             all(x -> isfinite(x) && x > 0, svals) || throw(ArgumentError(
                 "s_max entries must be positive and finite"))
             gen["s_max"] = svals
-            gen["cost"] = haskey(raw, "cost") ?
-                [_l3f_control_value(raw["cost"], k, nch, "cost") for k in 1:nch] :
+            price = _bmopf_price(raw, "ibr/$iid")
+            gen["cost"] = price !== nothing ?
+                [_l3f_control_value(price, k, nch, "cost") for k in 1:nch] :
                 zeros(nch)
             for (field, fallback) in (("p_min", -svals), ("p_max", svals),
                                       ("q_min", -svals), ("q_max", svals))

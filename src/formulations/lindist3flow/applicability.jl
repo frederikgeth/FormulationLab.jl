@@ -794,7 +794,7 @@ function _l3f_validate_objective!(findings, net, options::L3FOptions)
     for (family, symbol) in (("generator", :generator), ("voltage_source", :voltage_source))
         for (id, component) in get(net, family, Dict())
             component isa AbstractDict || continue
-            cost = get(component, "cost", nothing)
+            cost = _bmopf_price(component, "$family/$id")
             if cost === nothing
                 (family == "voltage_source" || _l3f_is_dispatchable(component)) &&
                     _l3f_warning!(findings, "W.L3F.COST_MISSING", symbol, id,

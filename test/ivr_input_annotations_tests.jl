@@ -18,8 +18,10 @@ isdefined(@__MODULE__,:_sdp_tx_case) || include("sdp_transformer_fixtures.jl")
             b["v_declared"]=400.;b["latitude"]=-27.5;b["longitude"]=153.
         end
         original=deepcopy(annotated)
-        # Both raw dictionaries and the PowerIO source-preserving boundary.
-        for input in (annotated,read_bmopf(JSON3.write(annotated)))
+        # PowerIO 0.12 rewrites a draft document as BMOPF 0.2.0 and drops these
+        # non-schema annotations; read_bmopf refuses rather than lose them.
+        @test_throws ArgumentError read_bmopf(JSON3.write(annotated))
+        for input in (annotated,)
             build=build_opf(input,IVRNLP())
             @test build.network==annotated
             @test build.electrical.vb==baseline.electrical.vb
@@ -60,6 +62,9 @@ end
     for kind in ("single_phase","center_tap","delta_wye","wye_delta"),bounded in (false,true)
         net=_sdp_tx_case(kind;tap=1.04)
         tx=net["transformer"][kind]["tx"]
+        # PowerIO 0.12 refers series impedances to the rating and drops them
+        # without one; a nonbinding rating keeps them through read_bmopf.
+        tx["s_rating"]=1e9
         if bounded
             delete!(tx,"tap");tx["tap_min"]=tx["tap_max"]=1.04
         end

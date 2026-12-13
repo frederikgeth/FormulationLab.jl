@@ -86,7 +86,7 @@ function _l3f_scale_network(physical, sb)
             _scale_fields!(item, ("p_nom", "q_nom", "p_min", "p_max", "q_min", "q_max", "s_max"), sb)
             _scale_fields!(item, ("v_nom", "v_magnitude"), bases.v_base[b])
             _scale_fields!(item, ("i_max",), bases.i_base[b])
-            _scale_fields!(item, ("cost",), inv(sb))
+            _scale_fields!(item, ("cost", "energy_cost_rate"), inv(sb))
         end
     end
     # Specialize each used linecode by voltage base; preserve existing ids at

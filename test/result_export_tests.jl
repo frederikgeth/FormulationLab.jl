@@ -79,10 +79,18 @@ end
     @test _export_paths(d)==_export_paths(before)
     io=IOBuffer();write_result(d,io);seekstart(io);@test isequal(read_result(io),d)
     n=_l3f_case()
+    n["line"]["line"]["length"]=1.0  # PowerIO 0.12 needs a stated length
     r=solve_opf(n,LinDist3Flow();optimizer=Clarabel.Optimizer,solver_options=(verbose=false,))
     d=result_dict(r)
-    @test isequal(result_dict(JSON3.write(n),r),d)
-    @test isequal(result_dict(read_bmopf(JSON3.write(n)),r),d)
+    # read_bmopf rewrites a draft document through PowerIO 0.12, so its network
+    # is not the dictionary r was solved from; export pairs a result with the
+    # input it was solved from.
+    @test_throws ArgumentError result_dict(JSON3.write(n),r)
+    p=read_bmopf(JSON3.write(n))
+    rp=solve_opf(p,LinDist3Flow();optimizer=Clarabel.Optimizer,solver_options=(verbose=false,))
+    @test isequal(result_dict(p,rp),result_dict(rp))
+    @test isequal(result_dict(JSON3.write(n),rp),result_dict(rp))
+    @test rp.objective ≈ r.objective rtol=1e-8
     @test d["_formulationlab"]["state_kind"]=="fixed_angle_estimate"
     @test haskey(d["_formulationlab"],"native_model")
     @test !d["_formulationlab"]["initialisation_available"]
