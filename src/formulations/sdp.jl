@@ -146,6 +146,7 @@ function _sdp_check(net)
         subtype in (_SDP_TRANSFORMERS...,"n_winding") || _sdp_refuse("transformer/$subtype is not implemented")
         for (id,d) in table
             subtype=="n_winding" ? _sdp_nwinding_plan(net,id,d) : _sdp_transformer_plan(subtype,d,"transformer/$subtype/$id")
+            _sdp_check_regulator_coil(net,subtype,d,"transformer/$subtype/$id")
         end
     end
     !isempty(get(net,"voltage_source",Dict())) || _sdp_refuse("at least one voltage source is required")

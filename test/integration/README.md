@@ -6,6 +6,16 @@ fields against the local BMOPFTools checkout in per unit. It also checks that
 both implementations reject a supplied zero rating. The exact-IVR run explicitly
 uses `transformer_nameplate=:bmopftools`; the default native policy is retained.
 
+`julia --project=test/integration test/integration/coil_polarity_reference.jl /tmp/coil-polarity.json`
+compares forward and polarity-reversed two-terminal coils (`["n","p"]`, dotted
+at the neutral) with BMOPFTools in per unit: `single_phase` with no grounding
+and with two finite `r/x_neutral_to` impedances, a single-phase `n_winding` with a reversed
+second winding, and a reversed `single_phase_autotransformer`, which both
+packages refuse. It needs BMOPFTools `682248582` or later. Ideal grounding is
+not compared: BMOPFTools reads `r_neutral = x_neutral = 0` as no grounding
+branch, while FormulationLab reads an explicit zero as a solid ground (see
+`docs/src/sdp_static.md`). The unit tests cover the ideal case on their own.
+
 The experimental native exact IVR comparison uses the same optional environment:
 
 ```sh

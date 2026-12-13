@@ -64,7 +64,11 @@ z_n=0:\quad v_n=0,\quad i_n\ \text{free}.
 **Absent fields add no branch; explicitly zero fields mean solid grounding.**
 The winding must identify an actual neutral. Its role comes from
 `terminal_conventions.neutral`, then `bus.neutral_terminal`, then the conventional
-name `n`. A delta winding cannot acquire a neutral merely by supplying grounding
+name `n`. For `single_phase`, `single_phase_autotransformer` and `n_winding`
+sides, the branch is stamped at the coil's return terminal: the second terminal
+of a two-terminal map, and the neutral otherwise. For a polarity-reversed coil
+`["n","a"]` that is the phase terminal `a`, which is where OpenDSS puts `rneut`
+for `bus.4.1` and where BMOPFTools grounds it. Other subtypes ground the neutral. A delta winding cannot acquire a neutral merely by supplying grounding
 fields. Ground-branch currents enter physical terminal KCL and transformer
 terminal-current results.
 

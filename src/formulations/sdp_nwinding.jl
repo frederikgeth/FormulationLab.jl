@@ -14,7 +14,11 @@ function _sdp_nwinding_plan(net,id,d;neutral_map=nothing)
         neutral_map===nothing && (neutral_map=_kr_neutral_map(net))
         nt=get(neutral_map,w["bus"],nothing)
         nc=cfg=="SINGLE_PHASE" ? 1 : cfg=="DELTA" ? 3 : count(!=(nt),tm)
-        D=_sdp_connection(net,w["bus"],tm,cfg,nc;roll=get(w,"delta_roll",1),neutral=nt)
+        # A two-terminal WYE winding is one coil oriented by terminal order, so
+        # ["n","a"] reads V_n-V_a (BMOPFTools 682248582). Loads and generators
+        # share _sdp_connection and keep phase minus neutral, so it is set here.
+        D=cfg=="WYE" && _sdp_reversed_coil(tm,nt) ? [1.0 -1.0] :
+            _sdp_connection(net,w["bus"],tm,cfg,nc;roll=get(w,"delta_roll",1),neutral=nt)
         push!(Ds,D);push!(volts,v);push!(rs,r);push!(taps,only(_sdp_fixed_tap(w,true,1,label)))
     end
     all(D->size(D,1)==size(first(Ds),1),Ds) || _sdp_refuse("$label unequal coil counts")
@@ -64,7 +68,7 @@ function _sdp_stamp_nwinding!(net,newvar,terminal_rows,matrows,inject,equations,
             end
             currents=matrows(transpose(p.Ds[k]),cf)
             neutral=get(neutral_map,w["bus"],nothing)
-            ground=_sdp_ground!(w,"r_neutral","x_neutral",findfirst(==(neutral),w["terminal_map"]),v[k],newvar,equations,zb;equation_metadata,label="transformer/n_winding/$id/ground/$k")
+            ground=_sdp_ground!(w,"r_neutral","x_neutral",_sdp_coil_return_index(w["terminal_map"],neutral),v[k],newvar,equations,zb;equation_metadata,label="transformer/n_winding/$id/ground/$k")
             for t in eachindex(currents);_sdp_add!(currents[t],ground[t]);end
             inject(w["bus"],w["terminal_map"],currents)
             key="n_winding/$id/$k"

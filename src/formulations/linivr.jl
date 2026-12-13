@@ -168,13 +168,17 @@ function _linivr_loss_expression(net,e,z;require_passive=false)
     end
     line_shunt_loss=copy(loss)
     channels=Dict((f,id)=>(v,i) for (f,id,v,i,_) in e.devices)
-    function grounding_loss(d,rkey,xkey,bus,tm)
+    function grounding_loss(d,rkey,xkey,bus,tm;coil_return=false)
         haskey(d,rkey) || haskey(d,xkey) || return
         impedance=complex(get(d,rkey,0.),get(d,xkey,0.))
         iszero(impedance) && return
         neutral=get(_kr_neutral_map(net),bus,nothing)
         neutral===nothing && return # the electrical assembler validates it
-        add_loss(e.terminal_rows(bus,[neutral]),reshape([inv(impedance)],1,1),e.vb^2)
+        # Single-phase and n-winding coils ground their return terminal, the
+        # phase end of a reversed ["n","a"] coil, as the assembler stamps it.
+        k=coil_return ? _sdp_coil_return_index(tm,neutral) : findfirst(==(neutral),tm)
+        k===nothing && return
+        add_loss(e.terminal_rows(bus,[tm[k]]),reshape([inv(impedance)],1,1),e.vb^2)
     end
     for (kind,table) in get(net,"transformer",Dict()),(id,d) in table
         if kind=="n_winding"
@@ -186,14 +190,15 @@ function _linivr_loss_expression(net,e,z;require_passive=false)
                 resistance=get(w,"r_winding",0.)*(p.turns[k]/nominal)^2
                 add_loss(j,Diagonal(fill(resistance,length(j))),e.ib^2)
                 k==p.shunt && add_loss(u,Diagonal(fill(p.y,length(u))),e.vb^2)
-                grounding_loss(w,"r_neutral","x_neutral",w["bus"],w["terminal_map"])
+                grounding_loss(w,"r_neutral","x_neutral",w["bus"],w["terminal_map"];coil_return=true)
             end
         else
             p=_sdp_transformer_plan(kind,d,"transformer/$kind/$id")
             for (side,Z,Y) in ((:from,p.Zf,p.Yf),(:to,p.Zt,p.Yt))
                 u,j=channels[(Symbol("transformer_coil_",side),"$kind/$id")]
                 add_loss(j,Diagonal(Z),e.ib^2);add_loss(u,Diagonal(Y),e.vb^2)
-                grounding_loss(d,"r_neutral_$side","x_neutral_$side",d["bus_$side"],d["terminal_map_$side"])
+                grounding_loss(d,"r_neutral_$side","x_neutral_$side",d["bus_$side"],d["terminal_map_$side"];
+                    coil_return=kind in ("single_phase","single_phase_autotransformer"))
             end
         end
     end
