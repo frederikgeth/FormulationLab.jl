@@ -50,6 +50,40 @@ function _sdp_connection(net,bus,tm,cfg,n;roll=1,neutral=get(_kr_neutral_map(net
     _l3f_connection_incidence(cfg,length(tm),n)
 end
 
+# Two-terminal transformer coils are oriented by terminal order, as in
+# BMOPFTools since 682248582: the coil runs from the first terminal to the
+# second, so ["n","a"] is a polarity-reversed coil dotted at the neutral, as
+# OpenDSS reads `bus.4.1`. Loads and generators keep the phase-minus-neutral
+# reading of `_sdp_connection`; only transformer windings use these helpers.
+_sdp_reversed_coil(tm,neutral)=neutral!==nothing && length(tm)==2 && tm[1]==neutral && tm[2]!=neutral
+
+# Position of a winding's return terminal, where r/x_neutral grounds it: the
+# second terminal of a two-terminal map that holds the bus neutral (the phase
+# end of a reversed coil, where OpenDSS puts `rneut`), the neutral otherwise.
+function _sdp_coil_return_index(tm,neutral)
+    ni=neutral===nothing ? nothing : findfirst(==(neutral),tm)
+    ni!==nothing && length(tm)==2 ? 2 : ni
+end
+
+# A single-phase regulator's series and common windings share the coil's
+# return terminal, which the model bonds across the unit. A reversed coil puts
+# the neutral at the dotted end, so it has no regulator reading; BMOPFTools
+# refuses it in the Ybus primitive and the OPF alike (e36e39dea).
+function _sdp_check_regulator_coil(subtype,d,label,neutral_from,neutral_to)
+    subtype=="single_phase_autotransformer" || return nothing
+    for (side,nt) in (("from",neutral_from),("to",neutral_to))
+        tm=get(d,"terminal_map_$side",String[])
+        _sdp_reversed_coil(tm,nt) && _sdp_refuse("$label $side coil $(collect(tm)) is dotted at the neutral '$nt' "*
+            "(a polarity-reversed coil); a single-phase regulator needs its coils oriented phase then neutral")
+    end
+    nothing
+end
+function _sdp_check_regulator_coil(net,subtype,d,label;neutral_map=nothing)
+    subtype=="single_phase_autotransformer" || return nothing
+    neutral_map===nothing && (neutral_map=_kr_neutral_map(net))
+    _sdp_check_regulator_coil(subtype,d,label,get(neutral_map,d["bus_from"],nothing),get(neutral_map,d["bus_to"],nothing))
+end
+
 # Scalar ratings follow the pinned schema's whole-bank / line-line convention.
 # Arrays retain the explicit per-coil dictionary contract, including coil volts.
 # Do not broadcast a scalar bank rating to every coil.

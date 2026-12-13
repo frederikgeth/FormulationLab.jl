@@ -127,6 +127,7 @@ using OpenDSSDirect
     include("certificate_tests.jl")
     include("network_reduction_tests.jl")
     include("kron_coil_polarity_tests.jl")
+    include("transformer_coil_polarity_tests.jl")
     include("ac_validation_tests.jl")
     include("linivr_coverage_tests.jl")
     include("relaxation_validation_tests.jl")

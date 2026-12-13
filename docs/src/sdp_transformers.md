@@ -61,6 +61,39 @@ no special role in selecting winding polarity.
 | `single_phase_autotransformer` | `[p,q]` / `[p,q]`, or one ground-referenced terminal per side | `R = 1/n_eff`, plus through-bond at `q` |
 | `open_delta_regulator` | Three ordered phase terminals, optionally followed by bonded neutral | Two regulating coils plus a through-bond on their shared phase |
 
+A two-terminal map is one coil, oriented by terminal order: the first terminal
+is the dotted end and the second is the return. So `["p","n"]` is the coil
+voltage ``V_p-V_n``, and `["n","p"]` is the polarity-reversed coil
+``V_n-V_p``, dotted at the neutral. OpenDSS reads its `bus.2.1` coil the same
+way, and BMOPFTools has used this contract since commit `682248582`. A
+hand-written `["n","p"]` that was meant as a forward coil now reverses that
+side's voltage, so write `["p","n"]` for a forward coil.
+
+Two rules follow for a reversed coil:
+
+- `single_phase_autotransformer` refuses it with each formulation's typed
+  inapplicability error (for example `IVRNLPInapplicableError`). The series
+  and common windings share the coil's return terminal, which the model bonds
+  across the unit, so a coil dotted at the neutral has no regulator reading.
+  BMOPFTools refuses the same input in its Ybus primitive and its OPF. The
+  physical auditor (`physical_residuals`) lists the unit as unassessed.
+- `r/x_neutral_from/to` ground the side's return terminal, as described in
+  [Grounding](sdp_static.md#Grounding).
+
+Kron reduction also refuses a reversed coil, because dropping the neutral from
+`["n","p"]` would leave the forward coil `["p"]`.
+
+Evidence: on 13 December 2026, `test/integration/coil_polarity_reference.jl`
+compared exact IVR with BMOPFTools `ffac4ae27` (clean checkout) on 20 local
+optima. The cases were forward and reversed `single_phase` units with no
+grounding and with two finite `r/x_neutral_to` impedances, plus a single-phase
+`n_winding` with a reversed second winding, each at two power bases. The
+largest bus-voltage difference was 1.4e-14 V and the largest relative
+transformer-result difference was 5.6e-16. Both packages refused the reversed
+regulator on either side. Ideal grounding is not part of that comparison:
+BMOPFTools reads `r_neutral = x_neutral = 0` as no branch, whereas this package
+reads an explicit zero as a solid ground.
+
 Here `N₀ = v_nom_from/v_nom_to`. Yd/Dy nominal voltages are bus phase-to-neutral
 reference magnitudes, so delta coil ratios contain √3. The opposite delta rolls
 are intentional. Wye-to-delta operation does not impose a common-mode voltage
@@ -201,6 +234,10 @@ single-phase dictionary extension), and optional `r_winding`, fixed
 `tap_ratio`, neutral impedance and current limits. Delta `v_nom` is a **coil
 line-to-line voltage**, unlike the two-bus Yd/Dy bus-voltage convention;
 `delta_roll=±1` sets coil orientation. All ports must have the same coil count.
+A WYE winding with a two-terminal map is one coil oriented by terminal order,
+as for the two-winding subtypes: `["a","n"]` is ``V_a-V_n`` and `["n","a"]` is
+the reversed coil ``V_n-V_a``. Loads and generators keep reading `["n","a"]` as
+phase minus neutral; only transformer windings follow terminal order.
 
 Let ``n_k=v_k^{nom}/v_1^{nom}`` and ``T_k=n_k\tau_k``. Per-coil referred currents
 are ``\widetilde J_k=T_kJ_k``. Resistances are referred with nominal ``n_k^2``; pairwise `x_sc`

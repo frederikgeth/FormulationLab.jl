@@ -143,6 +143,8 @@ function _sdp_stamp_transformers!(net, newvar, terminal_rows, matrows, inject,
         subtype=="n_winding" && continue
         label="transformer/$subtype/$id"
         p=_sdp_transformer_plan(subtype,d,label)
+        neutral_map===nothing && (neutral_map=_kr_neutral_map(net))
+        _sdp_check_regulator_coil(net,subtype,d,label;neutral_map)
         vf=terminal_rows(d["bus_from"],d["terminal_map_from"])
         vt=terminal_rows(d["bus_to"],d["terminal_map_to"])
         uf=matrows(p.Df,vf);ut=matrows(p.Dt,vt)
@@ -177,7 +179,11 @@ function _sdp_stamp_transformers!(net, newvar, terminal_rows, matrows, inject,
             # callers discover it once here, only when a winding needs it.
             neutral_map===nothing && (neutral_map=_kr_neutral_map(net))
             neutral=get(neutral_map,d["bus_$side"],nothing)
-            ni=findfirst(==(neutral),d["terminal_map_$side"])
+            # A single-phase side grounds its coil's return terminal: the phase
+            # end of a reversed ["n","a"] coil, as BMOPFTools and OpenDSS do.
+            ni=subtype in ("single_phase","single_phase_autotransformer") ?
+                _sdp_coil_return_index(d["terminal_map_$side"],neutral) :
+                findfirst(==(neutral),d["terminal_map_$side"])
             ground=_sdp_ground!(d,"r_neutral_$side","x_neutral_$side",ni,v,newvar,equations,zb;equation_metadata,label="$label/ground/$side")
             for k in eachindex(terminals);_sdp_add!(terminals[k],ground[k]);end
         end

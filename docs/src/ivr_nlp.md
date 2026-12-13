@@ -855,7 +855,10 @@ loaded terminal-voltage identity. The default is type B and unity tap.
 The [winding reference](sdp_transformers.md) specifies coil polarity and the
 `ABBC`, `BCAC` and `CABA` open-delta connections. The single-phase common
 conductor need not be a neutral. A one-terminal map uses implicit earth;
-matching two-terminal maps retain an explicit common-conductor bond.
+matching two-terminal maps retain an explicit common-conductor bond. A
+two-terminal map is oriented by terminal order, so a map with the neutral first,
+such as `["n","p"]`, is a polarity-reversed coil. The build refuses it with
+`IVRNLPInapplicableError`, as BMOPFTools does.
 
 Exact-IVR results expose `(:transformer_bond, "subtype/id")` current channels,
 positive from the from-side bus to the to-side bus. Their order is the common

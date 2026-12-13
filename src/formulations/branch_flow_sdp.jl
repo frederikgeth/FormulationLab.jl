@@ -556,7 +556,9 @@ function _bfm_validate(net)
             continue
         end
         transformer_plan = try
-            _sdp_transformer_plan(kind, data, label)
+            winding_plan = _sdp_transformer_plan(kind, data, label)
+            _sdp_check_regulator_coil(net, kind, data, label)
+            winding_plan
         catch err
             err isa SDPInapplicableError || rethrow()
             _bfm_refuse(err.message)
@@ -981,6 +983,12 @@ function _bfm_transformer_block!(model, net, subtype, id, data, voltage_moments,
                                  voltage_global, voltage_indices)
     label = "transformer/$subtype/$id"
     plan = _bfm_transformer_plan(subtype, data, label)
+    try
+        _sdp_check_regulator_coil(net, subtype, data, label)
+    catch err
+        err isa SDPInapplicableError || rethrow()
+        _bfm_refuse(err.message)
+    end
     from, to = String(data["bus_from"]), String(data["bus_to"])
     from_terms = string.(net["bus"][from]["terminal_names"])
     to_terms = string.(net["bus"][to]["terminal_names"])
@@ -997,7 +1005,10 @@ function _bfm_transformer_block!(model, net, subtype, id, data, voltage_moments,
         rkey, xkey = "r_neutral_$side", "x_neutral_$side"
         haskey(data, rkey) || haskey(data, xkey) || continue
         neutral = get(_kr_neutral_map(net), bus, nothing)
-        position = findfirst(==(neutral), tm)
+        # A single-phase side grounds its coil's return terminal (the phase end
+        # of a reversed ["n","a"] coil), as BMOPFTools and OpenDSS do.
+        position = subtype in ("single_phase", "single_phase_autotransformer") ?
+            _sdp_coil_return_index(tm, neutral) : findfirst(==(neutral), tm)
         position === nothing && _bfm_refuse("$label $side grounding requires an explicit neutral")
         z = complex(Float64(get(data, rkey, 0.0)), Float64(get(data, xkey, 0.0)))
         isfinite(z) && real(z) >= 0 && imag(z) >= 0 ||
@@ -1216,7 +1227,7 @@ function _bfm_nwinding_block!(model, net, id, data, voltage_moments, balance,
         w = plan.ws[k]
         haskey(w, "r_neutral") || haskey(w, "x_neutral") || continue
         neutral = get(_kr_neutral_map(net), buses[k], nothing)
-        position = findfirst(==(neutral), maps[k])
+        position = _sdp_coil_return_index(maps[k], neutral)
         position === nothing && _bfm_refuse(
             "$label winding $k grounding requires an explicit neutral")
         z = complex(Float64(get(w, "r_neutral", 0.0)),

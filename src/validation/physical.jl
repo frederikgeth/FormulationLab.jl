@@ -50,6 +50,15 @@ function _vcheck_pairs(net,bus,tm,cfg,n)
     ni=findfirst(==(neutral),tm)
     [(i,something(ni,0)) for i in eachindex(tm) if i!=ni]
 end
+# Independent reading of BMOPFTools' terminal-order coil contract (682248582):
+# a two-terminal transformer coil runs from its first terminal to its second,
+# so ["n","a"] is reversed and its return terminal, where r/x_neutral grounds
+# it, is "a". The formulation helpers are deliberately not reused here.
+_vcheck_reversed_coil(tm,neutral)=neutral!==nothing && length(tm)==2 && tm[1]==neutral && tm[2]!=neutral
+function _vcheck_coil_return(tm,neutral)
+    ni=neutral===nothing ? nothing : findfirst(==(neutral),tm)
+    ni!==nothing && length(tm)==2 ? 2 : ni
+end
 _vcheck_incidence(pairs,n)=[Float64(k==i)-Float64(k==j) for (i,j) in pairs,k in 1:n]
 
 """Independently evaluate an AC point in SI units. Reports equation residuals,
@@ -277,6 +286,11 @@ function _physical_transformers!(net,point,V,current,check,bounds,inject,unasses
             R=Matrix(Diagonal(gain));push!(bonds,only(intersect(collect(pf[1]),collect(pf[2]))))
             nf==4 && push!(bonds,4)
         elseif kind=="single_phase_autotransformer"
+            # The bond sits at each coil's return terminal; a reversed ["n","a"]
+            # coil puts the neutral at the dotted end and has no regulator reading.
+            if any(side->_vcheck_reversed_coil(d["terminal_map_$side"],_vcheck_neutral(net,d["bus_$side"])),("from","to"))
+                push!(unassessed,"transformer/$key reversed regulator coil");continue
+            end
             pf,pt=pair(nf),pair(nt);R=fill(uppercase(String(get(d,"regulator_type","B")))=="A" ? inv(only(tap)) : only(tap),1,1)
             nf==2 && push!(bonds,2)
         else
@@ -336,7 +350,8 @@ function _physical_transformers!(net,point,V,current,check,bounds,inject,unasses
             for (a,k) in enumerate(bonds);expectedf[k]+=jb[a];expectedt[k]-=jb[a];end
         end
         for (side,tm,v,expected,bus) in (("from",mf,vf,expectedf,d["bus_from"]),("to",mt,vt,expectedt,d["bus_to"]))
-            _physical_neutral!(net,d,"r_neutral_$side","x_neutral_$side",bus,tm,v,expected,check,unassessed,"transformer/$key/$side",side=="from" ? cf : ct)
+            _physical_neutral!(net,d,"r_neutral_$side","x_neutral_$side",bus,tm,v,expected,check,unassessed,"transformer/$key/$side",side=="from" ? cf : ct;
+                coil_return=kind in ("single_phase","single_phase_autotransformer"))
         end
         for k in bonds
             check("transformer/$key/bond_voltage/$k",vf[k]-vt[k],:voltage)
@@ -359,9 +374,12 @@ function _physical_transformers!(net,point,V,current,check,bounds,inject,unasses
         end
     end
 end
-function _physical_neutral!(net,d,rfield,xfield,bus,tm,v,expected,check,unassessed,label,actual)
+function _physical_neutral!(net,d,rfield,xfield,bus,tm,v,expected,check,unassessed,label,actual;coil_return=false)
     haskey(d,rfield) || haskey(d,xfield) || return
-    ni=findfirst(==(_vcheck_neutral(net,bus)),tm)
+    # A coil grounds its return terminal: the second terminal of a two-terminal
+    # map, so the phase end of a reversed ["n","a"] coil (OpenDSS rneut).
+    neutral=_vcheck_neutral(net,bus)
+    ni=coil_return ? _vcheck_coil_return(tm,neutral) : findfirst(==(neutral),tm)
     ni===nothing && (push!(unassessed,"$label neutral impedance without neutral");return)
     z=complex(get(d,rfield,0.),get(d,xfield,0.))
     if iszero(z)
@@ -381,6 +399,8 @@ function _physical_nwinding!(net,d,key,V,current,check,bounds,inject,unassessed;
     for (k,w) in enumerate(ws)
         tm=w["terminal_map"];cfg=uppercase(get(w,"configuration","WYE"));v=V(w["bus"],tm)
         pairs=_vcheck_pairs(net,w["bus"],tm,cfg,3)
+        # A two-terminal WYE winding is one coil oriented by terminal order.
+        cfg=="WYE" && _vcheck_reversed_coil(tm,_vcheck_neutral(net,w["bus"])) && (pairs=[(1,2)])
         cfg=="DELTA" && get(w,"delta_roll",1)==-1 && (pairs=[(1,3),(2,1),(3,2)])
         D=_vcheck_incidence(pairs,length(tm));uk=D*v;jk=current(:transformer_coil,"$key/$k",length(pairs))
         push!(u,uk);push!(j,jk)
@@ -388,7 +408,7 @@ function _physical_nwinding!(net,d,key,V,current,check,bounds,inject,unassessed;
         if haskey(d,"no_load_shunt");s=d["no_load_shunt"];sh=s["winding"];y=complex(get(s,"g",0.),get(s,"b",0.));end
         expected=transpose(D)*(jk+(k==sh ? y.*uk : zero(uk)))
         c=current(:transformer_winding,"$key/$k",length(tm))
-        _physical_neutral!(net,w,"r_neutral","x_neutral",w["bus"],tm,v,expected,check,unassessed,"transformer/$key/$k",c)
+        _physical_neutral!(net,w,"r_neutral","x_neutral",w["bus"],tm,v,expected,check,unassessed,"transformer/$key/$k",c;coil_return=true)
         check("transformer/$key/$k/terminal",c-expected,:current);inject(w["bus"],tm,c)
         bounds(w,abs.(jk),"__none","i_max","transformer/$key/$k",:current)
         power_bounds=w
