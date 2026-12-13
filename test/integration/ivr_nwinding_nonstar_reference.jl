@@ -69,8 +69,10 @@ for (connection,roll) in ((:YYYY,1),(:YDYY,1),(:YDYY,-1),(:YYYD,1),(:YYYD,-1),(:
         row=Dict{String,Any}("case"=>stem,"representation"=>representation,"accepted"=>false)
         try
             hook=ctx->begin
-                row["replaced_pairs"]=representation==:equality ? _fixed_q_equalities!(ctx) : 0
-                @assert row["replaced_pairs"]==(representation==:equality ? 6 : 0)
+                # Native fixed-Q equalities (BMOPFTools #490); the pair control splits them.
+                @assert _native_fixed_q_equalities(ctx)==6
+                row["split_equalities"]=representation==:pairs ? _fixed_q_pairs!(ctx) : 0
+                @assert row["split_equalities"]==(representation==:pairs ? 6 : 0)
             end
             ref=BMOPFTools.solve_opf(net;optimizer=Ipopt.Optimizer,per_unit=true,s_base=sb,
                 solver_options=Tuple(string(k)=>v for (k,v) in pairs(settings)),model_hook! = hook)

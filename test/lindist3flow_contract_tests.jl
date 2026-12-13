@@ -285,18 +285,29 @@ end
     @test across_result.transformers["split_phase"]["q"] ≈
         [600.0, 200.0] atol=1e-4
 
-    # The scalar nameplate constrains aggregate primary VA. Current ratings
-    # bind the aggregate primary and each retained secondary leg separately.
+    # The scalar nameplate constrains aggregate primary VA, and each LV half
+    # winding at s_rating/2. Current ratings bind the aggregate primary and each
+    # retained secondary leg separately.
     rated = deepcopy(split)
     merge!(rated["transformer"]["center_tap"]["split_phase"], Dict{String,Any}(
         "i_max_from" => [10.0], "i_max_to" => [100.0, 100.0]))
     rated_build = build_l3f_opf(rated, Clarabel.Optimizer;
         options=_L3F_FEASIBLE)
-    @test length(rated_build.constraints[:transformer_apparent_power]) == 1
+    @test length(rated_build.constraints[:transformer_apparent_power]) == 3
     @test length(rated_build.constraints[:transformer_current]) == 3
     tight_nameplate = deepcopy(rated)
     tight_nameplate["transformer"]["center_tap"]["split_phase"]["s_rating"] = 5_000.0
     @test !solve_l3f_opf(tight_nameplate, Clarabel.Optimizer;
+        options=_L3F_FEASIBLE, solver_options=_l3f_clarabel()).solve.optimal
+    # Leg 1 carries |4000 + j500| ≈ 4031 VA of a ≈ 5533 VA aggregate: a 6 kVA
+    # nameplate passes the HV coil but caps that half winding at 3 kVA.
+    tight_leg_nameplate = deepcopy(rated)
+    tight_leg_nameplate["transformer"]["center_tap"]["split_phase"]["s_rating"] = 6_000.0
+    @test !solve_l3f_opf(tight_leg_nameplate, Clarabel.Optimizer;
+        options=_L3F_FEASIBLE, solver_options=_l3f_clarabel()).solve.optimal
+    loose_leg_nameplate = deepcopy(rated)
+    loose_leg_nameplate["transformer"]["center_tap"]["split_phase"]["s_rating"] = 8_200.0
+    @test solve_l3f_opf(loose_leg_nameplate, Clarabel.Optimizer;
         options=_L3F_FEASIBLE, solver_options=_l3f_clarabel()).solve.optimal
     tight_primary_current = deepcopy(rated)
     tight_primary_current["transformer"]["center_tap"]["split_phase"]["i_max_from"] = [2.0]

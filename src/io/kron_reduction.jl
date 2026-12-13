@@ -492,6 +492,13 @@ function _kr_transformers!(net, neutrals, audit)
                     bus = String(get(tx, bus_key, ""))
                     nt = get(neutrals, bus, nothing)
                     removed = nt !== nothing && nt in tm
+                    # A two-terminal coil is oriented by terminal order, so
+                    # ["n","a"] is dotted at the neutral. Stripping the neutral
+                    # would leave the forward coil ["a"] and silently reverse its
+                    # voltage. Refuse, as BMOPFTools' kron_reduce_neutrals does
+                    # (e36e39dea).
+                    removed && length(tm) == 2 && tm[1] == nt &&
+                        throw(ArgumentError("transformer '$id' $side coil $(tm) is dotted at the neutral '$nt'; a reversed coil has no one-terminal reduced form"))
                     _kr_strip_map!(tx, map_key, bus, neutrals,
                         "transformer '$id' $side"; audit,
                         vector_fields=Set(("i_max_$side", "s_max_$side")))

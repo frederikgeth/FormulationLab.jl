@@ -1,5 +1,5 @@
 # BMOPFTools result dictionary compatibility, audited against revision
-# 39523e8a5cc5543e0f644ab2d135dd43ef4d8c01. No BMOPFTools runtime dependency.
+# ffac4ae27512839f1e7d3519e34f73c9ded954c2. No BMOPFTools runtime dependency.
 const _RESULT_NAN = ComplexF64(NaN,NaN)
 const _RESULT_TABLES = ("bus","ground","line","switch","load","generator","ibr",
     "transformer","capacitor","voltage_source","dc_bus","dc_branch","modeled_volt_watt")
@@ -104,7 +104,7 @@ function result_dict(input::Union{AbstractDict,BMOPFInput,AbstractString,PowerIO
         "feasible"=>status.primal_status in ("FEASIBLE_POINT","NEARLY_FEASIBLE_POINT"),"result_count"=>get(meta,"result_count",status.has_primal ? 1 : 0),
         "objective"=>get(meta,"diagnostic_objective",r.objective),"solve_time"=>get(meta,"solve_time",NaN),
         "initialisation"=>deepcopy(get(meta,"initialisation",Dict{String,Any}()))))
-    extras=Dict{String,Any}("schema_version"=>1,"reference_revision"=>"39523e8a5cc5543e0f644ab2d135dd43ef4d8c01",
+    extras=Dict{String,Any}("schema_version"=>1,"reference_revision"=>"ffac4ae27512839f1e7d3519e34f73c9ded954c2",
         "state_kind"=>quality,"units"=>"SI","physical_validation"=>"not_run",
         "formulation_result_type"=>string(nameof(typeof(r))),
         "native_power_kind"=>r isa Union{SDPResult,SOCResult,BranchFlowSDPResult} ? "relaxed_moment" : r isa LinIVRResult ? "linearized_power" : "physical_product",
@@ -310,8 +310,13 @@ function result_dict(input::Union{AbstractDict,BMOPFInput,AbstractString,PowerIO
                 field=entry.current_basis=="wye_phase_terminal" ? "terminal_current" : "coil_current"
                 current=[complex(x["cr"],x["ci"]) for x in port[field]]
                 rated=entry.current_basis=="wye_phase_terminal" ? current[entry.channels] : current
+                # The center-tap to record is indexed by terminal: each half
+                # winding's cap sits on its leg's line terminal, as in the reference.
+                legs=entry.kind=="center_tap" && entry.side==:to ?
+                    (length(d["terminal_map_to"])==3 ? [1,3] : [1,2]) : nothing
                 for (k,channel) in enumerate(entry.channels)
-                    merge!(rec[label][string(channel)],Dict("s"=>abs(u[k]*conj(rated[k])),"s_max"=>entry.limit_VA))
+                    position=legs===nothing ? channel : legs[channel]
+                    merge!(rec[label][string(position)],Dict("s"=>abs(u[k]*conj(rated[k])),"s_max"=>entry.limit_VA))
                 end
             end
         end
@@ -335,7 +340,13 @@ function result_dict(input::Union{AbstractDict,BMOPFInput,AbstractString,PowerIO
     for (b,d) in net["bus"],t in get(d,"perfectly_grounded_terminals",[])
         get!(out["ground"],b,Dict{String,Any}())[t]=_result_ground(balance[(b,t)])
     end
-    out["losses"]=Dict("p_loss"=>totalp,"q_loss"=>totalq)
+    # `p_loss_dc` is the reference's DC-branch share of `p_loss`. FormulationLab
+    # models no DC conductors and its formulations refuse `dc_branch` tables, so
+    # the share is exactly zero. Should a network with DC branches ever reach
+    # this export, its DC loss is not in the result: report NaN (listed as
+    # unavailable below) rather than 0.
+    pdc=isempty(get(net,"dc_branch",Dict())) ? 0.0 : NaN
+    out["losses"]=Dict("p_loss"=>totalp,"q_loss"=>totalq,"p_loss_dc"=>pdc)
     native=hasproperty(r,:relaxed_powers) ? r.relaxed_powers : hasproperty(r,:powers) ? r.powers : Dict()
     for ((f,id),s) in native
         get!(extras["native_powers"],string(f),Dict{String,Any}())[id]=_result_powers.(s)

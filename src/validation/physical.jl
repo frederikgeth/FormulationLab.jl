@@ -308,6 +308,9 @@ function _physical_transformers!(net,point,V,current,check,bounds,inject,unasses
                     s=uf.*conj.(jf);bound=rating
                 end
                 bounds(Dict("s_rating"=>bound),abs.(s),"__none","s_rating","transformer/$key",:power)
+                # Each center-tap LV half winding also carries s_rating/2
+                # (IEEE C57.12.00-2021 Table 7), as in the reference.
+                kind=="center_tap" && bounds(Dict("s_rating"=>rating/2),abs.(ut.*conj.(jt)),"__none","s_rating","transformer/$key/half_winding",:power)
             end
         end
         zf=complex(get(d,"r_series_from",0.),get(d,"x_series_from",0.));zt=complex(get(d,"r_series_to",0.),get(d,"x_series_to",0.))

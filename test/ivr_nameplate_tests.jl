@@ -15,6 +15,13 @@ function _nameplate_observation(net,p,kind)
     u.*conj.(p.currents[(:transformer_coil_from,"$kind/tx")]),1,collect(eachindex(u)),side
 end
 
+# Center-tap LV half-winding powers, from the to-side coil voltages and currents.
+function _center_tap_halves(net,p)
+    d=net["transformer"]["center_tap"]["tx"];tm=d["terminal_map_to"];v=[p.voltage[(d["bus_to"],t)] for t in tm]
+    u=length(tm)==3 ? [v[1]-v[2],v[2]-v[3]] : v
+    u.*conj.(p.currents[(:transformer_coil_to,"center_tap/tx")])
+end
+
 @testset "Explicit transformer nameplates reject original physical witnesses" begin
     for kind in ("single_phase","center_tap","delta_wye","wye_delta","single_phase_autotransformer","open_delta_regulator"),
         reverse in (false,true),sb in (1e3,1e5),lifting in (:off,:powers,:bounded_observations)
@@ -24,21 +31,40 @@ end
         tx=net["transformer"][kind]["tx"]
         for side in ("from","to");tx["i_max_$side"]=max.(tx["i_max_$side"],1e-6);end
         s,divisor,channels,side=_nameplate_observation(net,p,kind)
-        tx["s_rating"]=1.01divisor*maximum(abs,s)
+        # The binding rating: the rated coil, or for a center tap possibly a
+        # half winding capped at s_rating/2.
+        required=divisor*maximum(abs,s)
+        kind=="center_tap" && (required=max(required,2maximum(abs,_center_tap_halves(net,p))))
+        tx["s_rating"]=1.01required
         options=IVRNLPOptions(;s_base=sb,transformer_nameplate=:bmopftools,lifting,lifted_power_base=1e3,
             observation_sharing=:signed,specialization=:conductor_regions,linear_elimination=:passive_blocks,
             device_elimination=:transformer_currents,transformer_scaling=:nominal,row_scaling=:composed)
         b=build_opf(net,IVRNLP(options))
         @test ivr_nlp_point_report(b,p).passed
         @test physical_residuals(net,p;delta_dispatch=:coil,transformer_nameplate=:bmopftools).passed
-        record=only(b.numerical_diagnostics[:transformer_nameplate_report])
-        @test record.limit_VA==tx["s_rating"]/divisor && record.channels==channels && string(record.side)==side
-        tight=deepcopy(net);tight["transformer"][kind]["tx"]["s_rating"]=.9divisor*maximum(abs,s)
+        report=b.numerical_diagnostics[:transformer_nameplate_report]
+        @test length(report)==(kind=="center_tap" ? 2 : 1)
+        record=only(x for x in report if string(x.side)==side)
+        @test record.limit_VA==tx["s_rating"]/divisor && record.channels==channels
+        if kind=="center_tap"
+            half=only(x for x in report if x.side==:to)
+            @test half.limit_VA==tx["s_rating"]/2 && half.channels==[1,2] && half.enforced
+        end
+        tight=deepcopy(net);tight["transformer"][kind]["tx"]["s_rating"]=.9required
         @test !ivr_nlp_point_report(build_opf(tight,IVRNLP(options)),p).passed
         audit=physical_residuals(tight,p;delta_dispatch=:coil,transformer_nameplate=:bmopftools)
         @test !audit.passed && any(x->endswith(x.label,"/s_rating") && x.residual>1.,audit.records)
         @test ivr_nlp_point_report(build_opf(tight,IVRNLP()),p).passed
         @test physical_residuals(tight,p;delta_dispatch=:coil).passed
+        if kind=="center_tap"
+            # HV coil within s_rating, a half winding above s_rating/2.
+            halves=maximum(abs,_center_tap_halves(net,p));hv=maximum(abs,s)
+            @test 2halves>1.02hv # the fixture's unequal legs make this case discriminating
+            legs=deepcopy(net);legs["transformer"][kind]["tx"]["s_rating"]=1.01hv
+            @test !ivr_nlp_point_report(build_opf(legs,IVRNLP(options)),p).passed
+            audit=physical_residuals(legs,p;delta_dispatch=:coil,transformer_nameplate=:bmopftools)
+            @test !audit.passed && any(x->endswith(x.label,"half_winding/s_rating") && x.residual>1.,audit.records)
+        end
     end
 end
 

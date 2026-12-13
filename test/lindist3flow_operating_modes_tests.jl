@@ -72,10 +72,18 @@ end
         n["transformer"]=Dict("center_tap"=>Dict("ct"=>Dict{String,Any}("bus_from"=>"source","bus_to"=>"load",
             "terminal_map_from"=>["a"],"terminal_map_to"=>["x1","x2"],"v_nom_from"=>230.,"v_nom_to"=>120.,"s_rating"=>5000.)))
         r=solve_l3f_opf(n,Clarabel.Optimizer;options=L3FOptions(operating_mode=:power_flow,per_unit=pu),solver_options=("verbose"=>false,))
-        row=only(l3f_limit_report(r)["entries"])
+        rows=l3f_limit_report(r)["entries"]
+        @test length(rows)==3 # HV coil and both LV half windings
+        row=only(x for x in rows if x["key"][3]=="from")
         @test row["limit"] ≈ 5000.
         @test row["value"] ≈ hypot(8000.,1250.) rtol=1e-7
         @test row["overloaded"]
+        # Each half winding is monitored at s_rating/2 (IEEE C57.12.00-2021 Table 7).
+        legs=Dict(x["key"][4]=>x for x in rows if x["key"][3]=="to")
+        @test legs[1]["limit"] ≈ 2500. && legs[2]["limit"] ≈ 2500.
+        @test legs[1]["value"] ≈ hypot(6000.,1000.) rtol=1e-7
+        @test legs[2]["value"] ≈ hypot(2000.,250.) rtol=1e-7
+        @test legs[1]["overloaded"] && !legs[2]["overloaded"]
         @test n["transformer"]["center_tap"]["ct"]["s_rating"]==5000.
     end
     n=_l3f_case(generator=true);n["generator"]["pv"]["s_max"]=[10_000.]

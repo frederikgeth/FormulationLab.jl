@@ -27,6 +27,7 @@ _export_at(d,path)=foldl((x,k)->x isa AbstractVector ? x[parse(Int,k)] : x[k],pa
             @test d["line"]["l1"]["a"]["cr_fr"] ≈ real(r.current_candidate[(:line_from,"l1")][1])
             @test d["load"]["d3"]["a"]["pd"] ≈ net["load"]["d3"]["p_nom"][1] atol=1e-5
             @test d["losses"]["p_loss"] ≈ sum(real(sum(r.powers[(:line_from,id)])+sum(r.powers[(:line_to,id)])) for id in keys(net["line"])) atol=1e-8
+            @test d["losses"]["p_loss_dc"]===0.0
             if m!=3
                 @test isnan(d["ground"]["b0"]["n"]["cgm"])
                 @test isnan(d["_formulationlab"]["devices"]["voltage_source"]["source"]["terminal_current"][end]["cm"])

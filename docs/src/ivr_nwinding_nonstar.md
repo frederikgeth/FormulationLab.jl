@@ -176,6 +176,16 @@ julia --project=test test/ivr_nwinding_nonstar_tests.jl
 julia --project=test/integration test/integration/ivr_nwinding_nonstar_reference.jl /tmp/nonstar/report.json
 ```
 
+Since BMOPFTools `602992e29` (#490) the reference stamps the six fixed-Q
+limits as native equalities, and the hook splits them into pairs for the control
+(see the [reference update](@ref nwinding-fixed-q-reference-update)).
+A rerun against BMOPFTools `ffac4ae27` on 13 December 2026 admits 112/112 native
+equality references, with the same maximum cost gap ``4.659\times10^{-11}``, and
+all 336 native solves. The split-pair control is strict in 111/112 and fully
+admitted in 108/112 cases: three `LOCALLY_SOLVED` endpoints miss objective
+agreement by about ``1.1\times10^{-5}`` to ``1.9\times10^{-5}``, and one reaches
+`ITERATION_LIMIT`.
+
 The integration environment requires the local BMOPFTools dependency specified
 in its project. The runner records the reference revision, dirty status and
 relevant file hashes. No source checkout is modified by the fixed-Q hook.

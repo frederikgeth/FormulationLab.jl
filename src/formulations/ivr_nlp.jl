@@ -199,7 +199,11 @@ function _ivrn_nameplate_limits!(net,e,policy)
         policy==:bmopftools && haskey(d,"s_rating") && rating==0 &&
             _ivrn_refuse("transformer/$kind/$id s_rating must be positive under the BMOPFTools nameplate policy")
         rating>0 || continue
-        key="$kind/$id";side=kind=="delta_wye" ? :to : :from
+        key="$kind/$id"
+        # A center tap's LV half windings are each capped at s_rating/2 as well
+        # as the HV coil at s_rating (IEEE C57.12.00-2021 Table 7; BMOPFTools
+        # center-tap rating, ffac4ae27).
+        for side in (kind=="delta_wye" ? (:to,) : kind=="center_tap" ? (:from,:to) : (:from,))
         _,_,u,j,_=only(x for x in e.devices if x[1]==Symbol("transformer_coil_",side) && x[2]==key)
         channels=collect(eachindex(u));current_basis="series_coil"
         if kind in ("delta_wye","wye_delta")
@@ -208,18 +212,20 @@ function _ivrn_nameplate_limits!(net,e,policy)
             channels=findall(!=(neutral),d["terminal_map_$side"])
             j=terminal[channels];current_basis="wye_phase_terminal"
         end
-        per=kind in ("delta_wye","wye_delta") ? rating/3 : rating
+        half=kind=="center_tap" && side==:to
+        per=kind in ("delta_wye","wye_delta") ? rating/3 : half ? rating/2 : rating
         enforced=policy==:bmopftools
         if enforced
             push!(e.limits,(u,j,Dict("s_max"=>fill(per,length(u)))))
-            _sdp_record_limit!(e.limit_metadata,e.limits;label="transformer/$kind/$id",
+            _sdp_record_limit!(e.limit_metadata,e.limits;label="transformer/$kind/$id"*(half ? "/half_winding" : ""),
                 family=:transformer,id=key,side,channels,voltage_basis=:connection_coil,
                 current_basis=Symbol(current_basis),sources=Dict("s_max"=>_sdp_limit_source(
                     ("transformer",kind,id,"s_rating"),rating;
-                    interpretation=kind in ("delta_wye","wye_delta") ? :nameplate_equal_shares : :per_coil_nameplate,
-                    divisor=kind in ("delta_wye","wye_delta") ? 3 : 1)))
+                    interpretation=kind in ("delta_wye","wye_delta") ? :nameplate_equal_shares : half ? :half_winding_nameplate : :per_coil_nameplate,
+                    divisor=kind in ("delta_wye","wye_delta") ? 3 : half ? 2 : 1)))
         end
         push!(records,(;id,kind,side,channels,current_basis,limit_VA=per,enforced))
+        end
     end
     records
 end

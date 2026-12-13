@@ -13,12 +13,12 @@ settings=(print_level=5,tol=1e-10,constr_viol_tol=1e-10,acceptable_iter=0,
     bound_relax_factor=0.,max_iter=500,nlp_scaling_method="gradient-based")
 rows=Any[];native=Any[]
 root=dirname(dirname(pathof(BMOPFTools)))
-sources=("src/io/parse_bmopf.jl","ext/BMOPFOpfExt/core.jl","ext/BMOPFOpfExt/generator.jl")
+sources=("src/io/parse_bmopf.jl","ext/BMOPFOpfExt/core.jl","ext/BMOPFOpfExt/generator.jl","ext/BMOPFOpfExt/data_utils.jl")
 report()=(;reference_revision=readchomp(`git -C $root rev-parse HEAD`),
     reference_dirty=!isempty(readchomp(`git -C $root status --porcelain`)),
     source_sha256=Dict(p=>bytes2hex(sha256(read(joinpath(root,p)))) for p in sources),
     settings,excitation,native,cases=rows,accepted=count(r->get(r,"accepted",false),rows),
-    note="Exploratory exact fixed-Q equality intervention; original pairs retained. Per-unit throughout. Diagnostic multipliers are in model units. No isolated timing.")
+    note="Exploratory fixed-Q comparison: native reference equality rows (BMOPFTools #490) versus a private split into the zero-width pairs earlier revisions stamped. Per-unit throughout. Diagnostic multipliers are in model units. No isolated timing.")
 for (connection,roll) in ((:YYY,1),(:YDY,1),(:YDY,-1),(:DYY,1),(:DYY,-1)),
     reverse in (false,true),bounded in (excitation ? (true,) : (false,true)),sb in (1e3,1e5),winding in (excitation ? (1,2,3) : (0,))
     net=excitation ? _nwinding_excitation_case(;connection,roll,reverse,bounded,winding) :
@@ -49,17 +49,20 @@ for (connection,roll) in ((:YYY,1),(:YDY,1),(:YDY,-1),(:DYY,1),(:DYY,-1)),
         println("BEGIN_DIAGNOSTIC ",label);flush(stdout)
         try
             hook=ctx->begin
+                # The reference stamps the three fixed-Q limits as native
+                # equalities (BMOPFTools #490); the pair control splits them.
+                @assert _native_fixed_q_equalities(ctx)==3
                 before=JuMP.num_constraints(ctx.model;count_variable_in_set_constraints=false)
-                row["replaced_pairs"]=representation==:equality ? _fixed_q_equalities!(ctx) : 0
+                row["split_equalities"]=representation==:pairs ? _fixed_q_pairs!(ctx) : 0
                 after=JuMP.num_constraints(ctx.model;count_variable_in_set_constraints=false)
-                @assert row["replaced_pairs"]==(representation==:equality ? 3 : 0)
-                @assert before-after==row["replaced_pairs"]
+                @assert row["split_equalities"]==(representation==:pairs ? 3 : 0)
+                @assert after-before==row["split_equalities"]
                 @assert all(!(x isa JuMP.ConstraintRef) || JuMP.is_valid(ctx.model,x) for x in values(ctx.objects))
                 row["constraints_before_kcl"]=after
             end
             solution_hook=(ctx,result)->begin
                 qs=[abs(JuMP.dual(BMOPFTools.opf_object(ctx,k))) for k in BMOPFTools.opf_object_keys(ctx;kind=:constraint)
-                    if k.family in (:generator_q_lower,:generator_q_upper,:diagnostic_generator_q_fixed)]
+                    if k.family in _FIXED_Q_FAMILIES]
                 row["max_abs_q_dual"]=maximum(qs;init=0.)
                 row["max_abs_row_dual"]=maximum((abs(JuMP.dual(c)) for c in JuMP.all_constraints(ctx.model;include_variable_in_set_constraints=false));init=0.)
             end

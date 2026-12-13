@@ -149,3 +149,28 @@ end
         @test maximum(x.residual for x in f.diagnostics["physical"].records if x.label=="ibr/g/filter_current")<1e-6
     end
 end
+
+# Switch collapse aligns per-phase bounds by phase name. Under declared terminal
+# conventions the neutral is the declared label, not the `n` naming fallback
+# (BMOPFTools 1cfa5d03e). Here a neutral `N0` listed first on the absorbed bus
+# would otherwise shift its phase bounds by one terminal.
+declared_switch_case()=Dict{String,Any}(
+    "terminal_conventions"=>Dict{String,Any}("phase"=>["a","b"],"neutral"=>["N0"],"earth"=>String[]),
+    "bus"=>Dict{String,Any}(
+        "f"=>Dict{String,Any}("terminal_names"=>["a","b","N0"],"v_min"=>[200.,210.]),
+        "t"=>Dict{String,Any}("terminal_names"=>["N0","b","a"],"v_min"=>[215.,205.])),
+    "switch"=>Dict{String,Any}("s"=>Dict{String,Any}("bus_from"=>"f","bus_to"=>"t",
+        "terminal_map_from"=>["a","b","N0"],"terminal_map_to"=>["a","b","N0"],"open_switch"=>false)))
+@testset "Switch collapse honors declared neutral labels" begin
+    net=declared_switch_case()
+    FormulationLab._BMOPFReduction._collapse_closed_switches!(net)
+    @test !haskey(net["bus"],"t")
+    @test net["bus"]["f"]["v_min"]==[205.,215.]
+    @test !haskey(net["bus"]["f"],"neutral_terminal")
+    # Without a declaration the `n`/`N` naming fallback still applies.
+    net=declared_switch_case();delete!(net,"terminal_conventions")
+    for b in values(net["bus"]);b["terminal_names"]=replace(b["terminal_names"],"N0"=>"n");end
+    net["switch"]["s"]["terminal_map_from"]=net["switch"]["s"]["terminal_map_to"]=["a","b","n"]
+    FormulationLab._BMOPFReduction._collapse_closed_switches!(net)
+    @test net["bus"]["f"]["v_min"]==[205.,215.]
+end
