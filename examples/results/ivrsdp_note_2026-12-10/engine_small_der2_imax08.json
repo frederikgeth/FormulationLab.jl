@@ -1,0 +1,295 @@
+{
+    "meta": {
+        "bench_imax_scale": "0.8",
+        "exact_grounds": false,
+        "bmopftools_revision": "b37658f841ee18a8274943e8c4ca5460e9807ff1",
+        "nlp_tol": "1e-10",
+        "bench_load_scale": "1",
+        "bench_q_pf": "0.9",
+        "bench_der_scale": "2"
+    },
+    "cases": [
+        {
+            "name": "network_23_Feeder_3.json",
+            "bmopftools": {
+                "solve_seconds": 0.414053375,
+                "max_model_residual": 4.440892098500626e-16,
+                "variables": 86,
+                "build_seconds": 6.4928965,
+                "status": "LOCALLY_SOLVED",
+                "source_W": -5654.991399404335,
+                "error_findings": [
+                ]
+            },
+            "buses": 5,
+            "changes": [
+                "remove source generator grid",
+                "stress: DER generator p_min/p_max x2.0",
+                "stress: i_max x0.8",
+                "reactive limits |q| <= p_max*tan(acos 0.9) on 1 generators (EN 50549-1, as BMOPFTools augment_case)"
+            ],
+            "gap_to_engine_percent": 2.2200691678716156e-7,
+            "bound_below_engine": true,
+            "ivrnlp": {
+                "status": "LOCALLY_SOLVED",
+                "objective_W": -5654.991399651953
+            },
+            "ivrsdp": {
+                "safe_bound_W": -5654.9914119588075,
+                "status": "OPTIMAL",
+                "error": null,
+                "seconds": 9.81467125
+            }
+        },
+        {
+            "name": "network_9_Feeder_4.json",
+            "bmopftools": {
+                "solve_seconds": 0.015449166,
+                "max_model_residual": 2.220446049250313e-16,
+                "variables": 438,
+                "build_seconds": 0.010375041,
+                "status": "LOCALLY_SOLVED",
+                "source_W": -27767.619410332627,
+                "error_findings": [
+                ]
+            },
+            "buses": 24,
+            "changes": [
+                "remove source generator grid",
+                "stress: DER generator p_min/p_max x2.0",
+                "stress: i_max x0.8",
+                "reactive limits |q| <= p_max*tan(acos 0.9) on 6 generators (EN 50549-1, as BMOPFTools augment_case)"
+            ],
+            "gap_to_engine_percent": 3.24241477454185e-6,
+            "bound_below_engine": true,
+            "ivrnlp": {
+                "status": "LOCALLY_SOLVED",
+                "objective_W": -27767.61941885565
+            },
+            "ivrsdp": {
+                "safe_bound_W": -27767.62031067402,
+                "status": "OPTIMAL",
+                "error": null,
+                "seconds": 9.747941334
+            }
+        },
+        {
+            "name": "network_5_Feeder_6.json",
+            "bmopftools": {
+                "solve_seconds": 0.01549625,
+                "max_model_residual": 2.220446049250313e-16,
+                "variables": 620,
+                "build_seconds": 0.009510542,
+                "status": "LOCALLY_SOLVED",
+                "source_W": -21924.51753979129,
+                "error_findings": [
+                ]
+            },
+            "buses": 36,
+            "changes": [
+                "remove source generator grid",
+                "stress: DER generator p_min/p_max x2.0",
+                "stress: i_max x0.8",
+                "reactive limits |q| <= p_max*tan(acos 0.9) on 5 generators (EN 50549-1, as BMOPFTools augment_case)"
+            ],
+            "gap_to_engine_percent": 4.9110643431690434e-6,
+            "bound_below_engine": true,
+            "ivrnlp": {
+                "status": "LOCALLY_SOLVED",
+                "objective_W": -21924.517545405874
+            },
+            "ivrsdp": {
+                "safe_bound_W": -21924.518616518453,
+                "status": "OPTIMAL",
+                "error": null,
+                "seconds": 5.610698833
+            }
+        },
+        {
+            "name": "network_18_Feeder_6.json",
+            "bmopftools": {
+                "solve_seconds": 0.023179,
+                "max_model_residual": 1.984089975648473e-16,
+                "variables": 776,
+                "build_seconds": 0.01452425,
+                "status": "LOCALLY_SOLVED",
+                "source_W": -24658.21608510303,
+                "error_findings": [
+                ]
+            },
+            "buses": 45,
+            "changes": [
+                "remove source generator grid",
+                "stress: DER generator p_min/p_max x2.0",
+                "stress: i_max x0.8",
+                "reactive limits |q| <= p_max*tan(acos 0.9) on 6 generators (EN 50549-1, as BMOPFTools augment_case)"
+            ],
+            "gap_to_engine_percent": 3.042866564026002e-6,
+            "bound_below_engine": true,
+            "ivrnlp": {
+                "status": "LOCALLY_SOLVED",
+                "objective_W": -24658.216091051807
+            },
+            "ivrsdp": {
+                "safe_bound_W": -24658.216835419644,
+                "status": "OPTIMAL",
+                "error": null,
+                "seconds": 20.4490385
+            }
+        },
+        {
+            "name": "network_22_Feeder_4.json",
+            "bmopftools": {
+                "solve_seconds": 0.022663917,
+                "max_model_residual": 1.7002661756825022e-16,
+                "variables": 930,
+                "build_seconds": 0.013799667,
+                "status": "LOCALLY_SOLVED",
+                "source_W": -31483.64707693571,
+                "error_findings": [
+                ]
+            },
+            "buses": 54,
+            "changes": [
+                "remove source generator grid",
+                "stress: DER generator p_min/p_max x2.0",
+                "stress: i_max x0.8",
+                "reactive limits |q| <= p_max*tan(acos 0.9) on 7 generators (EN 50549-1, as BMOPFTools augment_case)"
+            ],
+            "gap_to_engine_percent": 2.5533073959825898e-5,
+            "bound_below_engine": true,
+            "ivrnlp": {
+                "status": "LOCALLY_SOLVED",
+                "objective_W": -31483.647088404756
+            },
+            "ivrsdp": {
+                "safe_bound_W": -31483.655115678604,
+                "status": "ALMOST_OPTIMAL",
+                "error": null,
+                "seconds": 3.597272417
+            }
+        },
+        {
+            "name": "network_13_Feeder_1.json",
+            "bmopftools": {
+                "solve_seconds": 0.610106667,
+                "variables": 1348,
+                "build_seconds": 0.020146083,
+                "status": "LOCALLY_INFEASIBLE"
+            },
+            "buses": 77,
+            "changes": [
+                "remove source generator grid",
+                "stress: DER generator p_min/p_max x2.0",
+                "stress: i_max x0.8",
+                "reactive limits |q| <= p_max*tan(acos 0.9) on 12 generators (EN 50549-1, as BMOPFTools augment_case)"
+            ],
+            "ivrnlp": {
+                "status": "LOCALLY_INFEASIBLE",
+                "objective_W": null
+            },
+            "ivrsdp": {
+                "safe_bound_W": 6.355165614913743e7,
+                "status": "INFEASIBLE",
+                "error": null,
+                "seconds": 8.041046125
+            }
+        },
+        {
+            "name": "network_18_Feeder_9.json",
+            "bmopftools": {
+                "solve_seconds": 0.063169708,
+                "max_model_residual": 2.1358782797964437e-16,
+                "variables": 1662,
+                "build_seconds": 0.024898542,
+                "status": "LOCALLY_SOLVED",
+                "source_W": -51153.74651985062,
+                "error_findings": [
+                ]
+            },
+            "buses": 96,
+            "changes": [
+                "remove source generator grid",
+                "stress: DER generator p_min/p_max x2.0",
+                "stress: i_max x0.8",
+                "reactive limits |q| <= p_max*tan(acos 0.9) on 13 generators (EN 50549-1, as BMOPFTools augment_case)"
+            ],
+            "gap_to_engine_percent": 0.0005088735804960255,
+            "bound_below_engine": true,
+            "ivrnlp": {
+                "status": "LOCALLY_SOLVED",
+                "objective_W": -51153.74655139112
+            },
+            "ivrsdp": {
+                "safe_bound_W": -51154.00682775209,
+                "status": "ALMOST_OPTIMAL",
+                "error": null,
+                "seconds": 8.069335708
+            }
+        },
+        {
+            "name": "network_19_Feeder_4.json",
+            "bmopftools": {
+                "solve_seconds": 0.070851125,
+                "max_model_residual": 1.95590071916385e-16,
+                "variables": 1896,
+                "build_seconds": 0.028136167,
+                "status": "LOCALLY_SOLVED",
+                "source_W": -58663.14706201853,
+                "error_findings": [
+                ]
+            },
+            "buses": 110,
+            "changes": [
+                "remove source generator grid",
+                "stress: DER generator p_min/p_max x2.0",
+                "stress: i_max x0.8",
+                "reactive limits |q| <= p_max*tan(acos 0.9) on 14 generators (EN 50549-1, as BMOPFTools augment_case)"
+            ],
+            "gap_to_engine_percent": 0.000662239251473608,
+            "bound_below_engine": true,
+            "ivrnlp": {
+                "status": "LOCALLY_SOLVED",
+                "objective_W": -58663.14710717203
+            },
+            "ivrsdp": {
+                "safe_bound_W": -58663.53555240452,
+                "status": "ALMOST_OPTIMAL",
+                "error": null,
+                "seconds": 2.524584875
+            }
+        },
+        {
+            "name": "network_3_Feeder_2.json",
+            "bmopftools": {
+                "solve_seconds": 0.113671541,
+                "max_model_residual": 2.1111449177366182e-16,
+                "variables": 2410,
+                "build_seconds": 0.03596725,
+                "status": "LOCALLY_SOLVED",
+                "source_W": -58027.765370508234,
+                "error_findings": [
+                ]
+            },
+            "buses": 140,
+            "changes": [
+                "remove source generator grid",
+                "stress: DER generator p_min/p_max x2.0",
+                "stress: i_max x0.8",
+                "reactive limits |q| <= p_max*tan(acos 0.9) on 17 generators (EN 50549-1, as BMOPFTools augment_case)"
+            ],
+            "gap_to_engine_percent": 0.0012586853394087561,
+            "bound_below_engine": true,
+            "ivrnlp": {
+                "status": "LOCALLY_SOLVED",
+                "objective_W": -58027.765420831165
+            },
+            "ivrsdp": {
+                "safe_bound_W": -58028.49575748374,
+                "status": "ALMOST_OPTIMAL",
+                "error": null,
+                "seconds": 11.378921916
+            }
+        }
+    ]
+}

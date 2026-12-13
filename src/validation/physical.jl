@@ -12,6 +12,7 @@ _dispatch_conventions(r::SOCResult)=_sdp_dispatch(get(r.metadata,:numerics,Dict{
 _dispatch_conventions(::Union{BranchFlowSDPBuild,BranchFlowSDPResult})=(delta_dispatch=:conductor,ibr_delta_dispatch=:conductor)
 _dispatch_conventions(::LinIVRResult)=(delta_dispatch=:coil,ibr_delta_dispatch=:coil)
 _dispatch_conventions(::IVRNLPResult)=(delta_dispatch=:coil,ibr_delta_dispatch=:conductor)
+_dispatch_conventions(::L3FResult)=(delta_dispatch=:coil,ibr_delta_dispatch=:conductor)
 # A bare point carries no convention: keep physical_residuals' own defaults.
 _dispatch_conventions(_)=(;)
 

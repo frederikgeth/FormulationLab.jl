@@ -30,13 +30,19 @@ and reports the safe-bound error.
 `delta_dispatch=:coil, ibr_delta_dispatch=:conductor` (the conventions of
 IVRNLP and IVROA) unless `sdp_options` overrides them; an override is refused
 (`ArgumentError`) when both methods run, because the two bounds would then
-refer to different OPFs. With
+refer to different OPFs. `s_base` and `objective` are given once, at the top
+level; nested options that set them are refused. With
 `repair_optimizer` (an LP solver) each safe bound's linear multipliers are
 repaired when it trails the dual objective by more than `repair_threshold`.
 """
 function safe_bound_portfolio(input,optimizer;s_base,objective=:source_import,methods=(:ivrsdp,:ivroa),
         solver_options=oa_solver_options(:clarabel),repair_optimizer=nothing,repair_solver_options=(),
         repair_threshold=2e-4,sdp_options=(;),oa_options=(;))
+    # The top-level s_base and objective define the problem for every method.
+    for (name,o) in (("sdp_options",sdp_options),("oa_options",oa_options))
+        clash=intersect(keys(o),(:s_base,:objective))
+        isempty(clash) || throw(ArgumentError("$name must not set $(join(clash,", ")): pass them to safe_bound_portfolio, which applies them to every method"))
+    end
     sdp=try SDPOptions(;s_base,objective,_PORTFOLIO_SDP_DISPATCH...,sdp_options...) catch e;e end
     if sdp isa SDPOptions && :ivrsdp in methods && :ivroa in methods &&
             (sdp.delta_dispatch,sdp.ibr_delta_dispatch)!=values(_PORTFOLIO_SDP_DISPATCH)

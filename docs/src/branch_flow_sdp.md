@@ -612,8 +612,13 @@ linear equations, and then lifts the remaining coordinates. `BranchFlowSDP`
 uses bus, line-edge and component-local moments. The branch-flow variables
 expose losses and receiving powers locally. A conditional voltage-only closure
 Gram coordinates cycles, sources, switches, multiwinding hyperedges and
-cross-bus LNCs, but it does not introduce the full global current-voltage Gram
-used by `IVRSDP`.
+cross-bus LNCs, but it does not introduce the global current-voltage Gram of
+`IVRSDP`. That Gram is the mathematical object; on feeders the solver sees it
+only through one small positive semidefinite block per clique of its chordal
+decomposition (on a 538-bus feeder, blocks of reduced order at most 23). See
+the [tech note, Section 5](ivrsdp_method.md) for the sizes and
+[SDP structure and scaling studies](sdp_performance.md) for a matched
+comparison with this formulation.
 
 The two relaxations are tested for objective and recovered-voltage agreement on
 radial and meshed lines, endpoint shunts, multiple sources, connection-aware
