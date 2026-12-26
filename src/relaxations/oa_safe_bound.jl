@@ -529,6 +529,11 @@ function _oa_model_box(m::JuMP.Model;passes::Int=20)
     end
     rows=Tuple{JuMP.AffExpr,NTuple{2,Float64}}[]
     for (F,S) in JuMP.list_of_constraint_types(m)
+        if F==JuMP.GenericAffExpr{ComplexF64,JuMP.VariableRef} && S<:JuMP.MOI.EqualTo
+            for c in JuMP.all_constraints(m,F,S),part in (real,imag)
+                o=JuMP.constraint_object(c);x=part(o.set.value);push!(rows,(part(o.func),(x,x)))
+            end
+        end
         F in (JuMP.AffExpr,JuMP.VariableRef) || continue
         S<:Union{JuMP.MOI.EqualTo,JuMP.MOI.LessThan,JuMP.MOI.GreaterThan,JuMP.MOI.Interval} || continue
         F==JuMP.VariableRef && continue

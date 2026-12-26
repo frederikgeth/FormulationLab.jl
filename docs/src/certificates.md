@@ -76,8 +76,10 @@ every result lists its unverified steps.
   which does not cover the gradient evaluation). Also unverified: the
   QR-coordinate residual, assembly cancellation and the box implications. It is
   therefore weaker evidence than the augmented-Lagrangian bound, though tighter.
-- **Conic bounds** (`:safe_conic`, from `safe_bound_portfolio`): safe bounds
-  with a-priori rounding error terms. Not verified: the box provenance (IVROA
+- **Conic bounds** (from `safe_bound_portfolio`): IVROA's bound carries
+  a-priori rounding error terms (`:safe_conic`). IVRSDP's is evaluated by
+  `multiplier_bound` in ordinary double precision (`:numerical_conic`): dual
+  infeasibility is charged, rounding is not. Not verified for either: the box provenance (IVROA
   bound pipeline / IVRSDP magnitude rows) and the network-to-model mapping.
 - **`reduced_multiplier_lower_bound`** (`verified=false`,
   `upper_bound_verified=false`): the multiplier bound's gaps, plus, with a

@@ -1,7 +1,7 @@
 # Roadmap: cheap, reliable, scalable convex relaxations
 
 Working document (not part of the rendered docs). Update it whenever a finding
-changes the plan. Last updated: 2026-12-08 (findings 1–55). Terminology:
+changes the plan. Last updated: 2026-12-26 (findings 1–56). Terminology:
 "safe bound" replaces "certified" for conic bounds; see the errata in
 `docs/src/oa_findings.md`.
 
@@ -76,13 +76,18 @@ them with the scripts in `examples/oa/`.
 - Stress the benchmark: base ENWL is mostly easy; DER ×2, derated currents
   and heavy load separate methods. Use tight upper bounds (tol 1e-10) and
   report absolute gaps for near-zero objectives.
-- Clarabel (regularised) over Mosek for PSD-heavy models.
+- Match the model form to the solver: Mosek on the explicit dual with shared
+  clique entries, Clarabel (regularised) on linked cliques (finding 56). The
+  earlier preference for Clarabel came from giving Mosek the primal form.
 
 ## Open problems
 
-- IVRSDP's safe bound is still weaker than IVROA's on 13_4 (all scenarios,
-  ~40 s vs 7 s) and 8_2 base; elsewhere it mostly wins (46/54, finding 41).
-- Scale: largest case 907 buses; 8_2 (538) already ~100 s; growth unmeasured.
+- ~~IVRSDP's safe bound is weaker than IVROA's on 13_4 and 8_2 base~~: with
+  Mosek's explicit dual it is ≤ 6e-4 % on their base cases, in 1–10 s (finding 56).
+- Building the model takes as long as solving it on 8_2 (11 s), and reusing
+  multipliers on another scenario still rebuilds it.
+- Scale: largest case 907 buses; 8_2 (538) solves in 8–11 s with Mosek after an 11 s build; growth
+  unmeasured.
 - Network variety: no MV/LV multi-zone or meshed cases; one objective.
 - Discrete decisions (taps, switching) untested; IVRSDP has no node/OBBT
   machinery.
@@ -100,11 +105,12 @@ them with the scripts in `examples/oa/`.
 
 ### B. IVRSDP performance (now)
 
-4. ~~13_4 slowness~~ done (finding 41: `kcl_split_size=6`, 206 → 34 s). Open:
-   IVROA's safe bound is still tighter on 13_4 (0.0065 vs 0.012%).
+4. ~~13_4 slowness~~ done (finding 41: `kcl_split_size=6`, 206 → 34 s). The
+   remaining gap to IVROA there is closed (finding 56).
 5. ~~8_2 safe-bound loss~~ largely done (finding 41: LP dual repair,
-   0.79 → 0.16%). Open: tighter magnitude bounds (FBBT/OBBT on z) to shrink
-   the box further.
+   0.79 → 0.16%). Rebuilt multipliers
+   made the box nearly irrelevant (finding 56); tighter magnitudes would now
+   help the secants instead.
 6. Scaling on harder *reduced* cases and stress scenarios (not the unreduced
    originals); Clarabel's multithreaded linear-solver backends.
 
@@ -149,6 +155,12 @@ them with the scripts in `examples/oa/`.
     multiplier LB with partly estimated error terms; not fully verified).
 
 ## Log
+
+- 2026-12-26: Cheaper bounds (finding 56): `multiplier_bound` rebuilds PSD
+  multipliers instead of repairing linear ones, `sdp_lower_bound` solves the
+  explicit dual in Mosek, `dispatch_secants` cut the thermal gaps
+  (2_4 / 8_2 DER ×2: 0.044% / 0.129%), and BranchFlowSDP has a bound of its own.
+  Next: update a built model in place across scenarios; faster assembly on 8_2.
 
 - 2026-12-08: Augmented-Lagrangian LB (finding 55, `augmented_lagrangian_lower_bound`): a
   sparse Cholesky convexity check (no QR) makes it verified except for the box

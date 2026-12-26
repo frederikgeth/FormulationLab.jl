@@ -85,9 +85,24 @@ closed_form = 230 * current                         # W
 
 ## On a feeder
 
-For a feeder, add linear-programming repair of the multipliers. It runs only
-when the safe bound trails the solver's dual objective by more than
-`repair_threshold`, and it can only raise the bound.
+On a feeder, `sdp_lower_bound` is the cheapest route when you do not need the
+relaxed voltages. It chooses the model form and the options for the solver:
+
+```julia
+r = sdp_lower_bound(network, Clarabel.Optimizer;   # or MosekTools.Optimizer
+    options = (s_base = 1e4, objective = :source_import))
+r.bound, r.best.status
+```
+
+Mosek is several times faster than Clarabel on the larger feeders and gives
+smaller gaps ([finding 56](oa_findings.md)). See
+[Cheap lower bounds](sdp_numerics.md#Cheap-lower-bounds) for the reuse of one
+solve across load scenarios.
+
+If you need a bound with a-priori rounding error terms, use
+`solve_sdp_opf(build; safe_bound = :rounded)`. Its multipliers can be repaired
+by linear programming, which runs only when the bound trails the solver's dual
+objective by more than `repair_threshold`:
 
 ```julia
 result = solve_sdp_opf(build; solver_options = oa_solver_options(:clarabel),
@@ -110,8 +125,8 @@ bound tried first, use the [bracket](certificates.md).
 ## Settings
 
 These are the defaults of `IVRSDP()` and `SDPOptions()`, except for the solver
-options and the repair solver, which you pass as above. They produced the
-results in Section 9 of the tech note.
+options, which you pass as above. The results in Section 9 of the tech note
+predate `dispatch_secants` and used the `:rounded` bound with repair.
 
 | Choice | Setting | Reason |
 |:--|:--|:--|
@@ -121,10 +136,10 @@ results in Section 9 of the tech note.
 | Clique coordinates | `clique_coordinates=:pivoted` | a voltage-first choice makes the solver fail (tech note, Section 8) |
 | Scaling | per unit by voltage region, clique coordinates normalized | a neutral voltage can be ``10^{-12}`` of a phase voltage |
 | Cone | real symmetric embedding of the Hermitian blocks | supported by Clarabel |
-| Strengthening | `current_bounds=true`, `port_rlt=true` | tech note, Section 4 |
+| Strengthening | `current_bounds=true`, `port_rlt=true`, `dispatch_secants=true` | tech note, Section 4 |
 | Solver | Clarabel with `oa_solver_options(:clarabel)` | static regularization ``10^{-7}``, iterative refinement |
-| Safe bound | on (`safe_bound=true`), repair threshold ``2\times10^{-4}`` | tech note, Section 6 |
-| Candidate | Ipopt with `tol = constr_viol_tol = 1e-10` | default tolerances leave the objective optimistic by about ``10^{-5}`` relative ([finding 40](oa_findings.md)) |
+| Safe bound | on (`safe_bound=true`), multipliers rebuilt per clique | [numerical profiles](sdp_numerics.md#Safe-bound) |
+| Candidate | Ipopt with `tol = constr_viol_tol = 1e-10`, `bound_relax_factor = 0` | default tolerances leave the objective optimistic by about ``10^{-5}`` relative ([finding 40](oa_findings.md)); the default bound relaxation by up to ``3\times10^{-8}`` (finding 56) |
 | Upper bound | `verified_upper_bound` on the solved exact model | a candidate is not proven feasible |
 
 ## If something goes wrong

@@ -1756,3 +1756,55 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
       voltage-magnitude row, i.e. structure proposed from metadata and checked
       exactly on the stored coefficients.
 
+56. **Cheaper and tighter IVRSDP bounds: rebuilt multipliers, the explicit dual
+    in Mosek, and dispatch-dependent current limits.** (`multiplier_bound`,
+    `sdp_lower_bound`, `dispatch_secants`; `examples/oa/sdp_lower_bound_panel.jl`.)
+    - **Rebuilt multipliers.** Most of the earlier "safe" loss did not come from
+      the relaxation. The solver's PSD multipliers were kept fixed and the
+      residual was charged against the box. Absorbing it in the PSD multipliers
+      and charging only their negative eigenvalues removes that loss without
+      an LP repair, at 0.001–0.05 s per bound. It is evaluated in ordinary
+      double precision, without rounding error terms.
+    - **Form.** Mosek is accurate on the explicit dual with shared clique
+      entries and tolerance 1e-10. On 13_4 base the gap is 5e-4 %, against
+      1.7e-2 % for the same model passed as built. Clarabel loses accuracy with shared
+      entries on 18_9 and does better on linked cliques.
+    - **Dispatch secants.** With binding thermal limits the relaxation let a
+      curtailed generator keep a large current. Two linear rows per phase
+      limit |I|² by the dispatch and cut the largest gaps by a factor of 2.6 to 7.5.
+    - **Results with Mosek**: 12 reduced ENWL feeders, four scenarios (base,
+      DER ×2, DER ×2 with i_max ×0.8, load ×1.2). 46 of 48 cases have a local
+      reference; no bound lies above it. In 43 of them the gap is at most
+      4.5e-3 %. The other three, and their gaps without the secants:
+      | case | gap | without secants | solve time |
+      |---|---|---|---|
+      | 2_4 DER ×2 | 0.044% | 0.177% | 3.6 s |
+      | 8_2 DER ×2 | 0.129% | 0.348% | 9.6 s |
+      | 8_2 DER ×2, i_max ×0.8 | 0.116% | 0.298% | 11.3 s |
+      Model building takes 4 s on 2_4 and 11 s on 8_2, about as long as the solves.
+    - **Results with Clarabel** (13_1, 18_9, 19_4, 3_2, 2_4): 0.045% on 2_4
+      DER ×2, otherwise 2e-5 to 4.1e-3 %, in 1–12 s. This is with static
+      regularization 1e-5; with 1e-7 the worst of the others was 2.4e-2 %.
+    - **A solver's dual objective is not a bound.** Mosek's lies above the local
+      optimum in 34 of the 46 cases, by up to 2e-4 %. BranchFlowSDP's on 18_9
+      base was above it by up to 0.27%, depending on the options.
+    - **Why BranchFlowSDP was weaker on 2_4 DER ×2** (1.78% against 0.18%).
+      Matrix KCL ties V Iᴴ across a bus but leaves the current Gram of each
+      line separate. One PSD block per bus over all incident currents
+      (`bus_current_moments=true`) brings the gap to 0.63%, the same as IVRSDP
+      without its derived current bounds. The secants alone give 0.25%, both
+      0.036% (solver values; safe bounds 0.264% and 0.079% with the secants). The blocks take about three times the solve time, so they
+      are off by default; the secants are on.
+    - **Reuse across loads.** The multipliers of one solve, evaluated on the
+      same network with other loads (12 feeders, base and DER ×2; no solve):
+      the median loss is 2 W at ±5 % load and 33 W at ±20 %. The worst cases are
+      1.1 kW and 4 kW at −5 % and +5 %, and 21 kW at +20 % (13_4 base).
+      Rows must be matched by their coefficients, because their order changes
+      with the data: matching by position loses megawatts.
+    - **Reference error.** Ipopt relaxes limits by 1e-8 by default
+      (`bound_relax_factor`), which put local objectives up to 2.6e-6 % too low.
+      The panels now set it to 0. Tiny negative gaps in earlier panels may come
+      from this.
+    - **Limits of the evidence.** One feeder family without delta devices, one
+      objective, one machine under varying load, and local references that are
+      not proven feasible.

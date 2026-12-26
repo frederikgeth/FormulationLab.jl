@@ -57,7 +57,8 @@ const OA_TIME_LIMIT=parse(Float64,get(ENV,"OA_TIME_LIMIT","120"))
 # appear above them. OA_NLP_TOL=default restores Ipopt's defaults.
 const OA_NLP_TOL=get(ENV,"OA_NLP_TOL","1e-10")
 _oa_nlp_options()=OA_NLP_TOL=="default" ? ivr_ipopt_options(max_cpu_time=OA_TIME_LIMIT) :
-    merge(ivr_ipopt_options(max_cpu_time=OA_TIME_LIMIT),(tol=parse(Float64,OA_NLP_TOL),constr_viol_tol=parse(Float64,OA_NLP_TOL)))
+    merge(ivr_ipopt_options(max_cpu_time=OA_TIME_LIMIT),(tol=parse(Float64,OA_NLP_TOL),constr_viol_tol=parse(Float64,OA_NLP_TOL),
+        bound_relax_factor=0.0))  # Ipopt's default relaxes the limits by 1e-8: enough for tiny negative gaps
 _oa_optimizer(s)=s in (:clarabel,:clarabel_reg) ? Clarabel.Optimizer : s==:mosek ? _oa_mosek_optimizer() : Ipopt.Optimizer
 # Mosek solve form tried first (the other is the fallback). Form 1 (primal)
 # was the default until 2026-12-06: before `rlt_basis=:combine`, the dual

@@ -39,7 +39,8 @@ function seed!(model;objective_scale,row_scales)
         factor=if obj.func isa VariableRef
             1/objective_scale
         else
-            i=EXT.row(opt,optimizer_index(c))
+            i=isdefined(EXT,:row) ? EXT.row(opt,optimizer_index(c)) :      # removed in Ipopt.jl 1.17.3
+                MOI.Utilities.rows(opt.model,optimizer_index(c))
             i isa Int && 1<=i<=length(row_scales) && !(i in seen) || error("invalid row mapping")
             push!(seen,i);row_scales[i]/objective_scale
         end

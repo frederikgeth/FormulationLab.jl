@@ -28,6 +28,15 @@ moment: `:pivoted` (default, column-pivoted QR), `:voltages_first` or
 `:currents_first` (experimental; they prefer voltage or current coordinates and
 complete the set with the others). In exact arithmetic the choice does not
 change the relaxation; it changes the coordinates the solver works in.
+`consistency` chooses how chordal cliques agree on their overlaps: `:local`
+(linking rows, the default above 32 coordinates), `:shared` (one global matrix)
+or `:substituted` (a child's separator entries are its parent's expressions;
+cliques whose coordinate map would exceed `clique_map_limit` keep linking rows).
+All three describe the same relaxation; `:substituted` is meant for the explicit
+dual of `sdp_lower_bound`.
+`dispatch_secants` adds valid rows per phase that limit the squared current
+of generators, sources and constant-power loads as a function of the dispatch,
+also where the P/Q box contains zero and `port_rlt` does not apply.
 For chordal models, `kcl_split_size` replaces a high-degree nodal balance by an
 exact tree of auxiliary partial-current balances. This limits the support of
 each homogeneous equation without changing the electrical state projection.
@@ -59,10 +68,12 @@ Base.@kwdef struct SDPOptions
     kcl_split_size::Int = 6
     state_scaling::Symbol = profile==:clarabel ? :voltage_region : :global
     consistency::Symbol = :auto
+    clique_map_limit::Float64 = 20.0
     recovery::Symbol = profile==:clarabel ? :anchor : :dominant
     lnc::Symbol = :off
     voltage_lncs::Vector{VoltageLNC} = VoltageLNC[]
     port_rlt::Bool = true
+    dispatch_secants::Bool = true
 end
 
 struct SDPInapplicableError <: Exception
@@ -225,7 +236,8 @@ function build_sdp_opf(input, optimizer=default_sdp_optimizer(); options::SDPOpt
     options.objective in (:cost,:source_import,:feasibility) || throw(ArgumentError("unknown SDP objective"))
     options.lnc in (:off,:lines) || throw(ArgumentError("lnc must be :off or :lines"))
     options.decomposition in (:auto,:dense,:chordal) || throw(ArgumentError("unknown SDP decomposition"))
-    options.consistency in (:auto,:local,:shared) || throw(ArgumentError("unknown clique consistency"))
+    options.consistency in (:auto,:local,:shared,:substituted) || throw(ArgumentError("unknown clique consistency"))
+    options.clique_map_limit>=1 || throw(ArgumentError("clique_map_limit must be at least 1"))
     options.clique_size>=1 || throw(ArgumentError("clique_size must be positive"))
     options.clique_merge in (:size,:cost) || throw(ArgumentError("unknown clique merge policy"))
     options.delta_dispatch in (:conductor,:coil) || throw(ArgumentError("unknown delta dispatch convention"))
@@ -314,7 +326,7 @@ function build_sdp_opf(input, optimizer=default_sdp_optimizer(); options::SDPOpt
         :bound_report=>bound_info,:face_equations=>face_rows,:derived_current_bounds=>length(derived),
         :max_kcl_support=>max_kcl_support,:split_kcl_rows=>split_kcl_rows,
         :kcl_auxiliary_coordinates=>kcl_auxiliaries,:kcl_split_size=>options.kcl_split_size)
-    diagnostics[:port_rlt_diagnostics]=NamedTuple[]
+    diagnostics[:port_rlt_diagnostics]=NamedTuple[];diagnostics[:dispatch_secants]=0
     diagnostics[:load_envelope_secant_diagnostics]=NamedTuple[]
     scales,scaling_info=_sdp_state_scales(net,voltage,devices,limits,size(A,2),vb,options.state_scaling)
     diagnostics[:state_scaling]=scaling_info
@@ -375,6 +387,14 @@ function build_sdp_opf(input, optimizer=default_sdp_optimizer(); options::SDPOpt
         if family==:load
             _sdp_load_law!(model,net,id,d,v,s,lift,terminal_rows,vb,sb;voltage_range,
                 skipped_secants=diagnostics[:load_envelope_secant_diagnostics])
+            if options.dispatch_secants && _soc===nothing && lowercase(get(d,"model","constant_power"))=="constant_power"
+                pn=_sdp_vector(d,"p_nom",n);qn=_sdp_vector(d,"q_nom",n)
+                for k in 1:n
+                    diagnostics[:dispatch_secants]+=_add_dispatch_secants!(model,
+                        real(lift(v[k],v[k])),real(lift(i[k],i[k])),real(s[k]),imag(s[k]),
+                        voltage_range(v[k])./vb,(pn[k],pn[k],qn[k],qn[k])./sb,Inf,Inf)
+                end
+            end
         elseif family==:ibr_internal
             if get(d,"dc_link_coupled",false)
                 for (key,lower) in (("p_dc_min",true),("p_dc_max",false))
@@ -423,7 +443,7 @@ function build_sdp_opf(input, optimizer=default_sdp_optimizer(); options::SDPOpt
                     end
                 end
             end
-            if options.port_rlt &&
+            if (options.port_rlt || options.dispatch_secants) &&
                family in (:generator,:voltage_source)
                 pl,pu=boxes[:p];ql,qu=boxes[:q]
                 if all(x->x!==nothing,(pl,pu,ql,qu))
@@ -435,6 +455,12 @@ function build_sdp_opf(input, optimizer=default_sdp_optimizer(); options::SDPOpt
                     end
                     imax=port_limits("i_max");smax=port_limits("s_max")
                     for k in 1:n
+                        if options.dispatch_secants
+                            diagnostics[:dispatch_secants]+=_add_dispatch_secants!(model,
+                                real(lift(v[k],v[k])),real(lift(i[k],i[k])),real(s[k]),imag(s[k]),
+                                voltage_range(v[k])./vb,(pl[k],pu[k],ql[k],qu[k])./sb,imax[k]/ib,smax[k]/sb)
+                        end
+                        options.port_rlt || continue
                         idk="$family/$id/$k"
                         port_bounds,reason=_port_rlt_bounds(voltage_range(v[k]),
                             pl[k],pu[k],ql[k],qu[k];imax=imax[k],smax=smax[k])
@@ -512,9 +538,10 @@ function build_sdp_opf(input, optimizer=default_sdp_optimizer(); options::SDPOpt
     end
     diagnostics[:removed_affine_constraints]=options.preprocess ? _sdp_preprocess_affine!(model) : 0
     if optimizer isa _SDPDefaultOptimizer
-        local_cliques=diagnostics[:decomposition]==:chordal && get(diagnostics,:consistency,:shared)==:local
-        JuMP.set_optimizer(model,default_sdp_optimizer(local_cliques ? :chordal : :dense))
-        diagnostics[:optimizer_profile]=local_cliques ? :clarabel_chordal : :clarabel_dense
+        optimizer_profile=diagnostics[:decomposition]!=:chordal ? :dense :
+            get(diagnostics,:consistency,:shared)==:local ? :chordal : :chordal_shared
+        JuMP.set_optimizer(model,default_sdp_optimizer(optimizer_profile))
+        diagnostics[:optimizer_profile]=Symbol(:clarabel_,optimizer_profile)
     else
         diagnostics[:optimizer_profile]=:caller_supplied
     end
@@ -549,7 +576,7 @@ an OPF optimality gap. See the `SDPBuild` method for the safe bound
 (`safe_bound`, `repair_*` keywords).
 """
 function solve_sdp_opf(input, optimizer=default_sdp_optimizer(); options=SDPOptions(),solver_options=(),
-        safe_bound::Bool=true,repair_optimizer=nothing,repair_solver_options=(),repair_threshold=0.0)
+        safe_bound::Union{Bool,Symbol}=true,repair_optimizer=nothing,repair_solver_options=(),repair_threshold=0.0)
     build=build_sdp_opf(input,optimizer;options)
     solve_sdp_opf(build;solver_options,safe_bound,repair_optimizer,repair_solver_options,repair_threshold)
 end
@@ -561,20 +588,37 @@ end
 Solve an already-built SDP without rebuilding its constraints or cuts.
 
 With `safe_bound=true` (default), `numerical_diagnostics[:safe_bound]` holds the
-safe lower bound (W) of `oa_model_safe_bound` for any solver status with duals:
-conic multipliers projected onto their dual cones, Lagrangian minimised over
-the model's box intersected with the entry box `model.ext[:oa_entry_box]`
-(see `numerical_diagnostics[:safe_bound_box]`). Evidence level: the entry box
-comes from network magnitude rows whose arithmetic carries a-priori rounding
-bounds, but the mapping from network data to those rows is not verified, so
-this is a safe bound, not a verified one. `repair_optimizer` (an LP solver)
-repairs the linear multipliers when the bound trails the dual objective by
-more than `repair_threshold`. A failing safe bound never fails the solve: it
-is `nothing` and `numerical_diagnostics[:safe_bound_error]` holds the message.
-`safe_bound=false` skips it (it costs time on every solve).
+lower bound (W) of [`multiplier_bound`](@ref) for any solver status with duals:
+the PSD multipliers are rebuilt from the linear ones and their cone violation is
+charged against the block diagonals, using the entry box
+`model.ext[:oa_entry_box]` (see `numerical_diagnostics[:safe_bound_box]`). It
+costs one eigendecomposition per clique and uses ordinary double precision.
+
+`safe_bound=:rounded` uses `oa_model_safe_bound` instead: solver multipliers
+projected onto their cones and evaluated with a-priori rounding error bounds.
+`repair_optimizer` (an LP solver) then repairs the linear multipliers when the
+bound trails the dual objective by more than `repair_threshold`; passing one
+selects this method. It is weaker or much slower on large feeders.
+
+Evidence level of both: the box comes from network magnitude rows, and the
+mapping from network data to those rows is not verified. A failing bound never
+fails the solve: it is `nothing` and `numerical_diagnostics[:safe_bound_error]`
+holds the message. `safe_bound=false` skips it.
 """
-function solve_sdp_opf(build::SDPBuild;solver_options=(),safe_bound::Bool=true,repair_optimizer=nothing,repair_solver_options=(),repair_threshold=0.0)
+function _sdp_safe_bound(build,method;repair...)
+    JuMP.objective_sense(build.model)==JuMP.MOI.MIN_SENSE || return nothing
+    if method==:rounded
+        s=oa_model_safe_bound(build.model;scale=build.objective_scale,repair...)
+    else
+        JuMP.has_duals(build.model) || return (bound=-Inf,finite=false,unboxed=-1,residual=NaN,charge=NaN,unmatched=0,method)
+        P=SafeBoundProblem(build);s=multiplier_bound(P,SafeMultipliers(P,build.model))
+    end
+    s===nothing ? nothing : (;s...,method)
+end
+function solve_sdp_opf(build::SDPBuild;solver_options=(),safe_bound::Union{Bool,Symbol}=true,repair_optimizer=nothing,repair_solver_options=(),repair_threshold=0.0)
     haskey(build.model.ext,:soc_policy) && throw(ArgumentError("use solve_soc_opf for an SOC build; PSD completion is not valid for indefinite moments"))
+    safe_bound in (true,false,:multiplier,:rounded) || throw(ArgumentError("safe_bound must be true, false, :multiplier or :rounded"))
+    bound_method=safe_bound===true ? (repair_optimizer===nothing ? :multiplier : :rounded) : safe_bound
     options=build.options
     _set_solver_options!(build.model,solver_options)
     export_meta=_result_export_start(build)
@@ -583,11 +627,11 @@ function solve_sdp_opf(build::SDPBuild;solver_options=(),safe_bound::Bool=true,r
     # Safe lower bound (W) for any solver status with duals: projected conic
     # multipliers over the entry box of the AC lift (oa_model_safe_bound).
     pop!(build.numerical_diagnostics,:safe_bound_error,nothing)
-    build.numerical_diagnostics[:safe_bound]=if !safe_bound
+    build.numerical_diagnostics[:safe_bound]=if safe_bound===false
         nothing
     else
         try
-            JuMP.objective_sense(build.model)==JuMP.MOI.MIN_SENSE ? oa_model_safe_bound(build.model;scale=build.objective_scale,repair_optimizer,repair_solver_options,repair_threshold) : nothing
+            _sdp_safe_bound(build,bound_method;repair_optimizer,repair_solver_options,repair_threshold)
         catch e
             build.numerical_diagnostics[:safe_bound_error]=first(sprint(showerror,e),300)
             nothing

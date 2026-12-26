@@ -25,13 +25,13 @@ const _BRACKET_LB_NOTES=Dict(
     :multiplier=>["multiplier LB: several error terms are estimates, not bounds: the eigensolver error, the formation error of ZᵀHZ, the dense-path inverse norm from a floating-point SVD, and the summation term ρ (it does not cover the evaluation of the gradient terms)",
                   "multiplier LB: null-space residual in approximate QR coordinates, assembly cancellation and the IVROA box (quadratic-row implications) are not verified (finding 48)",
                   "multiplier LB: network→model mapping not verified"],
-    :ivrsdp=>["conic LB (IVRSDP): safe bound with a-priori rounding error terms; not verified: box provenance (IVRSDP magnitude rows), network→model mapping"],
+    :ivrsdp=>["conic LB (IVRSDP): evaluated in ordinary double precision, without rounding error terms unless a repair optimizer selects the rounded method; not verified: box provenance (IVRSDP magnitude rows), network→model mapping"],
     :ivroa=>["conic LB (IVROA): safe bound with a-priori rounding error terms; not verified: box provenance (IVROA bound pipeline), network→model mapping"])
 
 # The multiplier bound has estimated (not bounded) error terms, so it ranks below
 # the augmented-Lagrangian bound although it is usually tighter.
 const _BRACKET_LB_EVIDENCE=Dict(:augmented_lagrangian=>:rounding_aware_box_unverified,:multiplier=>:rounding_estimated,
-                                :ivrsdp=>:safe_conic,:ivroa=>:safe_conic)
+                                :ivrsdp=>:numerical_conic,:ivroa=>:safe_conic)
 
 # IVRNLPOptions fields that do not change the optimisation problem in SI units:
 # unit/row scalings and exact lifts, as documented in `IVRNLPOptions`. `s_base`
@@ -163,7 +163,8 @@ above the UB, empty otherwise), `lower_bound`, `upper_bound`, `gap_percent`,
 `lower_source` (`:augmented_lagrangian`, `:multiplier`, `:ivrsdp`, `:ivroa`),
 `lower_evidence` (`:rounding_aware_box_unverified` for `augmented_lagrangian_lower_bound`,
 `:rounding_estimated` for the multiplier bound, whose error terms are partly
-estimates, `:safe_conic` for the conic bounds; a NaN lower bound counts as −Inf),
+estimates, `:numerical_conic` for IVRSDP's bound in double precision, `:safe_conic` for IVROA's
+with rounding error terms; a NaN lower bound counts as −Inf),
 `upper_evidence` (`:verified_model_relative` or `:none`), `fully_verified=false`,
 `unverified` (the steps not verified, for both bounds), `candidate` (solver
 objective, W), `lower` (the post-solve results by method), `upper`,

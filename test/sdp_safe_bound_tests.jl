@@ -82,7 +82,8 @@ end
             @test b.numerical_diagnostics[:safe_bound_box]==:recorded
             eb=b.model.ext[:oa_entry_box]
             @test !isempty(eb)
-            s=solve_sdp_opf(b;solver_options=(verbose=false,)).numerical_diagnostics[:safe_bound]
+            # Plain Clarabel can stop far from the optimum on the shared-moment form.
+            s=solve_sdp_opf(b;solver_options=oa_solver_options(:clarabel)).numerical_diagnostics[:safe_bound]
             # Valid, finite and tight (Hermitian PSD multipliers are projected too).
             @test s!==nothing && s.finite && s.bound<=exact+1e-7*abs(exact) && s.bound>=exact-1e-3*abs(exact)
             # Lifted AC points with active limits lie in the entry box on this path too.

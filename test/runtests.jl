@@ -121,6 +121,8 @@ using OpenDSSDirect
     include("branch_flow_sdp_tests.jl")
     include("branch_flow_sdp_extended_tests.jl")
     include("branch_flow_sdp_v3_tests.jl")
+    include("bus_current_moment_tests.jl")
+    include("multiplier_bound_tests.jl")
     include("soc_tests.jl")
     include("oa_tests.jl")
     include("oa_safe_bound_tests.jl")

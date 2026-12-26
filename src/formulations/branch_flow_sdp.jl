@@ -22,6 +22,8 @@ Base.@kwdef struct BranchFlowSDPOptions
     voltage_lncs::Vector{VoltageLNC} = VoltageLNC[]
     implied_current_limits::Bool = true
     port_rlt::Bool = true
+    dispatch_secants::Bool = true
+    bus_current_moments::Bool = false
     voltage_decomposition::Symbol = :auto
     chordal_ordering::Symbol = :minimum_degree
     voltage_clique_size::Int = 32
@@ -1689,6 +1691,233 @@ function _bfm_source_limits!(model, s, current, data, device, label, sb, ib)
     end
 end
 
+# Joint moment of all currents that meet at a bus. Matrix KCL ties V·Iᴴ of the
+# elements together, but not their products I·Iᴴ: each element has its own
+# current Gram, and nothing says these are Grams of currents that sum to zero.
+# For a bus with currents u₁, …, u_E, KCL gives the live currents of one line as
+# u_c = −(Σ_{e≠c} B_e·u_e + Y·V). The remaining coordinates y = [V; u_e; grounded
+# u_c] get a moment H ⪰ 0 whose diagonal blocks ARE the element moments; only the
+# products between different elements are new variables. The Gram of the
+# eliminated currents is then the only equality needed (their products with V
+# follow from matrix KCL). Valid for every AC point. Buses with sources, switches, transformers, capacitors or
+# constant-impedance loads are left out (reported in `skipped`).
+function _bfm_bus_current_moments!(model, net, voltage_moments, edges, components,
+                                   zb)
+    excluded = Set{String}(String(s["bus"]) for s in values(net["voltage_source"]))
+    for (_, switch) in get(net, "switch", Dict()), key in ("bus_from", "bus_to")
+        push!(excluded, String(switch[key]))
+    end
+    for (kind, table) in get(net, "transformer", Dict()), (_, data) in table
+        for bus in (kind == "n_winding" ? [w["bus"] for w in data["windings"]] :
+                    [data["bus_from"], data["bus_to"]])
+            push!(excluded, String(bus))
+        end
+    end
+    incident = Dict{String,Vector{Any}}()
+    for e in edges
+        n = size(e.L, 1); E = Matrix{Float64}(I, n, n)
+        push!(get!(incident, e.parent, Any[]), (; kind=:line_parent, id=e.id, line=true, B=E, cross=e.parent_matrix, gram=e.endpoint_current_parent))
+        push!(get!(incident, e.child, Any[]), (; kind=:line_child, id=e.id, line=true, B=E, cross=e.child_matrix, gram=e.endpoint_current_child))
+    end
+    for r in components
+        r.J === nothing && (push!(excluded, r.bus); continue)
+        sign = r.law == :dispatch ? -1.0 : 1.0
+        push!(get!(incident, r.bus, Any[]), (; kind=r.family, id=r.id, line=false, B=sign * Matrix{Float64}(r.D'), cross=r.C, gram=r.J))
+    end
+    shunts = Dict{String,Matrix{ComplexF64}}()
+    for (_, shunt) in get(net, "shunt", Dict())
+        bus = String(shunt["bus"]); n = length(net["bus"][bus]["terminal_names"])
+        Y = _l3f_shunt_matrix(shunt, n) * zb
+        shunts[bus] = haskey(shunts, bus) ? shunts[bus] + Y : Y
+    end
+    applied = 0; largest = 0; skipped = String[]; records = NamedTuple[]
+    for (bus, elements) in sort!(collect(incident); by=first)
+        length(elements) >= 2 || continue
+        bus in excluded && (push!(skipped, bus); continue)
+        live = _bfm_live_positions(net, bus); W = voltage_moments[bus]
+        c = findfirst(e -> e.line, elements)
+        c === nothing && (push!(skipped, bus); continue)
+        # y coordinates as (element, channel); element 0 is the voltage
+        y = [[(0, a) for a in live];
+             [(e, k) for e in eachindex(elements) for k in axes(elements[e].B, 2)
+              if e != c || !(k in live)]]
+        m = length(y); H = zeros(JuMP.GenericAffExpr{ComplexF64,JuMP.VariableRef}, m, m)
+        for q in 1:m, p in 1:q
+            (e, a), (f, k) = y[p], y[q]
+            H[p, q] = f == 0 ? W[a, k] : e == 0 ? elements[f].cross[a, k] :
+                e == f ? elements[f].gram[a, k] :
+                (JuMP.@variable(model) + im * JuMP.@variable(model))
+            p == q || (H[q, p] = conj(H[p, q]))
+        end
+        _sdp_require_psd!(model, H)
+        # u_c[t] = R[t, :]·y on the live terminals
+        shunt = get(shunts, bus, nothing)
+        R = zeros(ComplexF64, length(live), m)
+        for (r, t) in enumerate(live), (q, (e, k)) in enumerate(y)
+            R[r, q] = e == 0 ? (shunt === nothing ? 0.0 : -shunt[t, k]) :
+                e == c ? 0.0 : -elements[e].B[t, k]
+        end
+        RH = _sdp_left_product(R, H); gram = elements[c].gram
+        function match!(f, i, j)
+            @constraint(model, real(f - gram[i, j]) == 0)
+            i == j || @constraint(model, imag(f - gram[i, j]) == 0)
+        end
+        for (r, i) in enumerate(live)
+            for (s, j) in enumerate(live)
+                j >= i && match!(_sdp_combination((conj(x) for x in view(R, s, :)), view(RH, r, :)), i, j)
+            end
+            for (q, (e, k)) in enumerate(y)
+                e == c && match!(RH[r, q], i, k)
+            end
+        end
+        push!(records, (; bus, y, elements=[(e.kind, e.id) for e in elements], H))
+        applied += 1; largest = max(largest, m)
+    end
+    model.ext[:bus_current_moments] = records
+    (; applied, skipped, largest_order=largest)
+end
+
+# Largest coil current of a load or generator consistent with its power data and
+# the declared voltage floor; `Inf` when the data give none. Delta dispatch with
+# terminal currents (three-terminal delta) is left to KCL.
+function _bfm_element_current_bound(net, record, data, k, source_pu, vb)
+    record.current_kind == :coil || return Inf
+    n = size(record.D, 1); label = "$(record.family)/$(record.id)"
+    vector(key) = haskey(data, key) ? _sdp_vector(data, key, n) : nothing
+    row = _SDPRow(h => ComplexF64(record.D[k, h]) for h in axes(record.D, 2) if !iszero(record.D[k, h]))
+    low, _ = _bfm_voltage_range(net, record.bus, row, source_pu, vb)
+    low > 0 || return Inf
+    if record.family == :load
+        record.law == :constant_power || return Inf
+        p, q = vector("p_nom"), vector("q_nom")
+        return hypot(p[k], q[k]) / low * (1 + 1e-12)
+    end
+    box = map(key -> haskey(data, key) && (data[key] isa Real || length(data[key]) == n) ? vector(key) : nothing,
+              ("p_min", "p_max", "q_min", "q_max"))
+    any(isnothing, box) && return Inf
+    hypot(max(abs(box[1][k]), abs(box[2][k])), max(abs(box[3][k]), abs(box[4][k]))) / low * (1 + 1e-12)
+end
+
+# Entry box for `multiplier_bound`: magnitudes of the AC state (terminal
+# voltages, series line currents, element currents) propagated through the line
+# drops, KCL and the declared or implied limits, as for IVRSDP. The box is not
+# imposed on the model. Buses with switches or transformers contribute no KCL
+# row; blocks without a finite magnitude are left to the generic box rules.
+function _bfm_record_entry_box!(model, net, moments, edges, components, context,
+                                source_pu, vb, ib)
+    index = Dict{Any,Int}(); coordinate(key) = get!(index, key, length(index) + 1)
+    rows = Any[]; fixed = Dict{Int,ComplexF64}()
+    add!(row, bound=0.0) = push!(rows, (row, Float64(bound)))
+    kcl = Dict{String,Vector{_SDPRow}}()
+    for (bus, data) in net["bus"]
+        n = length(data["terminal_names"]); kcl[bus] = [_SDPRow() for _ in 1:n]
+        grounded = setdiff(1:n, _bfm_live_positions(net, bus))
+        for k in 1:n; coordinate((:v, bus, k)); end
+        for k in grounded; add!(_sdp_e(index[(:v, bus, k)])); end
+        if haskey(source_pu, bus)
+            for k in 1:n; fixed[index[(:v, bus, k)]] = source_pu[bus][k]; end
+        end
+        for (name, maps) in _bfm_voltage_maps(net, bus), row in maps
+            isempty(row) && continue
+            _, hi = _bfm_voltage_range(net, bus, row, source_pu, vb)
+            isfinite(hi) && add!(_SDPRow(index[(:v, bus, k)] => c for (k, c) in row), _sdp_up(hi / vb, 1))
+        end
+    end
+    terminal = Dict{Any,Vector{_SDPRow}}()
+    for e in edges
+        n = size(e.L, 1)
+        series = [_sdp_e(coordinate((:line, e.id, k))) for k in 1:n]
+        ends = ((e.parent, 1.0, e.Yp, :line_parent), (e.child, -1.0, e.Yc, :line_child))
+        for k in 1:n
+            drop = _sdp_e(index[(:v, e.parent, k)])
+            _sdp_add!(drop, _sdp_e(index[(:v, e.child, k)]), -1)
+            for h in 1:n; _sdp_add!(drop, series[h], -e.Z[k, h]); end
+            add!(drop)
+        end
+        for (bus, sign, Y, kind) in ends
+            terminal[(kind, e.id)] = map(1:n) do k
+                row = _SDPRow(); _sdp_add!(row, series[k], sign)
+                for h in 1:n; iszero(Y[k, h]) || _sdp_add!(row, _sdp_e(index[(:v, bus, h)]), Y[k, h]); end
+                _sdp_add!(kcl[bus][k], row); row
+            end
+        end
+    end
+    limit!(row, value) = isfinite(value) && add!(row, _sdp_up(value, 1))
+    for b in context.lines, k in eachindex(b.implied_series_current)
+        limit!(_sdp_e(index[(:line, b.id, k)]), b.implied_series_current[k] / ib)
+        limit!(terminal[(:line_parent, b.id)][k], b.effective_endpoint_current_parent[k] / ib)
+        limit!(terminal[(:line_child, b.id)][k], b.effective_endpoint_current_child[k] / ib)
+    end
+    for r in components
+        m = size(r.D, 1); source = r.law == :fixed_voltage
+        sign = r.law in (:dispatch, :fixed_voltage) ? -1.0 : 1.0
+        r.J === nothing && !source && (push!(context.open, r.bus); continue)
+        rows_u = [_sdp_e(coordinate((r.family, r.id, k))) for k in 1:m]
+        terminal[(r.family, r.id)] = rows_u
+        for b in axes(r.D, 2), k in 1:m
+            iszero(r.D[k, b]) || _sdp_add!(kcl[r.bus][b], rows_u[k], sign * r.D[k, b])
+        end
+        source && continue
+        for k in 1:m
+            limit!(rows_u[k], get(context.currents, (r.family, r.id, k), Inf))
+        end
+    end
+    for (_, shunt) in get(net, "shunt", Dict())
+        bus = String(shunt["bus"]); n = length(kcl[bus])
+        Y = _l3f_shunt_matrix(shunt, n) * (vb / ib)
+        for k in 1:n, h in 1:n
+            iszero(Y[k, h]) || _sdp_add!(kcl[bus][k], _sdp_e(index[(:v, bus, h)]), Y[k, h])
+        end
+    end
+    for (bus, balance) in kcl
+        bus in context.open && continue
+        for k in _bfm_live_positions(net, bus); isempty(balance[k]) || add!(balance[k]); end
+    end
+    mz = _sdp_magnitude_bounds(length(index), rows, fixed)
+    magnitude(row) = sum((abs(c) * mz[k] for (k, c) in row if !iszero(c)); init=0.0) * (1 + 1e-12)
+    voltage(bus) = [mz[index[(:v, bus, k)]] for k in eachindex(net["bus"][bus]["terminal_names"])]
+    box = get!(() -> Dict{JuMP.VariableRef,NTuple{2,Float64}}(), model.ext, :oa_entry_box)
+    # The canonical lift gives every variable of an entry (also the two halves
+    # of a real embedding) the value of that entry's real or imaginary part.
+    function record!(H, M)
+        for a in axes(H, 1), b in axes(H, 2)
+            r = M[a] * M[b]; isfinite(r) || continue
+            for part in (real, imag)
+                f = part(H[a, b]); f isa Real && continue
+                for v in keys(f.terms)
+                    low = a == b && part === real ? 0.0 : -r; old = get(box, v, (-Inf, Inf))
+                    box[v] = (max(old[1], low), min(old[2], r))
+                end
+            end
+        end
+    end
+    for (bus, W) in moments; record!(W, voltage(bus)); end
+    for e in edges
+        n = size(e.L, 1)
+        record!(context.edge_blocks[e.id], [voltage(e.parent); [mz[index[(:line, e.id, k)]] for k in 1:n]])
+    end
+    for r in components
+        u = haskey(terminal, (r.family, r.id)) ? magnitude.(terminal[(r.family, r.id)]) : nothing
+        if r.law == :fixed_voltage
+            for (x, bound) in zip(r.current, u), part in (real(x), imag(x)), v in keys(part.terms)
+                isfinite(bound) && (box[v] = (-bound, bound))
+            end
+        elseif r.block !== nothing
+            record!(r.block, [voltage(r.bus)[r.live]; u])
+        end
+    end
+    # Products between elements in the bus current moments are single variables.
+    for m in get(model.ext, :bus_current_moments, ())
+        M = [e == 0 ? voltage(m.bus)[k] : magnitude(terminal[m.elements[e]][k]) for (e, k) in m.y]
+        for p in eachindex(M), q in 1:p-1
+            (m.y[p][1] == m.y[q][1] || m.y[q][1] == 0) && continue
+            r = M[p] * M[q]; isfinite(r) || continue
+            for part in (real, imag), v in keys(part(m.H[q, p]).terms); box[v] = (-r, r); end
+        end
+    end
+    count(isfinite, mz), length(mz)
+end
+
 """Build the matrix-KCL branch-flow SDP on its declared component slice."""
 function build_branch_flow_sdp(input, optimizer=default_sdp_optimizer();
                                options::BranchFlowSDPOptions=BranchFlowSDPOptions())
@@ -1985,6 +2214,7 @@ function build_branch_flow_sdp(input, optimizer=default_sdp_optimizer();
 
     objective = JuMP.AffExpr(0.0)
     port_rlt_diagnostics = NamedTuple[]
+    dispatch_secants = 0
     load_envelope_secant_diagnostics = NamedTuple[]
     function add_dispatch!(family, id, data, device)
         bus = device.bus
@@ -2054,7 +2284,7 @@ function build_branch_flow_sdp(input, optimizer=default_sdp_optimizer();
             layout.terminal_count, "$family/$id")
         imax = _bfm_phase_vector(data, "i_max", layout.positions,
             layout.terminal_count, "$family/$id")
-        if options.port_rlt
+        if options.port_rlt || options.dispatch_secants
             pmin = _bfm_phase_vector(data, "p_min", layout.positions,
                 layout.terminal_count, "$family/$id")
             pmax = _bfm_phase_vector(data, "p_max", layout.positions,
@@ -2074,6 +2304,15 @@ function build_branch_flow_sdp(input, optimizer=default_sdp_optimizer();
                     voltage_gram = delta_terminal ?
                         voltage_moments[bus][position, position] :
                         _bfm_voltage_product(voltage_moments[bus], row, row)
+                    if options.dispatch_secants
+                        dispatch_secants += _add_dispatch_secants!(model,
+                            real(voltage_gram), real(current_gram[position, position]), p[k], q[k],
+                            _bfm_voltage_range(net, bus, row, source_pu, vb) ./ vb,
+                            (pmin[k], pmax[k], qmin[k], qmax[k]) ./ sb,
+                            (imax === nothing ? Inf : imax[k]) / ib,
+                            (smax === nothing ? Inf : smax[k]) / sb)
+                    end
+                    options.port_rlt || continue
                     bounds, reason = _port_rlt_bounds(
                         _bfm_voltage_range(net, bus, row, source_pu, vb),
                         pmin[k], pmax[k], qmin[k], qmax[k];
@@ -2174,6 +2413,16 @@ function build_branch_flow_sdp(input, optimizer=default_sdp_optimizer();
                 skipped_secants=load_envelope_secant_diagnostics)
             append!(s, local_moment.power)
             terminal = local_moment.terminal
+            if options.dispatch_secants && law == "constant_power"
+                for k in 1:n
+                    row = _SDPRow(h => ComplexF64(D[k, h]) for h in axes(D, 2) if !iszero(D[k, h]))
+                    dispatch_secants += _add_dispatch_secants!(model,
+                        real(_bfm_voltage_product(W, row, row)), real(local_moment.J[k, k]),
+                        real(s[k]), imag(s[k]),
+                        _bfm_voltage_range(net, device.bus, row, source_pu, vb) ./ vb,
+                        (p[k], p[k], q[k], q[k]) ./ sb, Inf, Inf)
+                end
+            end
             push!(component_records, (; family=:load, id=String(id), bus=device.bus,
                 D, block=local_moment.block, C=local_moment.C, J=local_moment.J,
                 live=local_moment.live, law=Symbol(law), current_kind=:coil))
@@ -2278,6 +2527,33 @@ function build_branch_flow_sdp(input, optimizer=default_sdp_optimizer();
             matrix_kcl_count += 1
         end
     end
+    bus_moment_diagnostics = options.bus_current_moments ?
+        _bfm_bus_current_moments!(model, net, voltage_moments, edge_records,
+            component_records, zb) :
+        (; applied=0, skipped=String[], largest_order=0)
+    element_currents = Dict{Tuple{Symbol,String,Int},Float64}()
+    for r in component_records
+        r.J === nothing && continue
+        data = net[String(r.family)][r.id]
+        for k in axes(r.D, 1)
+            element_currents[(r.family, r.id, k)] =
+                _bfm_element_current_bound(net, r, data, k, source_pu, vb) / ib
+        end
+    end
+    open_buses = Set{String}()
+    for (_, switch) in get(net, "switch", Dict()), key in ("bus_from", "bus_to")
+        push!(open_buses, String(switch[key]))
+    end
+    for (kind, table) in get(net, "transformer", Dict()), (_, data) in table
+        for bus in (kind == "n_winding" ? [w["bus"] for w in data["windings"]] :
+                    [data["bus_from"], data["bus_to"]])
+            push!(open_buses, String(bus))
+        end
+    end
+    magnitude_bounded, magnitude_count = _bfm_record_entry_box!(model, net,
+        voltage_moments, edge_records, component_records,
+        (; lines=line_bound_diagnostics, currents=element_currents,
+           open=open_buses, edge_blocks), source_pu, vb, ib)
     model.ext[:branch_flow_balance] = balance
     model.ext[:branch_flow_matrix_kcl] = matrix_kcl
     objective_scale = options.scale_objective ?
@@ -2321,12 +2597,16 @@ function build_branch_flow_sdp(input, optimizer=default_sdp_optimizer();
         :device_bound_diagnostics => device_bound_diagnostics,
         :implied_current_limits => options.implied_current_limits,
         :port_rlt_diagnostics => port_rlt_diagnostics,
+        :dispatch_secants => dispatch_secants,
+        :bus_current_moments => bus_moment_diagnostics,
         :load_envelope_secant_diagnostics => load_envelope_secant_diagnostics,
         :component_block_count => length(component_blocks),
         :matrix_kcl_entries => matrix_kcl_count,
         :global_voltage_closure => voltage_global !== nothing,
         :cone => options.cone,
         :objective_scale => objective_scale,
+        :magnitude_bounded => magnitude_bounded,
+        :magnitude_coordinates => magnitude_count,
     )
     merge!(diagnostics,voltage_closure_diagnostics)
     if optimizer isa _SDPDefaultOptimizer
@@ -2388,18 +2668,36 @@ solve_diagnostics(r::BranchFlowSDPResult) = (
 
 function solve_branch_flow_sdp(input, optimizer=default_sdp_optimizer();
                                options::BranchFlowSDPOptions=BranchFlowSDPOptions(),
-                               solver_options=())
+                               solver_options=(), safe_bound::Bool=true)
     solve_branch_flow_sdp(build_branch_flow_sdp(input, optimizer; options);
-                          solver_options)
+                          solver_options, safe_bound)
 end
 
-function solve_branch_flow_sdp(build::BranchFlowSDPBuild; solver_options=())
+"""
+    solve_branch_flow_sdp(build; solver_options=(), safe_bound=true)
+
+`numerical_diagnostics[:safe_bound]` holds the lower bound (W) of
+[`multiplier_bound`](@ref), or `nothing` with a message in `:safe_bound_error`.
+It is `-Inf` when the network data bound too few magnitudes (`unboxed` > 0). Use
+it rather than `solver_objective_bound`, which can exceed the optimum.
+"""
+function solve_branch_flow_sdp(build::BranchFlowSDPBuild; solver_options=(), safe_bound::Bool=true)
     _set_solver_options!(build.model, solver_options)
     export_meta=_result_export_start(build)
     JuMP.optimize!(build.model)
     build.numerical_diagnostics[:result_export]=_result_export_finish!(export_meta,build)
     outcome = _solve_outcome(build.model)
     status = SolveStatus(outcome)
+    pop!(build.numerical_diagnostics, :safe_bound_error, nothing)
+    build.numerical_diagnostics[:safe_bound] = if safe_bound && JuMP.has_duals(build.model)
+        try
+            P = SafeBoundProblem(build)
+            multiplier_bound(P, SafeMultipliers(P, build.model))
+        catch err
+            build.numerical_diagnostics[:safe_bound_error] = first(sprint(showerror, err), 300)
+            nothing
+        end
+    end
     diagnostics = copy(build.numerical_diagnostics)
     if !outcome.optimal
         return BranchFlowSDPResult(NaN, NaN, Dict{String,Matrix{ComplexF64}}(),

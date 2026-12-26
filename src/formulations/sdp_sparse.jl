@@ -18,10 +18,18 @@ struct SDPLocalGram
 end
 Base.size(G::SDPLocalGram)=(size(G.T,1),size(G.T,1))
 Base.size(G::SDPLocalGram,k::Int)=k<=2 ? size(G.T,1) : 1
-function Base.getindex(G::SDPLocalGram,i::Int,j::Int)
-    sum((G.TH[i,a]*conj(G.T[j,a]) for a in axes(G.T,2)
-         if !iszero(G.T[j,a]));init=0im)
+# Accumulate in place: summing affine expressions term by term copies the
+# partial sum each time, which dominated the build of large feeders.
+function _sdp_combination(coefficients,expressions)
+    out=JuMP.GenericAffExpr{ComplexF64,JuMP.VariableRef}(0.0im)
+    for (c,e) in zip(coefficients,expressions)
+        iszero(c) || JuMP.add_to_expression!(out,c,e)
+    end
+    out
 end
+_sdp_left_product(T,H)=Any[_sdp_combination(view(T,i,:),view(H,:,b)) for i in axes(T,1),b in axes(T,2)]
+Base.getindex(G::SDPLocalGram,i::Int,j::Int)=
+    _sdp_combination((conj(x) for x in view(G.T,j,:)),view(G.TH,i,:))
 function Base.Broadcast.broadcasted(::typeof(JuMP.value),G::SDPLocalGram)
     values=Matrix{ComplexF64}(undef,size(G.TH))
     for i in eachindex(values)
@@ -491,7 +499,10 @@ function _sdp_sparse_moment(model,A,supports,options,diagnostics;scales=ones(siz
     end
     consistency=options.consistency==:auto ? (m<=32 ? :shared : :local) : options.consistency
     diagnostics[:consistency]=consistency
-    if consistency==:local
+    if consistency==:substituted && !haskey(model.ext,:soc_policy)
+        return _sdp_substituted_cliques(model,A,N,cliques,parents,selections,
+            supports,options,diagnostics),Matrix{ComplexF64}(I,n,n)
+    elseif consistency in (:local,:substituted)
         return _sdp_local_cliques(model,A,N,cliques,parents,selections,
             supports,options,diagnostics),Matrix{ComplexF64}(I,n,n)
     end
@@ -606,8 +617,7 @@ function _sdp_local_cliques(model,A,N,cliques,parents,selections,supports,
         # Associate the symbolic congruence as (T*H)*Tᴴ. Expanding every
         # G[i,j] independently costs O(|C|²r²); the factored construction is
         # O(|C|r² + |C|²r) and is algebraically identical.
-        TH=Any[sum((T[i,a]*H[a,b] for a in 1:r if !iszero(T[i,a]));init=0im)
-               for i in eachindex(clique),b in 1:r]
+        TH=_sdp_left_product(T,H)
         G=SDPLocalGram(T,TH)
         push!(grams,G)
         if parents[index]!=0
@@ -622,8 +632,8 @@ function _sdp_local_cliques(model,A,N,cliques,parents,selections,supports,
         end
         position=Dict(value=>i for (i,value) in enumerate(clique))
         for (i,gi) in enumerate(clique),gj in get(required,gi,Set{Int}())
-            haskey(position,gj) || continue
-            get!(entries,(gi,gj),G[i,position[gj]])
+            (haskey(position,gj) && !haskey(entries,(gi,gj))) || continue
+            entries[(gi,gj)]=haskey(entries,(gj,gi)) ? conj(entries[(gj,gi)]) : G[i,position[gj]]
         end
     end
     diagnostics[:clique_orders]=length.(selections);diagnostics[:cliques]=length(cliques)
@@ -632,6 +642,117 @@ function _sdp_local_cliques(model,A,N,cliques,parents,selections,supports,
     diagnostics[:clique_map_max]=coefficient
     diagnostics[:electrical_residual]=norm(A*N,Inf);diagnostics[:reduced_dimension]=size(N,2)
     SDPSparseMoment(size(A,2),cliques,grams,parents,entries)
+end
+
+# Shared-entry form of `_sdp_local_cliques`: the entries of a child clique on its
+# separator ARE the parent's affine expressions, so no linking rows and no
+# duplicated variables are needed. Each clique adds true Hermitian variables only
+# for the new part of its moment, and imposes the PSD condition on the complete
+# clique block. The feasible set of the original entries is unchanged.
+#
+# Local coordinates must start with the separator, which removes the freedom to
+# pivot. Where that makes the clique map large (> `clique_map_limit`) the clique
+# keeps pivoted coordinates and explicit linking rows, as in `_sdp_local_cliques`.
+#
+# In this form each variable is private to one block, so its conic dual has one
+# small equality system per variable: see `dual_model` for solvers with matrix
+# variables (Mosek).
+function _sdp_substituted_cliques(model,A,N,cliques,parents,selections,supports,options,diagnostics)
+    grams=Any[];entries=Dict{Tuple{Int,Int},Any}();required=Dict{Int,Set{Int}}()
+    require!(i,j)=push!(get!(required,i,Set{Int}()),j)
+    for s in supports,i in s,j in s;require!(i,j);end
+    rank(C)=(s=svdvals(C);count(>(maximum(size(C))*eps(Float64)*maximum(s;init=0.0)),s))
+    pivots(C,r)=qr(Matrix{ComplexF64}(C'),ColumnNorm()).p[1:r]
+    separators=[Int[] for _ in cliques]
+    for k in eachindex(cliques)
+        parents[k]==0 && continue
+        shared=intersect(cliques[k],cliques[parents[k]])
+        isempty(shared) || (C=N[shared,:];shared=shared[pivots(C,rank(C))])
+        separators[k]=shared
+        for i in shared,j in shared;require!(i,j);end
+    end
+    function clique_map(clique,selected)
+        T=N[clique,:]/N[selected,:]
+        for (k,i) in enumerate(selected);T[findfirst(==(i),clique),:]=[j==k ? 1.0 : 0.0 for j in eachindex(selected)];end
+        T
+    end
+    linked=0;coefficient=0.0;projection=0.0;implied=0;orders=Int[]
+    mz=model.ext[:sdp_magnitudes]
+    for (index,clique) in enumerate(cliques)
+        shared=separators[index];selected=selections[index];r=length(selected);link=Int[]
+        if !isempty(shared)
+            # Complete the separator to a coordinate set of the clique: pivot on
+            # the part of the other rows orthogonal to the separator's row space.
+            Q=Matrix(qr(Matrix{ComplexF64}(N[shared,:]')).Q)[:,1:length(shared)]
+            other=setdiff(clique,shared);R=N[other,:]-(N[other,:]*Q)*Q'
+            candidate=[shared;r>length(shared) ? other[pivots(R,r-length(shared))] : Int[]]
+            T=clique_map(clique,candidate)
+            if all(isfinite,T) && maximum(abs,T)<=options.clique_map_limit
+                selected=candidate
+            else
+                link=shared;shared=Int[];linked+=1
+            end
+        end
+        T=clique_map(clique,selected);r=length(selected);ns=length(shared)
+        projection=max(projection,norm(N[clique,:]-T*N[selected,:],Inf)/max(norm(N[clique,:],Inf),eps()))
+        T[abs.(T).<1e-13].=0
+        coefficient=max(coefficient,maximum(abs,T;init=0.0));push!(orders,r)
+        scales=[norm(N[i,:]) for i in selected]
+        H=Matrix{Any}(undef,r,r)
+        if ns==0
+            H=_sdp_hermitian_variables(model,r)
+        else
+            fresh=_sdp_hermitian_variables(model,r;skip=ns)
+            for a in 1:r,b in a:r
+                x=b<=ns ? entries[(selected[a],selected[b])]/(scales[a]*scales[b]) : fresh[a,b]
+                H[a,b]=a==b ? real(x)+0im : x
+                a==b || (H[b,a]=conj(H[a,b]))
+            end
+        end
+        _sdp_record_block_box!(model,H,[_sdp_up(mz[i]/scales[k],1) for (k,i) in enumerate(selected)])
+        # Without new coordinates the block is a principal block of its parent.
+        r>ns ? _sdp_require_psd!(model,H) : (implied+=1)
+        D=T*Diagonal(scales)
+        TH=_sdp_left_product(D,H)
+        G=SDPLocalGram(D,TH);push!(grams,G)
+        position=Dict(v=>i for (i,v) in enumerate(clique))
+        for (ki,i) in enumerate(link),j in link[ki:end]
+            f=(G[position[i],position[j]]-entries[(i,j)])/(norm(N[i,:])*norm(N[j,:]))
+            @constraint(model,real(f)==0)
+            i==j || @constraint(model,imag(f)==0)
+        end
+        for (i,gi) in enumerate(clique),gj in get(required,gi,Set{Int}())
+            (haskey(position,gj) && !haskey(entries,(gi,gj))) || continue
+            entries[(gi,gj)]=haskey(entries,(gj,gi)) ? conj(entries[(gj,gi)]) : G[i,position[gj]]
+        end
+    end
+    diagnostics[:linked_cliques]=linked;diagnostics[:implied_cliques]=implied
+    diagnostics[:clique_orders]=orders;diagnostics[:cliques]=length(cliques)
+    diagnostics[:clique_basis_residual]=projection;diagnostics[:clique_map_max]=coefficient
+    diagnostics[:electrical_residual]=norm(A*N,Inf);diagnostics[:reduced_dimension]=size(N,2)
+    SDPSparseMoment(size(A,2),cliques,grams,parents,entries)
+end
+
+# Hermitian matrix of new variables; entries with both indices ≤ skip stay zero.
+function _sdp_hermitian_variables(model,r;skip=0)
+    H=zeros(JuMP.GenericAffExpr{ComplexF64,JuMP.VariableRef},r,r)
+    for b in skip+1:r,a in 1:b
+        x=@variable(model);H[a,b]=x+0im
+        a==b && continue
+        y=@variable(model);H[a,b]=x+im*y;H[b,a]=conj(H[a,b])
+    end
+    H
+end
+function _sdp_require_psd!(model,H)
+    r=size(H,1);re(a,b)=JuMP.AffExpr(0.0)+real(H[a,b]);i_(a,b)=a==b ? JuMP.AffExpr(0.0) : JuMP.AffExpr(0.0)+imag(H[a,b])
+    r==1 && return @constraint(model,[re(1,1)] in JuMP.MOI.PositiveSemidefiniteConeTriangle(1))
+    r==2 && return @constraint(model,[re(1,1),re(2,2),sqrt(2)*re(1,2),sqrt(2)*i_(1,2)] in RotatedSecondOrderCone())
+    X=Matrix{JuMP.AffExpr}(undef,2r,2r)                  # upper triangle of [R -J;J R]
+    for b in 1:r,a in 1:b
+        x=re(a,b);X[a,b]=x;X[r+a,r+b]=x;y=i_(a,b)
+        X[a,r+b]=-y;a==b || (X[b,r+a]=y)
+    end
+    @constraint(model,Symmetric(X,:U) in PSDCone())
 end
 
 # The partial matrix is sufficient for optimization. Completion is needed only
@@ -658,5 +779,7 @@ function _sdp_moment_value(H::SDPSparseMoment)
 end
 Base.Broadcast.broadcasted(::typeof(JuMP.value),H::SDPSparseMoment)=_sdp_moment_value(H)
 function _lnc_lift(H::SDPSparseMoment,N,a,b)
-    sum((c*conj(d)*H[i,j] for (i,c) in a for (j,d) in b);init=JuMP.AffExpr(0.0)+0im)
+    out=JuMP.GenericAffExpr{ComplexF64,JuMP.VariableRef}(0.0im)
+    for (i,c) in a,(j,d) in b;JuMP.add_to_expression!(out,c*conj(d),H[i,j]);end
+    out
 end

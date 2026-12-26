@@ -19,8 +19,8 @@ mkpath(OUT)
   @constraint(m,nonlinear,exp(.1x)+y>=1.)
   @objective(m,Min,1000*(x-1)^2+2000*(y-2)^2+7*x*y+z^2)
   trace=C.attach!(m)
-  rows=ones(5);rows[C.EXT.row(unsafe_backend(m),optimizer_index(lower))]=.5
-  rows[C.EXT.row(unsafe_backend(m),optimizer_index(upper))]=.25
+  rows=ones(5);rows[C.solver_row(unsafe_backend(m),optimizer_index(lower))]=.5
+  rows[C.solver_row(unsafe_backend(m),optimizer_index(upper))]=.25
   scale=100/4017.5
   @test_throws ArgumentError W.seed!(m;objective_scale=0.,row_scales=rows)
   @test_throws ArgumentError W.seed!(m;objective_scale=scale,row_scales=fill(NaN,5))

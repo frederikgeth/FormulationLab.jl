@@ -10,6 +10,18 @@ Pages = ["api.jl", "bmopf.jl", "sdp.jl", "branch_flow_sdp.jl", "soc.jl",
 kron_reduce_bmopf
 ```
 
+## Lower bounds from multipliers
+
+```@docs
+sdp_lower_bound
+sdp_bound_solver_options
+multiplier_bound
+SafeBoundProblem
+SafeMultipliers
+dual_model
+dual_lower_bound
+```
+
 ## Network preparation and reconstruction
 
 ```@docs
