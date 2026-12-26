@@ -755,8 +755,10 @@ law. It was slower than `IVRSDP` on the three smaller feeders and faster on
 13_4 and 8_2 (8 s against 32 s, and 30 s against 47 s), with lower peak memory
 there, and the dual objectives of the two differ by less than 0.5 W. These
 measurements do not show that `IVRSDP` is faster than a local branch-flow
-relaxation. What `IVRSDP` adds is the safe bound, which needs the magnitude
-box it records; the branch-flow relaxation records none. The full tables,
+relaxation. The agreement holds for the base scenario of these feeders only:
+on 2_4 with doubled DER the branch-flow gap was 1.78 % against 0.18 %, because
+the local blocks do not couple the currents that meet at a bus
+([finding 56](oa_findings.md)). The full tables,
 with iterations, equality rows and the branch-flow runs, are on the
 [SDP structure and scaling](sdp_performance.md) page.
 
@@ -859,6 +861,11 @@ necessarily that of the SDP. The relaxed set may contain points outside the
 box, and nothing is claimed about them.
 
 ### The computation
+
+This is the `:rounded` method, used for the results of Section 9. The default is
+now the cheaper `multiplier_bound`, which rebuilds the semidefinite multipliers
+from the linear ones and does not bound rounding errors; see
+[numerical profiles](sdp_numerics.md#Safe-bound).
 
 1. **Project the multipliers.** The solver's conic multipliers are replaced
    by exact members of the dual cones for the floating-point values at hand.

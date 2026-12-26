@@ -69,6 +69,15 @@ bounds for closed switches and `n_winding` coils carrying an `s_max` rating.
 `port_rlt=true` adds valid voltage-current RLT/LNC pairs when a dispatch P/Q box
 excludes the origin and finite voltage bounds prove its current-magnitude and
 power-angle domain. It may be disabled independently for ablations.
+`dispatch_secants=true` adds the dispatch-dependent current limits of
+[IVRSDP](sdp.md), which also cover curtailable generators and constant-power
+loads.
+`bus_current_moments=true` (off by default) adds one PSD block per bus over the
+voltages and all incident currents. Matrix KCL ties the products ``V I^H`` of
+the elements together but not ``I I^H``, so without it each element's current
+Gram is independent of the others at the bus. It costs about three times the solve time;
+buses with sources, switches, transformers, capacitors or constant-impedance
+loads are left out. `IVRSDP` has this coupling through its cliques.
 No standalone nonnegative-loss row is added: the branch-flow line and winding
 moments already retain their physical current-loss identities, so that row
 would be redundant here.
@@ -552,6 +561,10 @@ For a successful solve, the most useful fields are:
   effective closed-switch and multiwinding-coil current bounds;
 - `numerical_diagnostics[:port_rlt_diagnostics]`: applied or skipped
   operational-box voltage-current cuts and their derived domains;
+- `numerical_diagnostics[:safe_bound]`: lower bound (W) from
+  [`multiplier_bound`](@ref) over magnitudes propagated through the line drops,
+  KCL and limits; use it instead of the solver's objective bound, which can lie
+  above the optimum;
 - `rank_ratio`: the largest topology-block (line, transformer, closed switch or
   global voltage closure) second-to-first eigenvalue ratio; and
 - `solve` / `numerical_diagnostics`: termination status, cone/scaling metadata

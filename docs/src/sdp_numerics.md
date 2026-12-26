@@ -30,6 +30,7 @@ formulation = IVRSDP(decomposition=:chordal, current_bounds=true,
 | `consistency` | `:auto` | unused on dense path |
 | `lnc` | `:off` | `:off` |
 | `port_rlt` | `true` | `true` |
+| `dispatch_secants` | `true` | `true` |
 | `clique_merge` | `:size` | unused on dense path |
 | `clique_size` | `32` for `:size`, `12` for `:cost` | unused on dense path |
 | `clique_overlap_weight` | `1.0` | unused on dense path |
@@ -380,14 +381,27 @@ before claiming an optimality gap.
 
 ## Safe bound
 
-Every `solve_sdp_opf` call (unless `safe_bound=false`) stores a safe lower bound
-of the objective in `numerical_diagnostics[:safe_bound]`, a named tuple
-`(; bound, finite, unboxed, residual, solver_bound, repaired, repair_seconds, rounding)`
-from `oa_model_safe_bound` (`rounding` is the floating-point error term subtracted, in W) (Neumaier–Shcherbina): the solver's conic multipliers
-are projected onto their dual cones, linear multipliers onto their signs, and
-the Lagrangian is minimised in closed form over a box. It needs no optimal
-status, only duals. `bound` is in objective units (W for source import);
-`finite=false` means some needed variable had no finite box side.
+Every `solve_sdp_opf` call (unless `safe_bound=false`) stores a lower bound of
+the objective, in W for source import, in `numerical_diagnostics[:safe_bound]`.
+It needs no optimal status, only duals. `finite=false` means some needed
+variable had no finite box side. There are two methods:
+
+- **`:multiplier`** (default, [`multiplier_bound`](@ref)). The PSD multipliers
+  are rebuilt from the linear ones: where a variable is an entry of one PSD
+  block, its dual residual is absorbed exactly by that block's multiplier
+  ``Y``. What remains is the negative part of ``Y``, charged against the block
+  diagonal: with ``0\le X_{ii}\le u_i``, ``D=\operatorname{diag}(\sqrt{u})`` and
+  ``S=DYD``, ``\langle Y,X\rangle\ge n\min(0,\lambda_{\min}(S))``. The cost is
+  one eigendecomposition per clique, milliseconds on the ENWL feeders. The
+  arithmetic is ordinary double precision; rounding errors are not bounded.
+- **`:rounded`** (`oa_model_safe_bound`). The solver's conic multipliers are
+  projected onto their dual cones and kept fixed, and the residual is charged
+  entry by entry against the box, with a-priori rounding error terms. An LP can
+  repair the linear multipliers. Passing `repair_optimizer` selects it.
+
+Neither method assumes that the solver converged. A solver's own dual objective
+is not a lower bound: it can lie above the optimum by the infeasibility of its
+multipliers, which we saw with Mosek on most feeders.
 
 The box is the model's own variable bounds tightened by interval propagation
 (`_oa_model_box`), intersected with an *entry box* that IVRSDP records in
@@ -419,18 +433,55 @@ step of the entry box carries an a-priori error bound for IEEE round-to-nearest
 BLAS assumed), but the following are not verified: that the magnitude rows are
 correct consequences of the network data (the mapping), that every AC-feasible
 state lies in the range of the floating-point nullspace basis N, the bound
-profile's voltage ranges, and the rounding of `oa_model_safe_bound` itself
-(addressed separately). A failing safe bound never fails the solve: it is
+profile's voltage ranges, and, for the default method, the rounding of the
+bound evaluation itself. A failing safe bound never fails the solve: it is
 `nothing` and `numerical_diagnostics[:safe_bound_error]` holds the message.
 
 Keywords of `solve_sdp_opf` (both methods):
 
 | Keyword | Default | Meaning |
 |:--|:--|:--|
-| `safe_bound` | `true` | compute the safe bound (costs time on every solve) |
-| `repair_optimizer` | `nothing` | LP solver that repairs the linear multipliers (conic multipliers fixed; never worse) |
+| `safe_bound` | `true` | `true` or `:multiplier`, `:rounded`, or `false` to skip it |
+| `repair_optimizer` | `nothing` | LP solver that repairs the linear multipliers of the `:rounded` method, which it selects |
 | `repair_solver_options` | `()` | options for that LP solver |
 | `repair_threshold` | `0.0` | repair only when the bound trails the dual objective by more than this fraction |
+
+## Cheap lower bounds
+
+When only the bound is needed, [`sdp_lower_bound`](@ref) skips the recovery of a
+primal candidate and picks the form that suits the solver:
+
+```julia
+using MosekTools                            # or Clarabel.Optimizer
+r = sdp_lower_bound(network, MosekTools.Optimizer;
+                    options = (s_base = 1e4, objective = :source_import))
+r.bound                                     # W, valid for any solver status
+```
+
+- **Mosek** gets the explicit dual ([`dual_model`](@ref)) of a model whose
+  cliques share their entries (`consistency=:substituted`): the separator
+  entries of a child clique are the parent's affine expressions, so there are no
+  linking rows and no duplicated variables. Cliques whose coordinates would be
+  badly conditioned (`clique_map_limit`) keep linking rows.
+- **Clarabel** and other solvers get the model with linked cliques
+  (`consistency=:local`) as built. Clarabel is inaccurate on the shared-entry form of some
+  feeders (18_9).
+
+### Reuse across scenarios
+
+`r.multipliers` can be evaluated on another scenario of the same network. Changing loads
+changes only right-hand sides and the box, so no solve is needed:
+
+```julia
+other = build_sdp_opf(other_network, nothing; options = r.build.options)
+multiplier_bound(SafeBoundProblem(other), r.multipliers).bound
+```
+
+The bound is valid however far the scenario moves, but it weakens with the
+distance. On 12 ENWL feeders the median loss was 2 W at ±5 % load and 33 W at
+±20 %, but it reached kilowatts where limits bind
+([finding 56](oa_findings.md)). Check `unmatched == 0`: a row or cone
+without a multiplier gets zero.
 
 `safe_bound_portfolio(input, optimizer; s_base, methods=(:ivrsdp, :ivroa), ...)`
 solves IVRSDP and IVROA and returns `(; bound, best, results)` with the larger

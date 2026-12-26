@@ -178,6 +178,14 @@ cuts](lnc.md) use two such voltage maps and a justified magnitude/angle domain.
 `voltage_lncs` supplies explicit domains. Cuts lacking the required bounds are
 skipped and reported rather than completed with nominal-angle assumptions.
 
+`dispatch_secants=true` adds two linear rows per phase (one for a constant-power
+load) of every generator, source and constant-power load with a finite P/Q box and a positive voltage
+floor. On the box, ``p^2+q^2\le r(p,q)=(\underline p+\overline p)p-\underline p\overline p+(\underline q+\overline q)q-\underline q\overline q``;
+with ``w=|V|^2`` and ``\ell=|I|^2``, ``w\ell=p^2+q^2`` then gives
+``\underline w\ell\le r`` and ``\overline w\ell+\overline\ell w-\overline w\overline\ell\le r``.
+Unlike `port_rlt`, they apply when the box contains zero, as for every
+curtailable generator.
+
 Independently, `port_rlt=true` derives voltage-current RLT/LNC pairs when a
 finite dispatch P/Q box excludes the origin and finite voltage bounds establish
 the associated magnitude and angle domains.
@@ -223,7 +231,7 @@ physical product maps and lifted power expressions. In `SDPResult`:
 - `voltage_candidate` and current candidates are reconstructed phasors in SI;
 - `rank_ratio` is an eigenvalue diagnostic, not a feasibility test;
 - `solver_objective_bound` is the solver's numerical bound report;
-- `numerical_diagnostics[:safe_bound]` is a safe lower bound from projected
+- `numerical_diagnostics[:safe_bound]` is a lower bound from corrected
   duals over a box valid for AC-feasible lifts (box from network magnitude
   rows; the mapping from data is not verified; see
   [numerical profiles](sdp_numerics.md#Safe-bound)); and
