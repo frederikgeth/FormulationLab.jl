@@ -9,7 +9,8 @@ power-cone envelopes. Controls are not evaluated. `s_base` is in VA.
 `port_rlt=true` derives voltage-current RLT/LNC cuts from finite P/Q boxes that
 exclude the origin and from matching physical voltage bounds.
 `basis=:auto` uses guarded structural physical elimination up to 32 independent
-coordinates and sparse QR above that; `:physical` retains the legacy basis.
+coordinates and a sparse basis above that (QR, or pivoted LU where QR amplifies
+round-off); `:physical` retains the legacy basis.
 `clique_merge=:cost` uses a reduced-rank cone/separator cost surrogate instead
 of the default original-coordinate size heuristic. `clique_size` then caps
 the reduced order of proposed merges (default 12 instead of 32).

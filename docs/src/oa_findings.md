@@ -1808,3 +1808,29 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
     - **Limits of the evidence.** One feeder family without delta devices, one
       objective, one machine under varying load, and local references that are
       not proven feasible.
+57. **On earthed four-wire MV/LV networks the sparse basis was wrong, and IVRSDP
+    was not a relaxation there.** Earlier panels used low-voltage feeders only.
+    - **Fault.** Entries of the sparse QR null-space basis reached 1e20 to 1e27 on
+      four earthing variants of an 80-bus feeder and on a 545-bus MV/LV feeder.
+      Clique coordinates chosen from it could not represent physical states:
+      against a basis refined in 256-bit arithmetic, the worst relative error was
+      1.0 or more, in 24 of 70, 20 of 68, 38 of 61, 24 of 37 and 188 of 447
+      cliques. Bounds from such a model are not certified. None of those
+      seen lay above the local optimum; most were very loose.
+    - **Fix.** Sparse LU with partial pivoting when QR entries exceed 10. Entries
+      are then at most 2 and the worst error is 1.1e-11 (545 buses) or 2e-14 (the others).
+      UMFPACK's singleton elimination is switched off, because it accepts tiny
+      pivots. All 128 reduced ENWL feeders have entries of 1 and residuals near
+      1e-16. They keep the QR basis, so earlier results on them are unaffected.
+    - **Bounds after the fix**, package defaults: SWER 2e-7 % (Mosek) and 5e-7 %
+      (Clarabel), before that above 100% in most settings. MEN 0.9% and PME 3.7%
+      with Clarabel at the load-based `s_base`, 21% and 20% at 1 MVA; TT 275% and 4.2%.
+      Mosek does not solve these three.
+    - **Open: current units.** One power base for all voltage levels suits these
+      models poorly. In a trial with ampacity-based current units in the
+      low-voltage zone (1 MVA in the MV zone), Clarabel reached at most 3.4e-4 %
+      on MEN and PME for five MV bases from 0.4 to 2 MVA. It did not help TT
+      or SWER reliably. That trial ran before the singleton change.
+    - **Open: missing magnitude bounds.** With line charging, or an isolated
+      neutral (IT), only part of the state gets a magnitude bound (142 of 666
+      on IT), and the safe bound is then `-Inf` even for an `OPTIMAL` solve.

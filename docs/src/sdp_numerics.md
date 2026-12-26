@@ -101,7 +101,16 @@ The electrical rows are equilibrated before nullspace elimination. Automatic
 basis selection uses the structure-preserving physical basis (`:physical_sparse`)
 for reduced orders at most 32 and
 uses the sparse basis for larger systems. The `:sparse` basis uses SuiteSparse QR and a triangular solve for the free state
-coordinates. This preserves structural zeros instead of introducing dense
+coordinates.
+If an entry of that basis exceeds 10, it is replaced by a basis from sparse LU of
+the transposed equations with partial pivoting. QR orders columns for sparsity
+only and can divide by the tiny charging admittance of each short line in turn.
+Clique coordinates taken from such a basis miss physical states, and the model is
+then not a relaxation. The build is refused if the chosen basis misses the
+equilibrated equations by more than `1e-8`. Diagnostics `sparse_basis_method`,
+`sparse_basis_growth` and `sparse_basis_residual` record the choice.
+The LU basis does not preserve structural zeros. The QR basis
+preserves structural zeros instead of introducing dense
 roundoff-sized coefficients through an SVD. The alternative physical
 basis selects independent physical coordinates using pivoted QR of the nullspace
 transpose. If their row indices are `p`, the change is `N ← N / N[p,:]`. The selected

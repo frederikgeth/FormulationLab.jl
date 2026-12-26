@@ -17,6 +17,7 @@ using OpenDSSDirect
     include("ivr_candidate_followup_tests.jl")
     include("ivr_matched_jacobian_tests.jl")
     include("ivr_iterate_capture_tests.jl")
+    include("sdp_mvlv_basis_tests.jl")
     include("ivr_native_timer_tests.jl")
     include("ivr_timing_controller_tests.jl")
     include("ivr_timing_worker_tests.jl")
