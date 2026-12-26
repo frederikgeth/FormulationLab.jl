@@ -124,6 +124,39 @@ function _add_port_rlt!(model, voltage_gram, current_gram, power,
              real(power), imag(power), bounds)
 end
 
+# Dispatch-dependent current limits of a port with S = V·conj(I), w = |V|²,
+# ℓ = |I|² and a P/Q box that may contain zero (curtailable generation), where
+# `_port_rlt_bounds` has no angle sector and a constant |I| limit ignores P, Q.
+#
+# On the box, p² ≤ (p̲+p̄)p − p̲p̄ and the same for q (secants), so
+#     wℓ = p² + q² ≤ (p̲+p̄)p − p̲p̄ + (q̲+q̄)q − q̲q̄ =: r(p,q).
+# With w̲ ≤ w ≤ w̄ and 0 ≤ ℓ ≤ ℓ̄ the two McCormick underestimators of wℓ give
+#     w̲ℓ ≤ r(p,q)    and    w̄ℓ + ℓ̄w − w̄ℓ̄ ≤ r(p,q).
+# Both are linear in the lifted entries and valid for every AC point that obeys
+# the declared limits. A constant-power load is the case p̲ = p̄, q̲ = q̄.
+# Arguments are per unit; returns the number of rows added.
+function _add_dispatch_secants!(model, w, l, p, q, voltage, box, imax, smax)
+    vlo, vhi = voltage; pl, pu, ql, qu = box
+    0 < vlo <= vhi < Inf && all(isfinite, box) || return 0
+    pl <= pu && ql <= qu || return 0
+    s2 = min(max(pl^2, pu^2) + max(ql^2, qu^2), smax^2)
+    s2 > 1e-10 || return 0
+    if pl == pu && ql == qu && imax^2 >= s2 / vlo^2 && smax == Inf
+        # Fixed dispatch: r(p,q) is the constant s2, and with w̲ ≤ w the second
+        # row implies the first, which would only add degeneracy.
+        # Not divided by s2: a small load would get a large coefficient, on which
+        # Clarabel ended ALMOST_OPTIMAL.
+        lmax = s2 / vlo^2
+        JuMP.@constraint(model, vhi^2 * l + lmax * w <= s2 + vhi^2 * lmax)
+        return 1
+    end
+    rhs = (pl + pu) * p - pl * pu + (ql + qu) * q - ql * qu
+    lmax = min(s2 / vlo^2, imax^2)
+    JuMP.@constraint(model, (vlo^2 * l - rhs) / s2 <= 0)
+    JuMP.@constraint(model, (vhi^2 * l + lmax * w - vhi^2 * lmax - rhs) / s2 <= 0)
+    2
+end
+
 """A complex linear map of physical terminal voltages.
 
 Use `VoltagePhasor(bus, phase; return_terminal="n")` for a phase-neutral voltage,

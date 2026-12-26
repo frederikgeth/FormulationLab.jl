@@ -77,6 +77,7 @@ include("relaxations/oa_bounds.jl")
 include("relaxations/oa_families.jl")
 include("relaxations/oa_build.jl")
 include("relaxations/oa_safe_bound.jl")
+include("relaxations/multiplier_bound.jl")
 include("relaxations/oa_obbt_local.jl")
 include("relaxations/oa_grounds.jl")
 include("relaxations/portfolio.jl")
@@ -111,6 +112,7 @@ export LinIVR, LinIVROptions, LinIVRBuild, LinIVRResult, LinIVRInapplicableError
 export IVRNLP, IVRNLPOptions, IVRNLPBuild, IVRNLPResult, IVRNLPInapplicableError, IVRPowerTerm,
        build_ivr_nlp_opf, solve_ivr_nlp_opf, update_ivr_loads!, update_ivr_generators!, ivr_nlp_point_report,
        IVR_PROFILES, ivr_ipopt_options
+export SafeBoundProblem, SafeMultipliers, multiplier_bound, dual_model, dual_lower_bound, sdp_lower_bound, sdp_bound_solver_options
 export nlp_multiplier_lower_bound, reduced_multiplier_lower_bound, verified_upper_bound, augmented_lagrangian_lower_bound, global_optimality_bracket
 export IVROA, OAOptions, OABounds, IVROABuild, IVROAResult, OA_FAMILIES,
        build_ivr_oa_opf, solve_ivr_oa_opf, oa_containment_report, oa_safe_bound, oa_model_safe_bound, safe_bound_portfolio, oa_solver_options, oa_exact_grounds, oa_point, oa_bound_summary
