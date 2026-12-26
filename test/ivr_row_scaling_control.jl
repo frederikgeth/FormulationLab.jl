@@ -28,8 +28,8 @@ const R=IVRRowScalingControl;const C=IVRIterateCapture
         scale=100/4017.5
         rows=ones(length(capture.rows))
         if arm!=:unit
-            rows[C.EXT.row(unsafe_backend(m),optimizer_index(balance))]=1.
-            rows[C.EXT.row(unsafe_backend(m),optimizer_index(scaled_bound))]=.5
+            rows[C.solver_row(unsafe_backend(m),optimizer_index(balance))]=1.
+            rows[C.solver_row(unsafe_backend(m),optimizer_index(scaled_bound))]=.5
         end
         for rec in trace.records;@test R.verify(rec,scale,rows).passed;end
         @test_throws ErrorException R.verify(first(trace.records),2scale,rows)

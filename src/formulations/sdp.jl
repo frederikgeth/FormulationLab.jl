@@ -538,9 +538,10 @@ function build_sdp_opf(input, optimizer=default_sdp_optimizer(); options::SDPOpt
     end
     diagnostics[:removed_affine_constraints]=options.preprocess ? _sdp_preprocess_affine!(model) : 0
     if optimizer isa _SDPDefaultOptimizer
-        local_cliques=diagnostics[:decomposition]==:chordal && get(diagnostics,:consistency,:shared)==:local
-        JuMP.set_optimizer(model,default_sdp_optimizer(local_cliques ? :chordal : :dense))
-        diagnostics[:optimizer_profile]=local_cliques ? :clarabel_chordal : :clarabel_dense
+        optimizer_profile=diagnostics[:decomposition]!=:chordal ? :dense :
+            get(diagnostics,:consistency,:shared)==:local ? :chordal : :chordal_shared
+        JuMP.set_optimizer(model,default_sdp_optimizer(optimizer_profile))
+        diagnostics[:optimizer_profile]=Symbol(:clarabel_,optimizer_profile)
     else
         diagnostics[:optimizer_profile]=:caller_supplied
     end

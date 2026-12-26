@@ -46,7 +46,8 @@ instance. `ALMOST_OPTIMAL` and failed solves are not silently promoted to optima
 results. For automatically selected Clarabel optimizers, the chordal path with local
 moments uses
 `static_regularization_constant=1e-5` and `iterative_refinement_max_iter=30`.
-The dense and shared-moment paths retain Clarabel defaults. Accuracy tolerances are not relaxed.
+The shared-moment path uses `static_regularization_constant=1e-7` and the same
+refinement limit. The dense path retains Clarabel defaults. Accuracy tolerances are not relaxed.
 An explicitly supplied optimizer factory is never retuned, and `solver_options`
 can override the automatically selected settings. The automatic decomposition currently retains a dense cone for reduced
 orders at most 32. It also retains the dense cone when a clique restriction spans

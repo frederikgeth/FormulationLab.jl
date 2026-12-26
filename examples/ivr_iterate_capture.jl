@@ -8,6 +8,9 @@ using JuMP, Ipopt, LinearAlgebra, SparseArrays
 const MOI = JuMP.MOI
 const EXT = Base.get_extension(Ipopt, :IpoptMathOptInterfaceExt)
 
+# Ipopt.jl 1.17.3 removed its internal `row`; 1.16 does not use MOI's `rows`.
+solver_row(opt,ci)=isdefined(EXT,:row) ? EXT.row(opt,ci) : MOI.Utilities.rows(opt.model,ci)
+
 function supported(model)
     v"1.16.0"<=pkgversion(Ipopt)<v"1.18.0" || throw(ArgumentError("Ipopt.jl 1.16 or 1.17 required (tested range)"))
     opt = unsafe_backend(model)
@@ -78,7 +81,7 @@ function finish(model,trace)
         if obj.func isa VariableRef
             push!(domains,(;column=Ipopt.column(optimizer_index(obj.func)),set=string(obj.set)))
         else
-            i=EXT.row(opt,optimizer_index(c))
+            i=solver_row(opt,optimizer_index(c))
             i isa Int || error("non-scalar row")
             i in row_seen && error("duplicate row")
             push!(row_seen,i)

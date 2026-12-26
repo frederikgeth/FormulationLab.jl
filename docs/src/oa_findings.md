@@ -1782,8 +1782,9 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
       | 8_2 DER ×2 | 0.129% | 0.348% | 9.6 s |
       | 8_2 DER ×2, i_max ×0.8 | 0.116% | 0.298% | 11.3 s |
       Model building takes 4 s on 2_4 and 11 s on 8_2, about as long as the solves.
-    - **Results with Clarabel** (13_1, 18_9, 19_4, 3_2, 2_4): 0.046% on 2_4
-      DER ×2, otherwise 7e-4 to 2.4e-2 %, in 1–7 s.
+    - **Results with Clarabel** (13_1, 18_9, 19_4, 3_2, 2_4): 0.045% on 2_4
+      DER ×2, otherwise 2e-5 to 4.1e-3 %, in 1–12 s. This is with static
+      regularization 1e-5; with 1e-7 the worst of the others was 2.4e-2 %.
     - **A solver's dual objective is not a bound.** Mosek's lies above the local
       optimum in 34 of the 46 cases, by up to 2e-4 %. BranchFlowSDP's on 18_9
       base was above it by up to 0.27%, depending on the options.

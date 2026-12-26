@@ -430,11 +430,17 @@ end
 
 # ---- One call ----
 
-"""Interior-point tolerances for `sdp_lower_bound` with Mosek."""
+"""
+    sdp_bound_solver_options(solver; tol=1e-10, threads=nothing)
+
+Solver options of `sdp_lower_bound`: interior-point tolerances for `:mosek`; for
+`:clarabel`, `oa_solver_options` with static regularization `1e-5`, which gave
+tighter bounds on ENWL feeders than `1e-7`.
+"""
 sdp_bound_solver_options(solver::Symbol;tol=1e-10,threads=nothing)=
     solver==:mosek ? (;(Symbol("MSK_DPAR_INTPNT_CO_TOL_",k)=>tol for k in (:REL_GAP,:PFEAS,:DFEAS,:MU_RED))...,
         (threads===nothing ? (;) : (;MSK_IPAR_NUM_THREADS=threads))...) :
-    solver==:clarabel ? (;oa_solver_options(:clarabel)...) :
+    solver==:clarabel ? merge(oa_solver_options(:clarabel),(static_regularization_constant=1e-5,)) :
     throw(ArgumentError("no bound profile for :$solver"))
 
 """

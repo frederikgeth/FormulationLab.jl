@@ -150,7 +150,8 @@ end
     for consistency in (:local,:shared), scaling in (:global,:voltage_region)
         cost=_sdp_test_solve(net;options=SDPOptions(;s_base=1000.,objective=:source_import,
             decomposition=:chordal,clique_size=4,clique_merge=:cost,state_scaling=scaling,consistency),
-            solver_options=(verbose=false,))
+            # The default 1e-5 for local cliques is tuned on feeders, not on this chain.
+            solver_options=(verbose=false,static_regularization_constant=1e-7))
         @test cost.solve.optimal
         @test cost.objective ≈ dense.objective rtol=2e-6
         @test cost.voltage_candidate[("b8","a")] ≈ dense.voltage_candidate[("b8","a")] atol=2e-3
