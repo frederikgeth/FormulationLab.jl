@@ -158,7 +158,8 @@ them with the scripts in `examples/oa/`.
 
 - 2026-12-27: Missing magnitude bounds (finding 59, issue 31): when propagation
   stalls, a left inverse of all limit rows bounds the state. The IT feeder with
-  charging now has a finite safe bound; `missing_limits` names what stays free.
+  charging now has a finite safe bound. A zone without a path to earth gets one
+  terminal as reference where nothing sees its voltage to ground; `missing_limits` names what stays free.
 
 - 2026-12-26: Cheaper bounds (finding 56): `multiplier_bound` rebuilds PSD
   multipliers instead of repairing linear ones, `sdp_lower_bound` solves the

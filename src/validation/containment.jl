@@ -118,9 +118,10 @@ function _audit_reconstruct(build,point)
     n=size(audit.equations,2)
     rows=[Dict(k=>c for (k,c) in enumerate(row) if !iszero(c)) for row in eachrow(audit.equations)]
     targets=zeros(ComplexF64,length(rows));missing=String[];ground_error=0.0
+    voltage=_sdp_pinned_voltages(get(build.model.ext,:floating_zones,()),point.voltage)
     for (key,idx) in sort!(collect(audit.voltage);by=first)
-        if !haskey(point.voltage,key);push!(missing,"voltage/$key");continue;end
-        value=point.voltage[key]/vb
+        if !haskey(voltage,key);push!(missing,"voltage/$key");continue;end
+        value=voltage[key]/vb
         if idx==0;ground_error=max(ground_error,abs(value));continue;end
         push!(rows,Dict(idx=>1.0+0im));push!(targets,value)
     end

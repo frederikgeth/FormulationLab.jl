@@ -1874,5 +1874,9 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
       box showed the fault, so test boxes that way.
     - **Limits of the evidence.** One real feeder and small synthetic ones, one
       objective, and local solutions that are not proven feasible.
-    - **Still `-Inf`:** an isolated neutral without any charging. The voltage of the
-      whole zone to ground is then truly free. `missing_limits` says so.
+    - **An isolated neutral without charging** is a different case: the voltage of
+      the whole zone to ground is truly free, so no bound exists. Where no limit,
+      power or cost sees it, IVRSDP now sets one terminal of the zone to zero,
+      which changes neither currents nor the optimal value
+      (`_sdp_floating_zones`). On a synthetic IT feeder with 16 low-voltage sections
+      the gap is 2.6e-5 % instead of an infinite one. Otherwise `missing_limits` names the zone.
