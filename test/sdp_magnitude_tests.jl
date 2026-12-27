@@ -107,8 +107,17 @@ end
     d=build_sdp_opf(net,nothing;options).numerical_diagnostics
     @test d[:magnitude_method]==:free && d[:safe_bound_box]==:missing && isempty(d[:pinned_references])
     @test length(d[:missing_limits])==1 && occursin("voltages at bus b0",only(d[:missing_limits])) && occursin("vn_max",only(d[:missing_limits]))
-    r=@test_logs (:warn,r"unbounded.*vn_max") match_mode=:any sdp_lower_bound(net,Clarabel.Optimizer;options=_MAG_OPTIONS)
-    @test r.bound==-Inf && r.missing_limits==d[:missing_limits]
+    # The bound is -Inf unless rounding makes the residuals of the free voltages
+    # exactly zero; it is then finite. The warning comes with -Inf only. Earthing
+    # one terminal adds a restriction, so that optimum is above any valid bound.
+    logs,r=Test.collect_test_logs() do
+        sdp_lower_bound(net,Clarabel.Optimizer;options=_MAG_OPTIONS)
+    end
+    @test r.missing_limits==d[:missing_limits]
+    @test any(l->l.level==Base.CoreLogging.Warn && occursin(r"unbounded.*vn_max",l.message),logs)==(r.bound==-Inf)
+    earthed=deepcopy(net);earthed["bus"]["b0"]["perfectly_grounded_terminals"]=["n"]
+    exact=solve_ivr_nlp_opf(_mag_nlp(earthed);solver_options=_MAG_NLP)
+    @test exact.solve.optimal && r.bound<=exact.objective*(1+1e-7)
     # One such limit is enough.
     net["bus"]["b2"]["vn_max"]=50.0
     d=build_sdp_opf(net,nothing;options).numerical_diagnostics
