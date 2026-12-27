@@ -469,7 +469,22 @@ received an entry box and `:missing` otherwise
 `-Inf`. `:magnitude_method` is then `:free`, and
 `numerical_diagnostics[:missing_limits]` names the coordinates that no equation
 or limit bounds, or `:refused` if the left inverse was too inaccurate or the
-null space has more than 2000 dimensions. Example: delta loads without a line-to-line voltage floor (`vpp_min`)
+null space has more than 2000 dimensions.
+
+A zone without any path to earth, such as an IT network without line charging,
+has no bound on its voltages to ground: adding a constant to all of them changes
+no equation. If no declared limit, power, cost or explicit cut sees that constant
+either, `build_sdp_opf` sets one terminal of the zone to zero (a neutral if there
+is one), which leaves currents, powers and the optimal value unchanged.
+`numerical_diagnostics[:pinned_references]` lists these terminals, voltages in
+the result are relative to them, and `containment_report` shifts a supplied point
+in the same way. The test uses the assembled equations and allows for rounding of
+their coefficients. A line `s_max`, a phase-to-ground load or a `v_min` prevents
+the pinning, because it depends on the voltage to ground; `missing_limits` then
+names the zone if nothing bounds it. BranchFlowSDP does not pin zones, and IVRNLP
+refuses a zone without a reference: earth one terminal for a local reference.
+
+Example of a missing box: delta loads without a line-to-line voltage floor (`vpp_min`)
 leave the delta coil currents without a magnitude bound. With `cone=:hermitian`
 the box is recorded and the `HermitianPSDCone` multipliers are projected like
 the real ones, so the bound is as tight as with the real embedding.

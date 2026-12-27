@@ -6,6 +6,8 @@ multiwinding units and explicit neutrals. Nonlinear load laws use additional
 power-cone envelopes. Controls are not evaluated. `s_base` is in VA.
 `lnc=:lines` enables derived line-voltage cuts; `:off` is the default.
 `voltage_lncs` adds explicit domains/cuts independently of that setting.
+A zone without a path to earth gets one terminal as voltage reference if no limit,
+power or cost depends on its voltage to ground (`numerical_diagnostics[:pinned_references]`).
 `port_rlt=true` derives voltage-current RLT/LNC cuts from finite P/Q boxes that
 exclude the origin and from matching physical voltage bounds.
 `basis=:auto` uses guarded structural physical elimination up to 32 independent
@@ -274,10 +276,15 @@ function build_sdp_opf(input, optimizer=default_sdp_optimizer(); options::SDPOpt
         (max(lo,a*vb),min(hi,b*vb))
     end
     derived=options.current_bounds ? _sdp_current_bounds(devices,limits,voltage_range) : []
+    neutral_map=_kr_neutral_map(net)
+    pins=_sdp_floating_zones(net,voltage,neutral_map,vcat(equations,collect(values(kcl))),devices,limits,
+        bus->_sdp_voltage_maps(net,bus,terminal_rows;neutral=get(neutral_map,bus,nothing)),
+        row->(r=declared_voltage_range(row);r[1]>0 || isfinite(r[2])),fixed_source_coordinates,
+        [_lnc_row(u,voltage) for spec in options.voltage_lncs for u in (spec.u,spec.v)])
+    for pin in pins;push!(equations,_sdp_e(pin.coordinate));end
     # Exact zero upper bounds expose a face of the PSD cone. Eliminate the
     # corresponding linear state maps before lifting, including sequence maps.
     face_rows=0
-    neutral_map=_kr_neutral_map(net)
     for (bus,_) in net["bus"], rows in values(_sdp_voltage_maps(net,bus,terminal_rows;neutral=get(neutral_map,bus,nothing))), row in rows
         _,hi=voltage_range(row)
         if iszero(hi) && !isempty(row)
@@ -340,8 +347,10 @@ function build_sdp_opf(input, optimizer=default_sdp_optimizer(); options::SDPOpt
     model.ext[:sdp_magnitudes]=magnitude.magnitudes
     diagnostics[:magnitude_bounded]=count(isfinite,magnitude.magnitudes)
     diagnostics[:magnitude_method]=magnitude.method
+    diagnostics[:pinned_references]=[pin.reference for pin in pins]
     diagnostics[:missing_limits]=_sdp_missing_limits(magnitude.directions,voltage,devices)
     model.ext[:state_channels]=devices
+    model.ext[:floating_zones]=pins
     if options.audit
         model.ext[:ac_audit]=(equations=A,devices=deepcopy(devices),limits=deepcopy(limits),
             voltage=copy(voltage),real_embeddings=Any[],envelopes=Any[])

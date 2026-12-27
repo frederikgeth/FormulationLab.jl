@@ -46,11 +46,66 @@ const _MAG_OPTIONS=(s_base=4e5,objective=:source_import,state_scaling=:ampacity)
     end
 end
 
+@testset "Isolated neutral without charging: the reference is pinned" begin
+    net=_mvlv_case(8;device_every=2,section_m=5.0,earthing=:isolated)
+    options=SDPOptions(;_MAG_OPTIONS...,audit=true,decomposition=:chordal,consistency=:local)
+    original=deepcopy(net);b=build_sdp_opf(net,nothing;options);d=b.numerical_diagnostics
+    @test net==original
+    @test d[:pinned_references]==[("b0","n")] && isempty(d[:missing_limits])
+    @test d[:magnitude_bounded]==d[:state_dimension] && d[:safe_bound_box]==:recorded
+    # The exact model refuses a zone without a reference, so earth one terminal
+    # there; no current flows to earth through a single point. Points with any
+    # other neutral voltage must be contained as well.
+    earthed=deepcopy(net);earthed["bus"]["b0"]["perfectly_grounded_terminals"]=["n"]
+    objective,points=_mag_points(earthed)
+    for p in points, shift in (0,350cis(1.0))
+        moved=ACPoint(voltage=Dict(k=>v+(startswith(k[1],"b") ? shift : 0) for (k,v) in p.voltage),currents=p.currents)
+        _mag_contains(b,moved)
+    end
+    r=sdp_lower_bound(net,Clarabel.Optimizer;options=_MAG_OPTIONS)
+    @test objective*(1-1e-4)<=r.bound<=objective*(1+1e-7)
+    # A cut on a voltage to ground cannot be added afterwards.
+    domain(id,u,v)=VoltageLNC(id,u,v,LNCBounds((200.0,260.0),(200.0,260.0),(pi/2,5pi/6));provenance="test")
+    to_ground=domain("ground",VoltagePhasor("b1","1"),VoltagePhasor("b1","2"))
+    @test_throws ArgumentError add_voltage_lnc!(b,to_ground)
+    # Declared before building, it stops the pinning.
+    d=build_sdp_opf(net,nothing;options=SDPOptions(;_MAG_OPTIONS...,voltage_lncs=[to_ground])).numerical_diagnostics
+    @test isempty(d[:pinned_references])
+end
+
+@testset "A zone is pinned only if nothing sees its voltage to ground" begin
+    pins(net)=build_sdp_opf(net,nothing;options=SDPOptions(;_MAG_OPTIONS...)).numerical_diagnostics[:pinned_references]
+    case(;kw...)=_mvlv_case(2;device_every=2,section_m=5.0,earthing=:isolated,kw...)
+    @test pins(case())==[("b0","n")]
+    @test isempty(pins(case(charging_S=1e-9))) && isempty(pins(case(earthing=:star)))
+    seen(change!)=(net=case();change!(net);pins(net))
+    @test isempty(seen(n->n["bus"]["b1"]["vn_max"]=50.0))
+    @test isempty(seen(n->n["bus"]["b1"]["v_max"]=fill(400.0,3)))
+    @test isempty(seen(n->n["bus"]["b1"]["v_min"]=fill(100.0,3)))
+    @test isempty(seen(n->n["line"]["l1"]["s_max"]=fill(60e3,3)))                 # power to ground
+    @test isempty(seen(n->n["bus"]["b1"]["perfectly_grounded_terminals"]=["n"]))
+    # Limits between conductors do not see it.
+    @test seen(n->n["bus"]["b1"]["vpp_max"]=fill(440.0,3))==[("b0","n")]
+    @test seen(n->n["shunt"]["y"]=Dict{String,Any}("bus"=>"b1","terminal_map"=>["1","n"],
+        "G_1_1"=>1e-3,"G_1_2"=>-1e-3,"G_2_1"=>-1e-3,"G_2_2"=>1e-3,"B_1_1"=>0.0))==[("b0","n")]
+    # A phase-to-ground load: its power depends on the reference.
+    @test isempty(seen(n->n["load"]["g"]=Dict{String,Any}("bus"=>"b1","terminal_map"=>["1"],"configuration"=>"SINGLE_PHASE",
+        "model"=>"CONSTANT_POWER","v_nom"=>[230.0],"p_nom"=>[100.0],"q_nom"=>[0.0])))
+    # A closed switch joins zones, an open one separates them.
+    for (open,expected) in ((false,[("b0","n")]),(true,[("b0","n"),("b2","n")]))
+        net=case();l=pop!(net["line"],"l2")
+        net["switch"]=Dict("sw"=>Dict{String,Any}("bus_from"=>"b1","bus_to"=>"b2","open_switch"=>open,
+            "terminal_map_from"=>l["terminal_map_from"],"terminal_map_to"=>l["terminal_map_to"]))
+        @test pins(net)==expected
+    end
+end
+
 @testset "Limits that leave a direction free are named" begin
-    net=_mvlv_case(4;device_every=2,section_m=5.0,earthing=:isolated)
+    # The power rating of a line sees the voltage to ground but does not bound it.
+    net=_mvlv_case(4;device_every=2,section_m=5.0,earthing=:isolated);net["line"]["l1"]["s_max"]=fill(60e3,3)
     options=SDPOptions(;_MAG_OPTIONS...)
     d=build_sdp_opf(net,nothing;options).numerical_diagnostics
-    @test d[:magnitude_method]==:free && d[:safe_bound_box]==:missing
+    @test d[:magnitude_method]==:free && d[:safe_bound_box]==:missing && isempty(d[:pinned_references])
     @test length(d[:missing_limits])==1 && occursin("voltages at bus b0",only(d[:missing_limits])) && occursin("vn_max",only(d[:missing_limits]))
     # The bound is -Inf unless rounding makes the residuals of the free voltages
     # exactly zero; it is then finite. The warning comes with -Inf only. Earthing

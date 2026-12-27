@@ -243,6 +243,12 @@ end
 """Add an explicit voltage LNC to an existing SDP build and record its domain provenance."""
 function add_voltage_lnc!(build,spec::VoltageLNC)
     any(d->d.id==spec.id,build.lnc_diagnostics) && throw(ArgumentError("duplicate LNC id $(spec.id)"))
+    # In a floating zone the build has fixed the reference, which a cut on a
+    # voltage to ground would contradict.
+    for pin in get(build.model.ext,:floating_zones,()), u in (spec.u,spec.v)
+        abs(sum((c for (key,c) in u.terms if key in pin.terminals);init=0.0im))>1e-12 && throw(ArgumentError(
+            "LNC $(spec.id) depends on the voltage to ground of a floating zone; declare it in SDPOptions(voltage_lncs=…) before building"))
+    end
     p=phasor_products(build,spec.u,spec.v)
     refs=add_lnc!(build.model,p.wu,p.wv,real(p.cross),imag(p.cross),spec.bounds)
     push!(build.lnc_diagnostics,LNCDiagnostic(spec.id,:applied,spec.origin,spec.provenance,"",spec.bounds))
