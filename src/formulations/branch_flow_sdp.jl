@@ -1873,7 +1873,7 @@ function _bfm_record_entry_box!(model, net, moments, edges, components, context,
         bus in context.open && continue
         for k in _bfm_live_positions(net, bus); isempty(balance[k]) || add!(balance[k]); end
     end
-    mz = _sdp_magnitude_bounds(length(index), rows, fixed)
+    state = _sdp_state_magnitudes(length(index), rows, fixed); mz = state.magnitudes
     magnitude(row) = sum((abs(c) * mz[k] for (k, c) in row if !iszero(c)); init=0.0) * (1 + 1e-12)
     voltage(bus) = [mz[index[(:v, bus, k)]] for k in eachindex(net["bus"][bus]["terminal_names"])]
     box = get!(() -> Dict{JuMP.VariableRef,NTuple{2,Float64}}(), model.ext, :oa_entry_box)
@@ -1915,7 +1915,7 @@ function _bfm_record_entry_box!(model, net, moments, edges, components, context,
             for part in (real, imag), v in keys(part(m.H[q, p]).terms); box[v] = (-r, r); end
         end
     end
-    count(isfinite, mz), length(mz)
+    count(isfinite, mz), length(mz), state.method
 end
 
 """Build the matrix-KCL branch-flow SDP on its declared component slice."""
@@ -2550,7 +2550,7 @@ function build_branch_flow_sdp(input, optimizer=default_sdp_optimizer();
             push!(open_buses, String(bus))
         end
     end
-    magnitude_bounded, magnitude_count = _bfm_record_entry_box!(model, net,
+    magnitude_bounded, magnitude_count, magnitude_method = _bfm_record_entry_box!(model, net,
         voltage_moments, edge_records, component_records,
         (; lines=line_bound_diagnostics, currents=element_currents,
            open=open_buses, edge_blocks), source_pu, vb, ib)
@@ -2607,6 +2607,7 @@ function build_branch_flow_sdp(input, optimizer=default_sdp_optimizer();
         :objective_scale => objective_scale,
         :magnitude_bounded => magnitude_bounded,
         :magnitude_coordinates => magnitude_count,
+        :magnitude_method => magnitude_method,
     )
     merge!(diagnostics,voltage_closure_diagnostics)
     if optimizer isa _SDPDefaultOptimizer

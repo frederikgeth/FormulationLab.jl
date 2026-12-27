@@ -336,9 +336,11 @@ function build_sdp_opf(input, optimizer=default_sdp_optimizer(); options::SDPOpt
     diagnostics[:state_scaling]=scaling_info
     model=optimizer===nothing || optimizer isa _SDPDefaultOptimizer ? JuMP.Model() : JuMP.Model(optimizer)
     _soc===nothing || (model.ext[:soc_policy]=_soc)
-    mz=_sdp_magnitude_bounds(size(A,2),magrows,fixed_source_coordinates)
-    model.ext[:sdp_magnitudes]=mz
-    diagnostics[:magnitude_bounded]=count(isfinite,mz)
+    magnitude=_sdp_state_magnitudes(size(A,2),magrows,fixed_source_coordinates)
+    model.ext[:sdp_magnitudes]=magnitude.magnitudes
+    diagnostics[:magnitude_bounded]=count(isfinite,magnitude.magnitudes)
+    diagnostics[:magnitude_method]=magnitude.method
+    diagnostics[:missing_limits]=_sdp_missing_limits(magnitude.directions,voltage,devices)
     model.ext[:state_channels]=devices
     if options.audit
         model.ext[:ac_audit]=(equations=A,devices=deepcopy(devices),limits=deepcopy(limits),

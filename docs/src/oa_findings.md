@@ -1,7 +1,7 @@
 # IVROA and safe bounds: findings log (December 2026)
 
 Dated record of the experiments behind the IVROA defaults, the IVRSDP safe
-bounds and the post-solve bracket (findings 1–58). Read the method pages first
+bounds and the post-solve bracket (findings 1–59). Read the method pages first
 (`oa.md`, `certificates.md`). The finding bodies are kept as written, with a few
 later cross-references marked in findings 42, 43, 45, 46 and 49 (e.g. "see
 finding 48", "under-converged: … finding 51"). They therefore use words the
@@ -1830,6 +1830,7 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
     - **Open: missing magnitude bounds.** With line charging, or an isolated
       neutral (IT), only part of the state gets a magnitude bound (142 of 666
       on IT), and the safe bound is then `-Inf` even for an `OPTIMAL` solve.
+      Resolved for this feeder in finding 59.
 58. **Current units from ampacity help Clarabel on MV/LV networks, except TT.**
     `state_scaling=:ampacity` takes the current unit of a low-voltage zone from
     its line ratings; `s_base` then sets the medium-voltage zone only. Gap in %
@@ -1851,3 +1852,27 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
       each is one zone with the source in it.
     - It stays opt-in: TT is erratic, and this is one feeder in four earthing
       variants with one objective.
+59. **The missing magnitude bounds with line charging came from the propagation,
+    not from missing limits.** (`_sdp_limit_inverse`; issue 31.)
+    - **Cause.** Propagation uses one row at a time and needs all but one of its
+      coordinates bounded. With charging, the limit on a line-end current contains
+      a series current and several voltages, so on a four-wire zone it never
+      starts. Taken together, the same rows do bound every coordinate.
+    - **Fix.** When propagation stalls, bound all coordinates with a left inverse
+      of the scaled limit rows on the null space of the equations, then propagate
+      again. The inverse's error and the rounding are part of the bound.
+    - **Result.** The IT feeder of finding 57 (80 buses, with charging) goes from
+      142 to 666 of 666 bounded magnitudes, and from `-Inf` to a gap of 9.2e-5 %
+      (`s_base` 0.4 MVA) and 7.2e-5 % (1 MVA) with Clarabel and
+      `state_scaling=:ampacity`. The local solution lies within all magnitudes.
+    - **No change elsewhere.** Magnitudes and entry boxes are identical on the
+      other eight earthing variants and on the six reduced ENWL feeders compared.
+    - **Trap.** The zero sequence of a balanced source is a cancelled sum: its
+      computed value, 1e-16, is rounding error. Used as a limit and inverted, it
+      made voltages' bounds up to 4% too small, so the box was invalid. The
+      resulting lower bound still looked right. Only lifting an AC point into the
+      box showed the fault, so test boxes that way.
+    - **Limits of the evidence.** One real feeder and small synthetic ones, one
+      objective, and local solutions that are not proven feasible.
+    - **Still `-Inf`:** an isolated neutral without any charging. The voltage of the
+      whole zone to ground is then truly free. `missing_limits` says so.

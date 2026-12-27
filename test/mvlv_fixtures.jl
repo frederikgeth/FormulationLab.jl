@@ -1,9 +1,11 @@
 # Synthetic 11 kV / 400 V feeder: source, MV line, delta-wye transformer and a
 # four-wire LV main with an earthed neutral. Buses
 # between customers (`device_every`) carry no devices; `charging_S` is
-# the line charging in S per metre at each line end.
+# the line charging in S per metre at each line end. `earthing` is `:multiple`
+# (neutral earthed at every `earth_every`-th bus), `:star` (at the transformer
+# only) or `:isolated` (IT: not at all).
 if !isdefined(@__MODULE__, :_mvlv_case)
-function _mvlv_case(sections;load_w=1500.0,pv_w=2000.0,earth_S=0.1,section_m=40.0,device_every=1,earth_every=2,charging_S=0.0)
+function _mvlv_case(sections;load_w=1500.0,pv_w=2000.0,earth_S=0.1,section_m=40.0,device_every=1,earth_every=2,charging_S=0.0,earthing=:multiple)
     entries(prefix,M)=("$(prefix)_$(i)_$j"=>M[i,j] for i in axes(M,1) for j in axes(M,2))
     # ohm per metre, coupled overhead conductors
     R=[i==j ? 4.5e-4 : 5e-5 for i in 1:4,j in 1:4]
@@ -30,7 +32,7 @@ function _mvlv_case(sections;load_w=1500.0,pv_w=2000.0,earth_S=0.1,section_m=40.
         net["bus"]["b$k"]=bus(lv,216.0,253.0)
         k==0 || (net["line"]["l$k"]=Dict{String,Any}("bus_from"=>"b$(k-1)","bus_to"=>"b$k","length"=>section_m,
             "linecode"=>"lv","terminal_map_from"=>lv,"terminal_map_to"=>lv))
-        k%earth_every==0 && (net["shunt"]["e$k"]=Dict{String,Any}("bus"=>"b$k","terminal_map"=>["n"],"G_1_1"=>earth_S,"B_1_1"=>0.0))
+        (earthing==:multiple ? k%earth_every==0 : earthing==:star && k==0) && (net["shunt"]["e$k"]=Dict{String,Any}("bus"=>"b$k","terminal_map"=>["n"],"G_1_1"=>earth_S,"B_1_1"=>0.0))
         (k==0 || k%device_every!=0) && continue
         j=k÷device_every;phase=string(mod1(j,3))
         net["load"]["d$k"]=Dict{String,Any}("bus"=>"b$k","terminal_map"=>[phase,"n"],"configuration"=>"SINGLE_PHASE",

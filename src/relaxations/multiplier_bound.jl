@@ -446,7 +446,7 @@ sdp_bound_solver_options(solver::Symbol;tol=1e-10,threads=nothing)=
 """
     sdp_lower_bound(input, optimizer; options=(;), solver_options=nothing, form=:auto,
                     dispatch_secants=(true,))
-        -> (; bound, best, runs, problem, multipliers, build)
+        -> (; bound, best, runs, problem, multipliers, build, missing_limits)
 
 Lower bound (W) of the OPF from IVRSDP, without a primal recovery. Every run is
 evaluated by [`multiplier_bound`](@ref), so an unfinished or slightly infeasible
@@ -468,6 +468,10 @@ pay where the relaxation is already exact and only solver accuracy matters.
 `problem` and `multipliers` belong to the best run. For another scenario of the
 same network, `multiplier_bound(SafeBoundProblem(build2), multipliers)` gives a
 bound without a solve, if `build2` uses the same options.
+
+`missing_limits` is empty when the network data bound every voltage and current.
+Otherwise each entry names coordinates that no limit bounds; the bound is then
+usually `-Inf`, and a warning repeats the entries.
 """
 function sdp_lower_bound(input,optimizer;options=(;),solver_options=nothing,form::Symbol=:auto,dispatch_secants=(true,))
     form in (:auto,:dual,:primal) || throw(ArgumentError("form must be :auto, :dual or :primal"))
@@ -503,5 +507,8 @@ function sdp_lower_bound(input,optimizer;options=(;),solver_options=nothing,form
             best=(;run,problem=P,multipliers=r.multipliers,build)
         end
     end
-    (bound=best.run.bound,best=best.run,runs,problem=best.problem,multipliers=best.multipliers,build=best.build)
+    missing_limits=best.build.numerical_diagnostics[:missing_limits]
+    best.run.bound==-Inf && !isempty(missing_limits) &&
+        @warn "The lower bound is -Inf because the network data leave part of the state unbounded: "*join(missing_limits,"; ")
+    (bound=best.run.bound,best=best.run,runs,problem=best.problem,multipliers=best.multipliers,build=best.build,missing_limits)
 end

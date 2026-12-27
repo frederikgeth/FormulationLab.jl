@@ -156,6 +156,10 @@ them with the scripts in `examples/oa/`.
 
 ## Log
 
+- 2026-12-27: Missing magnitude bounds (finding 59, issue 31): when propagation
+  stalls, a left inverse of all limit rows bounds the state. The IT feeder with
+  charging now has a finite safe bound; `missing_limits` names what stays free.
+
 - 2026-12-26: Cheaper bounds (finding 56): `multiplier_bound` rebuilds PSD
   multipliers instead of repairing linear ones, `sdp_lower_bound` solves the
   explicit dual in Mosek, `dispatch_secants` cut the thermal gaps

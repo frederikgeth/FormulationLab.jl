@@ -146,7 +146,8 @@ predate `dispatch_secants` and used the `:rounded` bound with repair.
 
 - **`safe.unboxed > 0` or a bound of ``-\infty``.** The bound propagation
   found no finite magnitude bound for some voltage or current, often a delta
-  coil's circulating current or an unrated device. If the network data omit a
+  coil's circulating current or an unrated device. `missing_limits` in the result
+  of `sdp_lower_bound`, or in `numerical_diagnostics` of a build, names them. If the network data omit a
   limit that the equipment has, adding it makes the OPF the one you meant to
   solve. A limit added only to obtain a box changes the problem being bounded:
   the result is then a bound on the restricted OPF, and you should report it as
