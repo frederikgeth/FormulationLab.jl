@@ -42,7 +42,10 @@ For chordal models, `kcl_split_size` replaces a high-degree nodal balance by an
 exact tree of auxiliary partial-current balances. This limits the support of
 each homogeneous equation without changing the electrical state projection.
 The Clarabel profile uses `state_scaling=:voltage_region` to precondition
-electrical elimination; `:global` retains the previous coordinates. Outputs
+electrical elimination; `:global` retains the previous coordinates.
+`:ampacity` (opt-in) also takes the current unit of each low-voltage zone behind
+an isolating transformer from its line and switch ratings instead of `s_base`;
+it is meant for MV/LV networks with a medium-voltage `s_base`. Outputs
 and physical bounds keep their original units. Cost merging is experimental;
 both transformations preserve the SDP.
 """
@@ -249,7 +252,7 @@ function build_sdp_opf(input, optimizer=default_sdp_optimizer(); options::SDPOpt
         throw(ArgumentError("unknown chordal ordering"))
     isfinite(options.clique_overlap_weight) && options.clique_overlap_weight>=0 || throw(ArgumentError("clique_overlap_weight must be finite and nonnegative"))
     options.kcl_split_size>=3 || throw(ArgumentError("kcl_split_size must be at least 3"))
-    options.state_scaling in (:global,:voltage_region) || throw(ArgumentError("unknown state scaling"))
+    options.state_scaling in (:global,:voltage_region,:ampacity) || throw(ArgumentError("unknown state scaling"))
     options.recovery in (:anchor,:dominant) || throw(ArgumentError("unknown SDP recovery"))
     options.basis in (:auto,:orthonormal,:physical,:physical_sparse,:sparse) || throw(ArgumentError("unknown SDP basis"))
     options.cone in (:hermitian,:real) || throw(ArgumentError("unknown SDP cone"))
@@ -329,7 +332,7 @@ function build_sdp_opf(input, optimizer=default_sdp_optimizer(); options::SDPOpt
         :kcl_auxiliary_coordinates=>kcl_auxiliaries,:kcl_split_size=>options.kcl_split_size)
     diagnostics[:port_rlt_diagnostics]=NamedTuple[];diagnostics[:dispatch_secants]=0
     diagnostics[:load_envelope_secant_diagnostics]=NamedTuple[]
-    scales,scaling_info=_sdp_state_scales(net,voltage,devices,limits,size(A,2),vb,options.state_scaling)
+    scales,scaling_info=_sdp_state_scales(net,voltage,devices,limits,size(A,2),vb,options.state_scaling;ib)
     diagnostics[:state_scaling]=scaling_info
     model=optimizer===nothing || optimizer isa _SDPDefaultOptimizer ? JuMP.Model() : JuMP.Model(optimizer)
     _soc===nothing || (model.ext[:soc_policy]=_soc)

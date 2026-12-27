@@ -156,6 +156,32 @@ previous elimination coordinates and remains the reference profile's default.
 Local clique normalization already addresses part of the scaling problem, so
 additional region scaling does not necessarily improve a particular feeder.
 
+### Ampacity current units for MV/LV networks
+
+With `:voltage_region`, one `s_base` sets the current unit of every voltage level.
+A base that suits the medium-voltage side is then far too large for a
+low-voltage feeder. `state_scaling=:ampacity` keeps the voltage scales and changes the
+current scales of low-voltage zones only:
+
+```julia
+formulation = IVRSDP(state_scaling=:ampacity, s_base=1e6)
+```
+
+A zone joins buses across lines, closed switches and autotransformers. Its
+current unit is its largest line or switch `i_max`, or `s_max` divided by the
+zone voltage. Without either it is the largest rated winding current. Zones that
+contain a voltage source, lie above 1 kV, have no isolating transformer or have
+no rating keep the unit from `s_base`. So `s_base` acts as the medium-voltage
+base. The units follow the zonal ampacity rule of BMOPFTools, which is not a
+dependency. They are never limits: like every state scale they change
+coordinates only. Diagnostics add `ampacity_buses` and `ampacity_A`.
+
+The option is not the default. On an 80-bus MV/LV feeder it helped Clarabel with three of four
+earthing variants at `s_base` between 0.4 and 2 MVA, was erratic on the fourth
+(TT), and changed little at 24 kVA or below. It leaves single-zone
+low-voltage feeders unchanged. See finding 58 in the
+[outer-approximation findings](oa_findings.md).
+
 ### Optional cost-aware clique amalgamation
 
 ```julia

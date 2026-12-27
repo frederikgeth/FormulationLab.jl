@@ -65,3 +65,34 @@ end
     @test FormulationLab._sdp_sparse_basis(B,d)==FormulationLab._sdp_qr_basis(B)
     @test d[:sparse_basis_method]==:qr
 end
+
+@testset "Ampacity current units" begin
+    net=_mvlv_case(48;device_every=2,section_m=5.0)
+    nominal=Dict(b=>(b in ("src","hv") ? 6350.0 : 240.0) for b in keys(net["bus"]))
+    units(n)=FormulationLab._sdp_zone_currents(n,nominal)
+    lv=Set(b for b in keys(net["bus"]) if startswith(b,"b"))
+    # Only the low-voltage zone gets a unit: the largest rating of its lines.
+    @test units(net)==Dict(b=>250.0 for b in lv)
+    # A line's own rating takes precedence over its linecode's.
+    own=deepcopy(net);own["line"]["l1"]["i_max"]=fill(400.0,4)
+    @test units(own)["b48"]==400.0
+    # Power ratings are divided by the zone voltage.
+    power=deepcopy(net);delete!(power["linecode"]["lv"],"i_max");power["linecode"]["lv"]["s_max"]=fill(24e3,4)
+    @test units(power)["b0"]≈100.0
+    # Without line ratings the transformer rating is used, else no unit.
+    unrated=deepcopy(net);delete!(unrated["linecode"]["lv"],"i_max")
+    @test units(unrated)["b0"]≈315e3/(3*240)
+    delete!(unrated["transformer"]["delta_wye"]["tx"],"s_rating")
+    @test isempty(units(unrated))
+    # A zone above 1 kV keeps the unit of s_base.
+    @test isempty(FormulationLab._sdp_zone_currents(net,Dict(b=>6350.0 for b in keys(net["bus"]))))
+
+    # The units change coordinates, not the network, the relaxation or the bound.
+    original=deepcopy(net)
+    a,b=(build_sdp_opf(net,nothing;options=SDPOptions(;state_scaling,s_base=1e6,objective=:source_import,
+        decomposition=:chordal,consistency=:local)) for state_scaling in (:voltage_region,:ampacity))
+    @test net==original
+    @test b.numerical_diagnostics[:state_scaling].ampacity_buses==length(lv)
+    @test b.numerical_diagnostics[:state_scaling].maximum<a.numerical_diagnostics[:state_scaling].maximum
+    @test a.numerical_diagnostics[:clique_orders]==b.numerical_diagnostics[:clique_orders]
+end
