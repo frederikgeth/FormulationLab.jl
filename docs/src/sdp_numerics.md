@@ -101,7 +101,16 @@ The electrical rows are equilibrated before nullspace elimination. Automatic
 basis selection uses the structure-preserving physical basis (`:physical_sparse`)
 for reduced orders at most 32 and
 uses the sparse basis for larger systems. The `:sparse` basis uses SuiteSparse QR and a triangular solve for the free state
-coordinates. This preserves structural zeros instead of introducing dense
+coordinates.
+If an entry of that basis exceeds 10, it is replaced by a basis from sparse LU of
+the transposed equations with partial pivoting. QR orders columns for sparsity
+only and can divide by the tiny charging admittance of each short line in turn.
+Clique coordinates taken from such a basis miss physical states, and the model is
+then not a relaxation. The build is refused if the chosen basis misses the
+equilibrated equations by more than `1e-8`. Diagnostics `sparse_basis_method`,
+`sparse_basis_growth` and `sparse_basis_residual` record the choice.
+The LU basis does not preserve structural zeros. The QR basis
+preserves structural zeros instead of introducing dense
 roundoff-sized coefficients through an SVD. The alternative physical
 basis selects independent physical coordinates using pivoted QR of the nullspace
 transpose. If their row indices are `p`, the change is `N ← N / N[p,:]`. The selected
@@ -146,6 +155,32 @@ This is the Clarabel SDP profile's default; `state_scaling=:global` retains the
 previous elimination coordinates and remains the reference profile's default.
 Local clique normalization already addresses part of the scaling problem, so
 additional region scaling does not necessarily improve a particular feeder.
+
+### Ampacity current units for MV/LV networks
+
+With `:voltage_region`, one `s_base` sets the current unit of every voltage level.
+A base that suits the medium-voltage side is then far too large for a
+low-voltage feeder. `state_scaling=:ampacity` keeps the voltage scales and changes the
+current scales of low-voltage zones only:
+
+```julia
+formulation = IVRSDP(state_scaling=:ampacity, s_base=1e6)
+```
+
+A zone joins buses across lines, closed switches and autotransformers. Its
+current unit is its largest line or switch `i_max`, or `s_max` divided by the
+zone voltage. Without either it is the largest rated winding current. Zones that
+contain a voltage source, lie above 1 kV, have no isolating transformer or have
+no rating keep the unit from `s_base`. So `s_base` acts as the medium-voltage
+base. The units follow the zonal ampacity rule of BMOPFTools, which is not a
+dependency. They are never limits: like every state scale they change
+coordinates only. Diagnostics add `ampacity_buses` and `ampacity_A`.
+
+The option is not the default. On an 80-bus MV/LV feeder it helped Clarabel with three of four
+earthing variants at `s_base` between 0.4 and 2 MVA, was erratic on the fourth
+(TT), and changed little at 24 kVA or below. It leaves single-zone
+low-voltage feeders unchanged. See finding 58 in the
+[outer-approximation findings](oa_findings.md).
 
 ### Optional cost-aware clique amalgamation
 

@@ -1,7 +1,7 @@
 # IVROA and safe bounds: findings log (December 2026)
 
 Dated record of the experiments behind the IVROA defaults, the IVRSDP safe
-bounds and the post-solve bracket (findings 1–55). Read the method pages first
+bounds and the post-solve bracket (findings 1–58). Read the method pages first
 (`oa.md`, `certificates.md`). The finding bodies are kept as written, with a few
 later cross-references marked in findings 42, 43, 45, 46 and 49 (e.g. "see
 finding 48", "under-converged: … finding 51"). They therefore use words the
@@ -1808,3 +1808,46 @@ zero cost) and the four-wire `linivr_case` fixtures, against the local
     - **Limits of the evidence.** One feeder family without delta devices, one
       objective, one machine under varying load, and local references that are
       not proven feasible.
+57. **On earthed four-wire MV/LV networks the sparse basis was wrong, and IVRSDP
+    was not a relaxation there.** Earlier panels used low-voltage feeders only.
+    - **Fault.** Entries of the sparse QR null-space basis reached 1e20 to 1e27 on
+      four earthing variants of an 80-bus feeder and on a 545-bus MV/LV feeder.
+      Clique coordinates chosen from it could not represent physical states:
+      against a basis refined in 256-bit arithmetic, the worst relative error was
+      1.0 or more, in 24 of 70, 20 of 68, 38 of 61, 24 of 37 and 188 of 447
+      cliques. Bounds from such a model are not certified. None of those
+      seen lay above the local optimum; most were very loose.
+    - **Fix.** Sparse LU with partial pivoting when QR entries exceed 10. Entries
+      are then at most 2 and the worst error is 1.1e-11 (545 buses) or 2e-14 (the others).
+      UMFPACK's singleton elimination is switched off, because it accepts tiny
+      pivots. All 128 reduced ENWL feeders have entries of 1 and residuals near
+      1e-16. They keep the QR basis, so earlier results on them are unaffected.
+    - **Bounds after the fix**, package defaults: SWER 2e-7 % (Mosek) and 5e-7 %
+      (Clarabel), before that above 100% in most settings. MEN 0.9% and PME 3.7%
+      with Clarabel at the load-based `s_base`, 21% and 20% at 1 MVA; TT 275% and 4.2%.
+      Mosek does not solve these three.
+    - **Current units.** See finding 58.
+    - **Open: missing magnitude bounds.** With line charging, or an isolated
+      neutral (IT), only part of the state gets a magnitude bound (142 of 666
+      on IT), and the safe bound is then `-Inf` even for an `OPTIMAL` solve.
+58. **Current units from ampacity help Clarabel on MV/LV networks, except TT.**
+    `state_scaling=:ampacity` takes the current unit of a low-voltage zone from
+    its line ratings; `s_base` then sets the medium-voltage zone only. Gap in %
+    on the 80-bus feeder of finding 57, `:voltage_region` → `:ampacity`:
+
+    | `s_base` | MEN | PME | TT | SWER |
+    |---|---|---|---|---|
+    | 10 kVA | 83.5 → 83.5 | 100 → 100 | 1710 → 1710 | 1.4e-6 → 1.4e-6 |
+    | 21–24 kVA | 0.926 → 0.926 | 3.66 → 3.66 | 275 → 275 | 5.4e-7 → 6.4e-7 |
+    | 0.4 MVA | 0.020 → **5.7e-5** | 4.75 → **0.011** | 7.43 → 1.97 | 2.6e-5 → 2.9e-6 |
+    | 1 MVA | 20.8 → **2.3e-4** | 20.2 → **3.2e-4** | 4.21 → 3.24 | 2.9e-3 → 2.9e-7 |
+    | 2 MVA | not run → 4.7e-4 | not run → 0.031 | **4.1e-5** → 270 | 0.012 → 1.8e-6 |
+
+    - At 24 kVA and below the two scalings nearly coincide, so the gain needs a
+      medium-voltage `s_base`.
+    - Mosek solves SWER with both scalings and fails on MEN, PME and TT with
+      both, at 0.4, 1 and 2 MVA.
+    - The current unit is unchanged on all 128 reduced ENWL feeders, because
+      each is one zone with the source in it.
+    - It stays opt-in: TT is erratic, and this is one feeder in four earthing
+      variants with one objective.

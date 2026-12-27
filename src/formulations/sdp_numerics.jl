@@ -1,7 +1,7 @@
 # Numerical voltage regions are connected by lines and switches, not by
 # transformers. Hints choose coordinates only: they NEVER create a bound or
 # replace a declared voltage, tap, winding map, or finite grounding impedance.
-function _sdp_state_scales(net,voltage,devices,limits,n,vb,mode)
+function _sdp_state_scales(net,voltage,devices,limits,n,vb,mode;ib=1.0)
     d=ones(n)
     mode==:global && return d,(mode=:global,minimum=1.0,maximum=1.0,regions=0,fallback_regions=0)
     buses=sort!(collect(keys(net["bus"])));parent=Dict(b=>b for b in buses)
@@ -57,23 +57,84 @@ function _sdp_state_scales(net,voltage,devices,limits,n,vb,mode)
     # Internal voltage coordinates (e.g. inverter filter EMFs) must not be
     # mistaken for currents merely because an admittance map contains them.
     for (vs,_) in channels, v in vs;union!(voltage_set,keys(v));end
+    zone_current=mode==:ampacity ? _sdp_zone_currents(net,Dict(b=>region[root(b)]*vb for b in buses)) :
+        Dict{String,Float64}()
+    # Current unit (relative to ib) of each voltage coordinate's bus.
+    current_unit=Dict{Int,Float64}(i=>haskey(zone_current,bus) ? zone_current[bus]/ib : inv(d[i])
+        for ((bus,_),i) in voltage if i!=0)
     current_hints=Dict{Int,Tuple{Int,Float64}}()
     for (vs,is) in channels, (v,i) in zip(vs,is)
         # Use the voltage REGION, not the norm of a delta/neutral incidence row.
         # On a uniform-voltage feeder this leaves all state scales equal to one.
         vscale=maximum((d[k] for k in keys(v));init=0.0)
         vscale>0 || continue
+        unit=minimum((current_unit[k] for k in keys(v) if haskey(current_unit,k));init=inv(vscale))
         direct=length(i)==1 && abs(only(values(i)))==1
         for (k,c) in i
             k in voltage_set && continue
             iszero(c) && continue
-            hint=(direct ? 1 : 0,bounded_scale(inv(vscale)))
+            hint=(direct ? 1 : 0,bounded_scale(unit))
             current_hints[k]=max(get(current_hints,k,(-1,0.0)),hint)
         end
     end
     for (k,(_,s)) in current_hints;d[k]=s;end
     d,(mode=mode,minimum=minimum(d;init=1.0),maximum=maximum(d;init=1.0),
-        regions=length(region),fallback_regions=fallback)
+        regions=length(region),fallback_regions=fallback,(mode==:ampacity ?
+            (ampacity_buses=length(zone_current),ampacity_A=extrema(values(zone_current);init=(Inf,0.0))) : (;))...)
+end
+
+# Current unit in A of each bus in a low-voltage zone behind an isolating
+# transformer: the largest line or switch rating of the zone (a power rating is
+# divided by the zone voltage), else the largest rated winding current. Zones
+# join buses across lines, closed switches and autotransformers. Zones with a
+# voltage source, above 1 kV, without an isolating transformer or without any
+# rating are left out and keep the unit s_base/V. A unit is never a limit.
+# This follows the zonal ampacity rule of BMOPFTools.
+const _SDP_LV_LIMIT=1000.0
+function _sdp_zone_currents(net,vnom)
+    parent=Dict(b=>b for b in keys(net["bus"]))
+    function root(b)
+        while parent[b]!=b
+            parent[b]=parent[parent[b]];b=parent[b]
+        end
+        b
+    end
+    join!(a,b)=(parent[root(a)]=root(b);nothing)
+    closed=[(f,e) for f in ("line","switch") for e in values(get(net,f,Dict())) if !(f=="switch" && e["open_switch"])]
+    for (_,e) in closed;join!(e["bus_from"],e["bus_to"]);end
+    galvanic=("single_phase_autotransformer","open_delta_regulator")
+    for kind in galvanic, t in values(get(get(net,"transformer",Dict()),kind,Dict()));join!(t["bus_from"],t["bus_to"]);end
+    largest(x)=x===nothing ? 0.0 : maximum((Float64(v) for v in (x isa Number ? (x,) : x) if isfinite(v) && v>0);init=0.0)
+    zone_v=Dict{String,Float64}()
+    for b in keys(parent);zone_v[root(b)]=max(get(zone_v,root(b),0.0),vnom[b]);end
+    fixed=Set(root(s["bus"]) for s in values(net["voltage_source"]))
+    rated=Dict{String,Float64}();winding=Dict{String,Float64}()
+    raise!(table,z,x)=(table[z]=max(get(table,z,0.0),x);nothing)
+    codes=get(net,"linecode",Dict())
+    for (family,e) in closed
+        code=family=="line" && haskey(e,"linecode") ? codes[e["linecode"]] : Dict()
+        field(k)=largest(haskey(e,k) ? e[k] : get(code,k,nothing))
+        i=field("i_max");z=root(e["bus_from"])
+        raise!(rated,z,i>0 ? i : field("s_max")/vnom[e["bus_from"]])
+    end
+    for (kind,table) in get(net,"transformer",Dict()), t in values(table)
+        kind in galvanic && continue
+        ends=kind=="n_winding" ? [(w["bus"],get(w,"i_max",nothing),w["terminal_map"]) for w in t["windings"]] :
+            [(t["bus_$s"],get(t,"i_max_$s",nothing),t["terminal_map_$s"]) for s in ("from","to")]
+        for (bus,imax,terminals) in ends
+            i=largest(imax)
+            phases=length(terminals)>=3 ? 3 : 1
+            raise!(winding,root(bus),i>0 ? i : largest(get(t,"s_rating",nothing))/(phases*vnom[bus]))
+        end
+    end
+    out=Dict{String,Float64}()
+    for b in keys(parent)
+        z=root(b)
+        (z in fixed || !haskey(winding,z) || zone_v[z]>_SDP_LV_LIMIT) && continue
+        unit=get(rated,z,0.0)>0 ? rated[z] : winding[z]
+        unit>0 && (out[b]=unit)
+    end
+    out
 end
 
 # z=D*x, (A*D)*x=0, then z=(D*Nx)*y. All downstream expressions,

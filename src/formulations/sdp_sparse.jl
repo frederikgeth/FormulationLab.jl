@@ -88,15 +88,63 @@ function _sdp_psd(model,m,cone;bound=nothing)
     [(X[i,j]+X[m+i,m+j]+im*(X[m+i,j]-X[i,m+j]))/2 for i in 1:m,j in 1:m]
 end
 
+# Sparse QR orders columns for sparsity only. It can then divide by the tiny
+# charging admittances of short lines, section after section: on earthed
+# four-wire MV/LV networks entries of N reached 1e26 and A*N was far from zero.
+# Clique ranks computed from such an N are too small, so the PSD blocks cut off
+# physical states and the model is no longer a relaxation. Sparse LU of
+# transpose(A) picks the dependent coordinates by partial pivoting instead.
+function _sdp_qr_basis(A)
+    F=qr(sparse(A));r=rank(F);n=size(A,2);m=n-r
+    R=F.R
+    coefficients=UpperTriangular(Matrix{ComplexF64}(R[1:r,1:r])) \ Matrix{ComplexF64}(-R[1:r,r+1:n])
+    N=zeros(ComplexF64,n,m)
+    N[F.pcol,:]=[coefficients;Matrix{ComplexF64}(I,m,m)]
+    N
+end
+
+function _sdp_lu_basis(A)
+    S=sparse(ComplexF64.(A));n=size(S,2)
+    T=qr(sparse(transpose(S)));r=rank(T)
+    r==size(S,1) || (S=S[sort(T.pcol[1:r]),:]) # independent equations
+    control=SparseArrays.UMFPACK.get_umfpack_control(ComplexF64,Int)
+    control[17]=0  # UMFPACK_SCALE: none, rows of transpose(S) are the coordinates
+    control[4]=1    # UMFPACK_PIVOT_TOLERANCE: partial pivoting
+    control[12]=0  # UMFPACK_SINGLETONS: off, they are pivoted without a size check
+    p=lu(sparse(transpose(S));control).p
+    dependent=p[1:r];free=p[r+1:n]
+    G=lu(S[:,dependent]);N=zeros(ComplexF64,n,n-r)
+    N[free,:]=Matrix{ComplexF64}(I,n-r,n-r)
+    N[dependent,:]=-(G\Matrix(S[:,free]))
+    N[dependent,:].-=G\Matrix(S*N)
+    N
+end
+
+# Entries are 1 on low-voltage feeders, where QR is kept.
+const _SDP_BASIS_GROWTH_LIMIT=10.0
+const _SDP_BASIS_RESIDUAL_LIMIT=1e-8
+# The rows of A have unit norm. A basis that misses the circuit equations does
+# not give a relaxation, so its bounds would certify nothing: refuse it.
+function _sdp_sparse_basis(A,diagnostics)
+    N=_sdp_qr_basis(A);growth=maximum(abs,N;init=0.0);method=:qr
+    if !(growth<=_SDP_BASIS_GROWTH_LIMIT)
+        N=_sdp_lu_basis(A);growth=maximum(abs,N;init=0.0);method=:lu
+    end
+    residual=maximum(abs,A*N;init=0.0)
+    if diagnostics!==nothing
+        diagnostics[:sparse_basis_method]=method
+        diagnostics[:sparse_basis_growth]=growth
+        diagnostics[:sparse_basis_residual]=residual
+    end
+    residual<=_SDP_BASIS_RESIDUAL_LIMIT || _sdp_refuse(
+        "sparse basis misses the circuit equations by $residual; try basis=:physical")
+    N
+end
+
 function _sdp_basis(A,kind;diagnostics=nothing)
     if kind in (:sparse,:auto)
-        F=qr(sparse(A));r=rank(F);n=size(A,2);m=n-r
-        kind==:auto && m<=32 && return _sdp_basis(A,:physical_sparse;diagnostics)
-        R=F.R
-        coefficients=UpperTriangular(Matrix{ComplexF64}(R[1:r,1:r])) \ Matrix{ComplexF64}(-R[1:r,r+1:n])
-        N=zeros(ComplexF64,n,m)
-        N[F.pcol,:]=[coefficients;Matrix{ComplexF64}(I,m,m)]
-        return N
+        kind==:auto && size(A,2)-rank(qr(sparse(A)))<=32 && return _sdp_basis(A,:physical_sparse;diagnostics)
+        return _sdp_sparse_basis(A,diagnostics)
     end
     N=nullspace(A)
     if kind in (:physical,:physical_sparse) && size(N,2)>0
