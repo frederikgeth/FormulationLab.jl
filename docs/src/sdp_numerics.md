@@ -445,7 +445,15 @@ The box is the model's own variable bounds tightened by interval propagation
 
 1. `_sdp_magnitude_bounds` propagates |zₖ| ≤ mₖ for every AC-feasible state
    by triangle inequalities over the electrical equations (|row| = 0), voltage
-   and current limits, derived current bounds and fixed source phasors.
+   and current limits, derived current bounds and fixed source phasors. A row
+   gives a bound only if at most one of its coordinates is still unbounded. If
+   any coordinate stays unbounded, `_sdp_limit_inverse` uses all rows at once:
+   for z = N y and limits |C z| ≤ M, a computed left inverse of diag(1/M) C N
+   bounds y, and so z, with its error and the rounding included in the bound.
+   The propagation then continues from there. This is needed with line charging,
+   where the limit on a line-end current contains a series current and several
+   voltages. `numerical_diagnostics[:magnitude_method]` is `:propagation` or
+   `:limit_inverse` when every coordinate is bounded.
 2. On the dense and global-chordal paths, `_sdp_reduced_bound` maps these to
    the reduced coordinates y of z = N y. With a computed P ≈ N⁺ and R = I − PN,
    y = Pz + Ry gives |y| ≤ |P|m + |R|·1·‖|P|m‖∞/(1 − ‖|R|‖∞); the box is
@@ -458,7 +466,10 @@ The box is the model's own variable bounds tightened by interval propagation
 `numerical_diagnostics[:safe_bound_box]` is `:recorded` when every PSD block
 received an entry box and `:missing` otherwise
 (`:safe_bound_unboxed_blocks` counts them); the bound is then usually
-`-Inf`. Example: delta loads without a line-to-line voltage floor (`vpp_min`)
+`-Inf`. `:magnitude_method` is then `:free`, and
+`numerical_diagnostics[:missing_limits]` names the coordinates that no equation
+or limit bounds, or `:refused` if the left inverse was too inaccurate or the
+null space has more than 2000 dimensions. Example: delta loads without a line-to-line voltage floor (`vpp_min`)
 leave the delta coil currents without a magnitude bound. With `cone=:hermitian`
 the box is recorded and the `HermitianPSDCone` multipliers are projected like
 the real ones, so the bound is as tight as with the real embedding.
