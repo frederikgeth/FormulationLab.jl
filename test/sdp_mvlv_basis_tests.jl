@@ -30,8 +30,10 @@ end
             T=nullspace(Matrix{ComplexF64}(A)) # SVD, independent of QR and LU
             cliques=b.moment.cliques
             @test _cut_off_fraction(FormulationLab._sdp_lu_basis(A),T,cliques)<1e-10
-            # The feeder must keep exposing the fault of the QR basis.
-            @test _cut_off_fraction(FormulationLab._sdp_qr_basis(A),T,cliques)>1e-6
+            # The feeder must keep exposing the cause of the QR basis fault, its
+            # huge entries (3.8e10). The error they cause is accumulated rounding
+            # and varies with the Julia version (1e-8 to 4e-5), so it is not tested.
+            @test maximum(abs,FormulationLab._sdp_qr_basis(A))>1e9
         end
     end
     # Any multipliers give a valid bound, so a short solve is enough.
